@@ -29,8 +29,13 @@ import {
   unitYToVolts,
   type PlotView,
 } from "./decimate.ts";
+import {
+  buildPhosphorDensity,
+  interpolateSincCurve,
+  shadePhosphorRgba,
+} from "./dsp.ts";
 
-export type ViewMode = "line" | "dot" | "smooth";
+export type ViewMode = "line" | "dot" | "smooth" | "sinc" | "phosphor";
 
 export interface CursorState {
   xEnabled: boolean;
@@ -72,6 +77,8 @@ export interface ScopeRenderOptions {
 
 export const CH1_COLOR = "#e8e800";
 export const CH2_COLOR = "#22d3ee";
+export const CH1_RGB: readonly [number, number, number] = [232, 232, 0];
+export const CH2_RGB: readonly [number, number, number] = [34, 211, 238];
 export const MEAS_CURSOR_COLOR = "#f472b6";
 export const DEVICE_CURSOR_COLOR = "#4ade80";
 
@@ -111,6 +118,7 @@ function drawTrace(
   view: PlotView,
   viewMode: ViewMode,
   color: string,
+  rgb: readonly [number, number, number],
 ): void {
   const mapX = (u: number): number => rect.left + axisToScreen(view.x, u) * rect.width;
   const mapY = (rawScreenByte: number): number =>
@@ -158,6 +166,51 @@ function drawTrace(
   if (visible.length === 0) return;
 
   const pixelCols = Math.max(1, Math.floor(rect.width));
+
+  if (viewMode === "phosphor") {
+    const pw = Math.max(1, Math.floor(rect.width));
+    const ph = Math.max(1, Math.floor(rect.height));
+    const density = buildPhosphorDensity(samples, view, pw, ph);
+    if (density.maxCount > 0) {
+      const rgba = shadePhosphorRgba(density, rgb);
+      const off = document.createElement("canvas");
+      off.width = pw;
+      off.height = ph;
+      const offCtx = off.getContext("2d");
+      if (offCtx) {
+        const img = offCtx.createImageData(pw, ph);
+        img.data.set(rgba);
+        offCtx.putImageData(img, 0, 0);
+        ctx.drawImage(off, rect.left, rect.top, rect.width, rect.height);
+      }
+    }
+    return;
+  }
+
+  if (viewMode === "sinc" && visible.length < pixelCols) {
+    const curve = interpolateSincCurve(samples, view.x.lo, view.x.hi, pixelCols, 7);
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    for (let i = 0; i < curve.length; i++) {
+      const x = rect.left + (i / Math.max(1, curve.length - 1)) * rect.width;
+      const y = mapY(curve[i] ?? 127);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+
+    // Subtle dots at actual sample locations when zoomed way in
+    if (visible.length <= 80) {
+      for (let i = 0; i < visible.length; i++) {
+        const x = mapX((startIdx + i) / denom);
+        const y = mapY(visible[i] ?? 127);
+        ctx.beginPath();
+        ctx.arc(x, y, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    return;
+  }
 
   if (viewMode === "dot") {
     const dotSize = visible.length <= pixelCols / 2 ? 2.5 : 1.5;
@@ -305,6 +358,7 @@ export function renderScopeCanvas(
         view,
         viewMode,
         CH2_COLOR,
+        CH2_RGB,
       );
     }
     if (showCh1 && capture.ch1) {
@@ -315,6 +369,7 @@ export function renderScopeCanvas(
         view,
         viewMode,
         CH1_COLOR,
+        CH1_RGB,
       );
     }
   }

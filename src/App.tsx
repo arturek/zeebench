@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  createPhosphorDemoCapture,
+  createSincDemoCapture,
+} from "./dsp/demo-traces.ts";
+import {
   captureFromAscii,
   captureFromScreenshotPacket,
   captureFromZwCapRecord,
@@ -13,6 +17,7 @@ import {
 import { detectAndParse } from "./parsers/detect.ts";
 import { serializeZwCap } from "./parsers/zwcap.ts";
 import { parseZwDump } from "./parsers/zwdump.ts";
+import { buildPersistManifest, parseZwFlash } from "./parsers/zwflsh.ts";
 import { parseZwShot } from "./parsers/zwshot.ts";
 import { UNIT_VIEW, type PlotView } from "./plot/decimate.ts";
 import { renderCapturePngBlob, type CursorState } from "./plot/scope-canvas.ts";
@@ -33,6 +38,11 @@ import { DiagnosticDrawer, type LogEntry } from "./ui/DiagnosticDrawer.tsx";
 import { GalleryStrip } from "./ui/GalleryStrip.tsx";
 import { MeasurementPanel } from "./ui/MeasurementPanel.tsx";
 import { ScopeViewport } from "./ui/ScopeViewport.tsx";
+import {
+  ToolsModal,
+  type FlashBackupState,
+  type ToolsTab,
+} from "./ui/ToolsModal.tsx";
 
 function downloadBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
@@ -72,6 +82,16 @@ export function App() {
   const [statusText, setStatusText] = useState("Ready");
   const [showWinUsbHelp, setShowWinUsbHelp] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
+
+  // Tools modal state (Flash Backup + Demo Traces)
+  const [toolsTab, setToolsTab] = useState<ToolsTab | null>(null);
+  const [supportsFlashBackup, setSupportsFlashBackup] = useState<boolean | null>(null);
+  const [flashProgress, setFlashProgress] = useState<{ received: number; total: number } | null>(
+    null,
+  );
+  const [flashBackup, setFlashBackup] = useState<FlashBackupState | null>(null);
+  const [flashError, setFlashError] = useState<string | null>(null);
+  const initLoggedRef = useRef(false);
 
   // Display / cursor / zoom state (view tied to capture id)
   const [showCh1, setShowCh1] = useState(true);
@@ -114,12 +134,15 @@ export function App() {
       const last = loaded[loaded.length - 1];
       if (last) setSelectedId(last.id);
     });
-    appendLog(
-      webUsbAvailable
-        ? "Ready. Connect via WebUSB (CH340 + WinUSB on Windows) or drop capture files."
-        : "WebUSB unavailable in this browser. Offline viewing and export are fully enabled.",
-      webUsbAvailable ? "ok" : "warn",
-    );
+    if (!initLoggedRef.current) {
+      initLoggedRef.current = true;
+      appendLog(
+        webUsbAvailable
+          ? "Ready. Connect via WebUSB (CH340 + WinUSB on Windows) or drop capture files."
+          : "WebUSB unavailable in this browser. Offline viewing and export are fully enabled.",
+        webUsbAvailable ? "ok" : "warn",
+      );
+    }
     return () => {
       active = false;
     };
@@ -211,6 +234,7 @@ export function App() {
     }
     setConnected(false);
     setDeviceLabel("—");
+    setSupportsFlashBackup(null);
     setStatusText("Disconnected");
     appendLog("Disconnected.", "dim");
   }, [appendLog]);
@@ -303,6 +327,7 @@ export function App() {
     try {
       const t0 = performance.now();
       const info = await link.hello(3);
+      setSupportsFlashBackup(info.supportsFlashBackup);
       const dt = (performance.now() - t0).toFixed(1);
       setStatusText(`ZeeTweak proto v${info.version} (${dt} ms)`);
       appendLog(
@@ -341,6 +366,7 @@ export function App() {
         setStatusText(`Probing ${rate} baud...`);
       });
       setCurrentBaud(res.baud);
+      setSupportsFlashBackup(res.info.supportsFlashBackup);
       setStatusText(`Detected scope at ${res.baud} baud`);
       appendLog(
         `Detected ZeeTweak scope at ${res.baud} baud (proto v${res.info.version}, caps=0x${res.info.caps.toString(16)}).`,
@@ -512,6 +538,9 @@ export function App() {
           });
           appendLog(`Loaded ${parsed.captures.length} ASCII dump(s) from ${file.name}.`, "ok");
         } else if (parsed.kind === "zwflsh") {
+          const manifest = await buildPersistManifest(parsed.flash);
+          setFlashBackup({ dump: parsed.flash, rawContainer: bytes, manifest });
+          setToolsTab("flash");
           appendLog(
             `Validated ZWFLSH backup ${file.name}: 0x${parsed.flash.addr.toString(16)} (${parsed.flash.length} B, CRC32 OK).`,
             "ok",
@@ -616,6 +645,82 @@ export function App() {
     appendLog("Exported calibrated CSV.", "ok");
   };
 
+  const handleStartFlashBackup = async (): Promise<void> => {
+    const link = linkRef.current;
+    if (!link) return;
+    setBusy(true);
+    setFlashError(null);
+    setFlashProgress({ received: 0, total: 430_080 });
+    try {
+      const info = await link.hello(2);
+      setSupportsFlashBackup(info.supportsFlashBackup);
+      if (!info.supportsFlashBackup) {
+        const msg = `Firmware does not advertise CAP_FLASH (caps=0x${info.caps.toString(16)}).`;
+        setFlashError(msg);
+        appendLog(msg, "warn");
+        return;
+      }
+      const res = await link.readPersistFlash(undefined, undefined, (received, total) => {
+        setFlashProgress({ received, total });
+      });
+      const dump = parseZwFlash(res.data);
+      const manifest = await buildPersistManifest(dump);
+      setFlashBackup({
+        dump,
+        rawContainer: res.data,
+        manifest,
+        elapsedMs: res.elapsedMs,
+      });
+      setStatusText(
+        `Flash backup OK (${dump.length.toLocaleString()} B in ${(res.elapsedMs / 1000).toFixed(1)} s)`,
+      );
+      appendLog(
+        `Persistent flash backup OK: ${dump.length.toLocaleString()} B, CRC32 ${manifest.crc32Hex}, SHA-256 ${manifest.sha256.slice(0, 16)}… (${res.frames} frames, ${res.crcRetries} CRC retries, ${(res.elapsedMs / 1000).toFixed(1)} s).`,
+        "ok",
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setFlashError(msg);
+      appendLog(`Flash backup failed: ${msg}`, "err");
+    } finally {
+      setFlashProgress(null);
+      setBusy(false);
+    }
+  };
+
+  const handleInspectOfflineFlash = async (file: File): Promise<void> => {
+    setFlashError(null);
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const dump = parseZwFlash(bytes);
+      const manifest = await buildPersistManifest(dump);
+      setFlashBackup({ dump, rawContainer: bytes, manifest });
+      appendLog(`Loaded offline ZWFLSH ${file.name} (${dump.length.toLocaleString()} B, CRC32 OK).`, "ok");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setFlashError(msg);
+      appendLog(`Invalid ZWFLSH file ${file.name}: ${msg}`, "err");
+    }
+  };
+
+  const handleLoadPhosphorDemo = (): void => {
+    const item = createPhosphorDemoCapture();
+    addCapture(item, false);
+    setSettings((s) => ({ ...s, viewMode: "phosphor" }));
+    setToolsTab(null);
+    setStatusText("Loaded 60k Phosphor demo (try toggling Line vs Phosphor)");
+    appendLog("Loaded 60k noisy AM + glitch Phosphor demo trace.", "ok");
+  };
+
+  const handleLoadSincDemo = (): void => {
+    const item = createSincDemoCapture();
+    addCapture(item, false);
+    setSettings((s) => ({ ...s, viewMode: "sinc" }));
+    setToolsTab(null);
+    setStatusText("Loaded 48-pt Sinc demo (try toggling Line vs Sinc)");
+    appendLog("Loaded 48-sample 50 ns/div Sinc demo trace.", "ok");
+  };
+
   const handleCopyLog = async (): Promise<void> => {
     try {
       const text = logs.map((l) => `[${l.time}] ${l.message}`).join("\n");
@@ -651,6 +756,7 @@ export function App() {
         onCaptureFpga={() => void handleCaptureFpga()}
         onTogglePoll={(mode) => void handleTogglePoll(mode)}
         onFreezeLive={handleFreezeLive}
+        onOpenTools={(tab) => setToolsTab(tab)}
         onToggleWinUsbHelp={() => setShowWinUsbHelp((v) => !v)}
       />
 
@@ -729,6 +835,51 @@ export function App() {
           onClear={() => setLogs([])}
           onCopy={() => void handleCopyLog()}
           onClose={() => setLogOpen(false)}
+        />
+      )}
+
+      {toolsTab !== null && (
+        <ToolsModal
+          initialTab={toolsTab}
+          connected={connected}
+          busy={busy}
+          currentBaud={currentBaud}
+          supportsFlashBackup={supportsFlashBackup}
+          flashProgress={flashProgress}
+          flashBackup={flashBackup}
+          flashError={flashError}
+          onClose={() => setToolsTab(null)}
+          onStartFlashBackup={() => void handleStartFlashBackup()}
+          onInspectOfflineFlash={(file) => void handleInspectOfflineFlash(file)}
+          onDownloadFlashBin={() => {
+            if (!flashBackup) return;
+            downloadBlob(
+              new Blob([new Uint8Array(flashBackup.dump.payload)], {
+                type: "application/octet-stream",
+              }),
+              `Zeeweii_Backup_${timestampSlug()}.bin`,
+            );
+          }}
+          onDownloadFlashContainer={() => {
+            if (!flashBackup) return;
+            downloadBlob(
+              new Blob([new Uint8Array(flashBackup.rawContainer)], {
+                type: "application/octet-stream",
+              }),
+              `Zeeweii_Backup_${timestampSlug()}.zwflsh`,
+            );
+          }}
+          onDownloadFlashManifest={() => {
+            if (!flashBackup) return;
+            downloadBlob(
+              new Blob([JSON.stringify(flashBackup.manifest, null, 2) + "\n"], {
+                type: "application/json",
+              }),
+              `Zeeweii_Backup_${timestampSlug()}.manifest.json`,
+            );
+          }}
+          onLoadPhosphorDemo={handleLoadPhosphorDemo}
+          onLoadSincDemo={handleLoadSincDemo}
         />
       )}
     </div>

@@ -30,6 +30,7 @@ export interface ConnectionBarProps {
   onCaptureFpga: () => void;
   onTogglePoll: (mode: "lcd" | "fpga") => void;
   onFreezeLive: () => void;
+  onOpenTools: (tab: "flash" | "demos") => void;
   onToggleWinUsbHelp: () => void;
 }
 
@@ -173,6 +174,9 @@ export function ConnectionBar(props: ConnectionBarProps) {
               Freeze to Gallery
             </button>
           )}
+          <div className="sep" />
+          <button onClick={() => props.onOpenTools("flash")}>Flash Backup</button>
+          <button onClick={() => props.onOpenTools("demos")}>Demo Traces</button>
         </div>
         <span className="status-mono">
           {connected

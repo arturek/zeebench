@@ -30,6 +30,8 @@ export interface ZwFlashDump {
   version: number;
   addr: number;
   length: number;
+  flashBase: number;
+  flashSize: number;
   crc32: number;
   payload: Uint8Array;
 }
@@ -48,6 +50,8 @@ export interface PersistManifest {
   createdAt: string;
   addrHex: string;
   length: number;
+  flashBaseHex: string;
+  flashSize: number;
   crc32Hex: string;
   sha256: string;
   regions: PersistManifestRegion[];
@@ -74,7 +78,9 @@ export function parseZwFlash(data: Uint8Array): ZwFlashDump {
   const version = dv.getUint32(8, true);
   const addr = dv.getUint32(12, true);
   const length = dv.getUint32(16, true);
-  const wantCrc = dv.getUint32(20, true);
+  const flashBase = dv.getUint32(20, true);
+  const flashSize = dv.getUint32(24, true);
+  const wantCrc = dv.getUint32(28, true);
 
   if (version !== ZWFLSH_VERSION) {
     throw new Error(`Unsupported ZWFLSH version ${version}`);
@@ -91,7 +97,7 @@ export function parseZwFlash(data: Uint8Array): ZwFlashDump {
     );
   }
 
-  return { version, addr, length, crc32: gotCrc, payload };
+  return { version, addr, length, flashBase, flashSize, crc32: gotCrc, payload };
 }
 
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
@@ -122,6 +128,8 @@ export async function buildPersistManifest(dump: ZwFlashDump): Promise<PersistMa
     createdAt: new Date().toISOString(),
     addrHex: `0x${dump.addr.toString(16).toUpperCase().padStart(8, "0")}`,
     length: dump.length,
+    flashBaseHex: `0x${dump.flashBase.toString(16).toUpperCase().padStart(8, "0")}`,
+    flashSize: dump.flashSize,
     crc32Hex: `0x${dump.crc32.toString(16).toUpperCase().padStart(8, "0")}`,
     sha256: await sha256Hex(dump.payload),
     regions,

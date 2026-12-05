@@ -20,15 +20,20 @@ describe("ZWFLSH persistent flash backup parser", () => {
     dv.setUint32(8, ZWFLSH_VERSION, true);
     dv.setUint32(12, PERSIST_FLASH_BASE, true);
     dv.setUint32(16, payload.length, true);
-    dv.setUint32(20, crc32(payload), true);
+    dv.setUint32(20, 0x08000000, true); // flashBase
+    dv.setUint32(24, 0x00100000, true); // flashSize
+    dv.setUint32(28, crc32(payload), true);
     buf.set(payload, ZWFLSH_HEADER_LEN);
 
     expect(isZwFlash(buf)).toBe(true);
     const parsed = parseZwFlash(buf);
     expect(parsed.length).toBe(payload.length);
+    expect(parsed.flashBase).toBe(0x08000000);
+    expect(parsed.flashSize).toBe(0x00100000);
 
     const manifest = await buildPersistManifest(parsed);
     expect(manifest.regions.length).toBe(4);
+    expect(manifest.flashBaseHex).toBe("0x08000000");
     expect(manifest.regions[0]?.label).toBe("factory info / UUID");
     expect(manifest.sha256.length).toBe(64);
   });

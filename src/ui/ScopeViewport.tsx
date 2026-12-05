@@ -574,6 +574,8 @@ export function ScopeViewport(props: ScopeViewportProps) {
             onChange={(e) => props.onViewModeChange(e.target.value as ViewMode)}
           >
             <option value="line">View: Line</option>
+            <option value="phosphor">View: Phosphor</option>
+            <option value="sinc">View: Sinc</option>
             <option value="dot">View: Dot</option>
             <option value="smooth">View: Smooth</option>
           </select>
