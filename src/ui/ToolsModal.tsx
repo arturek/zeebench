@@ -1,7 +1,15 @@
 import { useEffect, useRef, useState } from "react";
+import {
+  DSO_PERSIST_START,
+  type FlsValidationReport,
+} from "../parsers/fls.ts";
 import type { PersistManifest, ZwFlashDump } from "../parsers/zwflsh.ts";
+import {
+  W806_FLASH_BAUD_OPTIONS,
+  type FlashProgress,
+} from "../transport/w806-flasher.ts";
 
-export type ToolsTab = "flash" | "demos";
+export type ToolsTab = "flash" | "firmware" | "demos";
 
 export interface FlashBackupState {
   dump: ZwFlashDump;
@@ -19,35 +27,64 @@ export interface ToolsModalProps {
   flashProgress: { received: number; total: number } | null;
   flashBackup: FlashBackupState | null;
   flashError: string | null;
+  flsReport: FlsValidationReport | null;
+  flsFlashProgress: FlashProgress | null;
+  flsFlashError: string | null;
+  flashingActive: boolean;
   onClose: () => void;
   onStartFlashBackup: () => void;
   onInspectOfflineFlash: (file: File) => void;
   onDownloadFlashBin: () => void;
   onDownloadFlashContainer: () => void;
   onDownloadFlashManifest: () => void;
+  onInspectFlsFile: (file: File) => void;
+  onStartFirmwareFlash: (targetBaud: number, autoResetPulse: boolean) => void;
+  onCancelFirmwareFlash: () => void;
   onLoadPhosphorDemo: () => void;
   onLoadSincDemo: () => void;
 }
 
+function hex32(v: number): string {
+  return `0x${(v >>> 0).toString(16).toUpperCase().padStart(8, "0")}`;
+}
+
 export function ToolsModal(props: ToolsModalProps) {
   const [tab, setTab] = useState<ToolsTab>(props.initialTab);
+  const [flashBaud, setFlashBaud] = useState<number>(1000000);
+  const [autoResetPulse, setAutoResetPulse] = useState<boolean>(false);
+  const [confirmedRisk, setConfirmedRisk] = useState<boolean>(false);
+
   const flashFileRef = useRef<HTMLInputElement | null>(null);
+  const flsFileRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setTab(props.initialTab);
   }, [props.initialTab]);
 
+  // Reset confirmation whenever a new .fls file is loaded
+  useEffect(() => {
+    setConfirmedRisk(false);
+  }, [props.flsReport?.sha256]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === "Escape") props.onClose();
+      if (e.key === "Escape" && !props.flashingActive) props.onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [props]);
 
-  const progressPct =
+  const backupPct =
     props.flashProgress && props.flashProgress.total > 0
       ? Math.min(100, (props.flashProgress.received / props.flashProgress.total) * 100)
+      : 0;
+
+  const flsPct =
+    props.flsFlashProgress && props.flsFlashProgress.totalBlocks > 0
+      ? Math.min(
+          100,
+          (props.flsFlashProgress.blocksSent / props.flsFlashProgress.totalBlocks) * 100,
+        )
       : 0;
 
   return (
@@ -57,7 +94,7 @@ export function ToolsModal(props: ToolsModalProps) {
       aria-modal="true"
       aria-label="zeebench Tools"
       onClick={(e) => {
-        if (e.target === e.currentTarget) props.onClose();
+        if (e.target === e.currentTarget && !props.flashingActive) props.onClose();
       }}
     >
       <div className="modal-card">
@@ -65,21 +102,32 @@ export function ToolsModal(props: ToolsModalProps) {
           <div className="modal-tabs">
             <button
               className={tab === "flash" ? "primary" : ""}
+              disabled={props.flashingActive}
               onClick={() => setTab("flash")}
             >
-              Persistent Flash Backup (0x17)
+              Flash Backup (0x17)
+            </button>
+            <button
+              className={tab === "firmware" ? "primary" : ""}
+              disabled={props.flashingActive}
+              onClick={() => setTab("firmware")}
+            >
+              Firmware (.fls · Experimental)
             </button>
             <button
               className={tab === "demos" ? "primary" : ""}
+              disabled={props.flashingActive}
               onClick={() => setTab("demos")}
             >
-              Demo Traces (Phosphor &amp; Sinc)
+              Demo Traces
             </button>
           </div>
-          <button onClick={props.onClose}>Close</button>
+          <button disabled={props.flashingActive} onClick={props.onClose}>
+            Close
+          </button>
         </div>
 
-        {tab === "flash" ? (
+        {tab === "flash" && (
           <div className="modal-body">
             <p className="hint-text">
               Reads the scope&apos;s persistent flash window (<code>0x08096000..0x080FF000</code>,
@@ -107,7 +155,7 @@ export function ToolsModal(props: ToolsModalProps) {
               <input
                 ref={flashFileRef}
                 type="file"
-                accept=".zwflsh,.bin"
+                accept=".zwflsh,.zflsh,.bin"
                 style={{ display: "none" }}
                 onChange={(e) => {
                   const file = e.target.files?.[0];
@@ -129,11 +177,11 @@ export function ToolsModal(props: ToolsModalProps) {
             {props.flashProgress && (
               <div className="progress-wrap">
                 <div className="progress-bar">
-                  <div className="progress-fill" style={{ width: `${progressPct}%` }} />
+                  <div className="progress-fill" style={{ width: `${backupPct}%` }} />
                 </div>
                 <span className="status-mono">
                   {props.flashProgress.received.toLocaleString()} /{" "}
-                  {props.flashProgress.total.toLocaleString()} B ({progressPct.toFixed(1)}%)
+                  {props.flashProgress.total.toLocaleString()} B ({backupPct.toFixed(1)}%)
                 </span>
               </div>
             )}
@@ -240,7 +288,262 @@ export function ToolsModal(props: ToolsModalProps) {
               </div>
             )}
           </div>
-        ) : (
+        )}
+
+        {tab === "firmware" && (
+          <div className="modal-body">
+            <div className="notice-banner" style={{ marginBottom: 10 }}>
+              <span>
+                <strong>EXPERIMENTAL:</strong> The WebUSB W806 XMODEM-1K flasher has{" "}
+                <strong>not yet been tested live on hardware</strong>. Always take a{" "}
+                <strong>Flash Backup (0x17)</strong> first. The <strong>.fls validator</strong>{" "}
+                below runs 100% offline and never touches USB until you explicitly confirm and start
+                flashing.
+              </span>
+            </div>
+
+            <div className="ctrl-group" style={{ marginBottom: 10 }}>
+              <input
+                ref={flsFileRef}
+                type="file"
+                accept=".fls,.bin"
+                style={{ display: "none" }}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) props.onInspectFlsFile(file);
+                  e.target.value = "";
+                }}
+              />
+              <button
+                className="primary"
+                disabled={props.flashingActive}
+                onClick={() => flsFileRef.current?.click()}
+              >
+                Select &amp; Validate .fls File…
+              </button>
+              {props.flsReport && (
+                <span className={`badge ${props.flsReport.safeToFlash ? "ok" : "err"}`}>
+                  {props.flsReport.safeToFlash ? "VALID & SAFE TO FLASH" : "REFUSED / UNSAFE"}
+                </span>
+              )}
+            </div>
+
+            {props.flsReport ? (
+              <div className="panel-section" style={{ marginBottom: 10 }}>
+                <h3>
+                  <span>
+                    {props.flsReport.fileName} ({props.flsReport.fileSize.toLocaleString()} B)
+                  </span>
+                  <span>{props.flsReport.records.length} record(s)</span>
+                </h3>
+                <div className="readout-list" style={{ marginBottom: 8 }}>
+                  <div className="readout-row">
+                    <span className="k">SHA-256</span>
+                    <span>{props.flsReport.sha256}</span>
+                  </div>
+                  {props.flsReport.appRecord && (
+                    <div className="readout-row">
+                      <span className="k">App Flash Span</span>
+                      <span>
+                        {hex32(props.flsReport.appRecord.spanStart)}..
+                        {hex32(props.flsReport.appRecord.spanEnd)} (headroom to calibration:{" "}
+                        {(
+                          DSO_PERSIST_START - props.flsReport.appRecord.spanEnd
+                        ).toLocaleString()}{" "}
+                        B)
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {props.flsReport.records.length > 0 && (
+                  <table className="meas-table" style={{ marginBottom: 8 }}>
+                    <thead>
+                      <tr>
+                        <th>#</th>
+                        <th>Type</th>
+                        <th>Version</th>
+                        <th>Header</th>
+                        <th>Run Addr</th>
+                        <th>Body</th>
+                        <th>Sectors</th>
+                        <th>CRCs</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {props.flsReport.records.map((rec) => (
+                        <tr key={rec.index}>
+                          <td>{rec.index}</td>
+                          <td
+                            title={
+                              rec.imageTypeLabel === "secboot"
+                                ? "Secondary Bootloader (W806 stage-2 bootloader at 0x08002000). Already installed on your scope — skipped during flashing to avoid risking bootloader corruption."
+                                : rec.imageTypeLabel === "app"
+                                  ? "Main oscilloscope application firmware (0x08010000..0x08095FFF). Only this record is flashed."
+                                  : undefined
+                            }
+                            style={
+                              rec.imageTypeLabel === "secboot"
+                                ? { textDecoration: "underline dotted", cursor: "help" }
+                                : undefined
+                            }
+                          >
+                            {rec.imageTypeLabel}
+                          </td>
+                          <td>{rec.version || "—"}</td>
+                          <td>{hex32(rec.headerAddr)}</td>
+                          <td>{hex32(rec.runAddr)}</td>
+                          <td>{rec.runLen.toLocaleString()} B</td>
+                          <td>
+                            {rec.firstSector}–{rec.lastSector}
+                          </td>
+                          <td>
+                            {rec.headerCrcOk && rec.bodyCrcOk
+                              ? "OK"
+                              : `${rec.headerCrcOk ? "H:OK" : "H:BAD"} ${rec.bodyCrcOk ? "B:OK" : "B:BAD"}`}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+
+                {props.flsReport.errors.map((err, i) => (
+                  <div
+                    key={i}
+                    className="notice-banner"
+                    style={{
+                      borderColor: "#da3633",
+                      background: "rgba(248, 81, 73, 0.14)",
+                      color: "#ffb4ae",
+                      marginBottom: 6,
+                    }}
+                  >
+                    <span>
+                      <strong>Refused:</strong> {err}
+                    </span>
+                  </div>
+                ))}
+
+                {props.flsReport.warnings.map((warn, i) => (
+                  <div key={i} className="notice-banner" style={{ marginBottom: 6 }}>
+                    <span>{warn}</span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="empty-box" style={{ marginBottom: 10 }}>
+                Select a WinnerMicro W806 <code>.fls</code> file (or drop it onto the main window)
+                to inspect its header/body JAMCRC-32 checksums, sector map, and verify it does not
+                overlap bootloader or persistent calibration (<code>0x08096000</code>).
+              </div>
+            )}
+
+            {/* Experimental Flasher Controls */}
+            <div className="panel-section">
+              <h3>
+                <span>Experimental WebUSB W806 Flasher</span>
+                <span
+                  title="Flashes only the validated app image (0x08010000..0x08095FFF). Skips secboot (W806 stage-2 bootloader at 0x08002000, already installed on the scope) and refuses any image that overlaps persistent calibration/settings (>= 0x08096000)."
+                  style={{ textDecoration: "underline dotted", cursor: "help" }}
+                >
+                  App Image Only (Protects Secboot &amp; Cal) ⓘ
+                </span>
+              </h3>
+
+              <div className="ctrl-group" style={{ marginBottom: 8 }}>
+                <label className="check-label">
+                  Download baud:
+                  <select
+                    value={flashBaud}
+                    disabled={props.flashingActive}
+                    onChange={(e) => setFlashBaud(Number(e.target.value))}
+                  >
+                    {W806_FLASH_BAUD_OPTIONS.map((rate) => (
+                      <option key={rate} value={rate}>
+                        {rate >= 1_000_000 ? `${rate / 1_000_000}M` : rate} baud
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label
+                  className="check-label"
+                  title="Pulse CH340 RTS/DTR lines to trigger reset; leave unchecked to power-cycle/hold boot manually"
+                >
+                  <input
+                    type="checkbox"
+                    checked={autoResetPulse}
+                    disabled={props.flashingActive}
+                    onChange={(e) => setAutoResetPulse(e.target.checked)}
+                  />
+                  Auto-reset pulse (RTS/DTR)
+                </label>
+              </div>
+
+              <label className="check-label" style={{ marginBottom: 10 }}>
+                <input
+                  type="checkbox"
+                  checked={confirmedRisk}
+                  disabled={!props.flsReport?.safeToFlash || props.flashingActive}
+                  onChange={(e) => setConfirmedRisk(e.target.checked)}
+                />
+                I have backed up persistent flash and understand this flasher is experimental.
+              </label>
+
+              <div className="ctrl-group">
+                <button
+                  className="danger"
+                  disabled={
+                    !props.connected ||
+                    props.busy ||
+                    !props.flsReport?.safeToFlash ||
+                    !confirmedRisk
+                  }
+                  onClick={() => props.onStartFirmwareFlash(flashBaud, autoResetPulse)}
+                >
+                  {props.flashingActive ? "Flashing..." : "Flash Validated App Image (Experimental)"}
+                </button>
+                {props.flashingActive && (
+                  <button onClick={props.onCancelFirmwareFlash}>Cancel</button>
+                )}
+              </div>
+
+              {props.flsFlashProgress && (
+                <div style={{ marginTop: 10 }}>
+                  <div className="progress-wrap">
+                    <div className="progress-bar">
+                      <div className="progress-fill" style={{ width: `${flsPct}%` }} />
+                    </div>
+                    <span className="status-mono">
+                      {props.flsFlashProgress.blocksSent}/{props.flsFlashProgress.totalBlocks} blks (
+                      {flsPct.toFixed(0)}%)
+                    </span>
+                  </div>
+                  <div className="status-mono">{props.flsFlashProgress.message}</div>
+                </div>
+              )}
+
+              {props.flsFlashError && (
+                <div
+                  className="notice-banner"
+                  style={{
+                    borderColor: "#da3633",
+                    background: "rgba(248, 81, 73, 0.14)",
+                    color: "#ffb4ae",
+                    marginTop: 8,
+                  }}
+                >
+                  <span>
+                    <strong>Flash Error:</strong> {props.flsFlashError}
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {tab === "demos" && (
           <div className="modal-body">
             <p className="hint-text">
               Load these purpose-built test captures to see how <strong>View: Phosphor</strong> and{" "}

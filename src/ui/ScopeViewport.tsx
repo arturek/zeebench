@@ -498,7 +498,9 @@ export function ScopeViewport(props: ScopeViewportProps) {
           />
         )}
         {dragOver && (
-          <div className="drop-overlay">Drop .zwcap / .bin / .txt / .zwshot / .zwdump file</div>
+          <div className="drop-overlay">
+            Drop .zwcap / .bin / .txt / .zwshot / .zwdump / .zwflsh / .fls file
+          </div>
         )}
       </div>
 

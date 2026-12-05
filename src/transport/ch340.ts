@@ -36,6 +36,7 @@ export interface ByteTransport {
   readonly isConnected: boolean;
   write(bytes: Uint8Array): Promise<void>;
   setBaud(baudRate: number): Promise<Ch340Divisor>;
+  setModemLines?(dtr: boolean, rts: boolean): Promise<void>;
   onData(listener: (chunk: Uint8Array) => void): () => void;
   onDisconnect(listener: (reason?: string) => void): () => void;
   close(): Promise<void>;
@@ -163,7 +164,7 @@ export class Ch340WebUsbTransport implements ByteTransport {
   ): Promise<{ transport: Ch340WebUsbTransport; divisor: Ch340Divisor }> {
     const initialBaud = options.initialBaud ?? 115200;
     const sendModemOff = options.sendModemOff ?? true;
-    const pipelineDepth = options.pipelineDepth ?? 32;
+    const pipelineDepth = options.pipelineDepth ?? 64;
 
     await dev.open();
     if (dev.configuration === null) {
@@ -280,6 +281,21 @@ export class Ch340WebUsbTransport implements ByteTransport {
     await controlOut(dev, CH340_REQ_WRITE_REG, CH340_REG_LCR, CH340_LCR_8N1);
     this.currentBaud = baudRate;
     return divisor;
+  }
+
+  /**
+   * Set CH340 DTR/RTS modem control lines (active-low on wire: bit 5 = DTR, bit 6 = RTS).
+   * Passing (false, false) writes 0x00FF (both lines inactive).
+   */
+  async setModemLines(dtr: boolean, rts: boolean): Promise<void> {
+    const dev = this.dev;
+    if (!dev || !dev.opened) {
+      throw new Error("USB device is not connected");
+    }
+    let val = 0x00ff;
+    if (dtr) val &= ~0x20;
+    if (rts) val &= ~0x40;
+    await controlOut(dev, CH340_REQ_MODEM_CTRL, val, 0x0000);
   }
 
   async close(): Promise<void> {

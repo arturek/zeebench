@@ -17,6 +17,21 @@ export function crc16CcittFalse(data: Uint8Array): number {
   return crc;
 }
 
+/**
+ * CRC-16/XMODEM: init 0x0000, poly 0x1021, MSB-first, no final XOR.
+ * Used by XMODEM-1K blocks when flashing WinnerMicro W806 firmware.
+ */
+export function crc16Xmodem(data: Uint8Array): number {
+  let crc = 0x0000;
+  for (let i = 0; i < data.length; i++) {
+    crc ^= (data[i] ?? 0) << 8;
+    for (let bit = 0; bit < 8; bit++) {
+      crc = (crc & 0x8000) !== 0 ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
+    }
+  }
+  return crc;
+}
+
 const CRC32_TABLE: Uint32Array = (() => {
   const table = new Uint32Array(256);
   for (let i = 0; i < 256; i++) {

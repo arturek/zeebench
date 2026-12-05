@@ -15,6 +15,11 @@ import {
   type CaptureItem,
 } from "./model/capture.ts";
 import { detectAndParse } from "./parsers/detect.ts";
+import {
+  isFlsContainer,
+  validateFlsFirmware,
+  type FlsValidationReport,
+} from "./parsers/fls.ts";
 import { serializeZwCap } from "./parsers/zwcap.ts";
 import { parseZwDump } from "./parsers/zwdump.ts";
 import { buildPersistManifest, parseZwFlash } from "./parsers/zwflsh.ts";
@@ -32,6 +37,10 @@ import {
   type AppSettings,
 } from "./storage/db.ts";
 import { Ch340WebUsbTransport, isWebUsbSupported } from "./transport/ch340.ts";
+import {
+  flashW806AppImage,
+  type FlashProgress,
+} from "./transport/w806-flasher.ts";
 import { ZeeTweakLink } from "./transport/zeetweak-link.ts";
 import { ConnectionBar, type PollMode } from "./ui/ConnectionBar.tsx";
 import { DiagnosticDrawer, type LogEntry } from "./ui/DiagnosticDrawer.tsx";
@@ -79,11 +88,22 @@ export function App() {
   const [pollMode, setPollMode] = useState<PollMode>(null);
   const [liveFps, setLiveFps] = useState<number | null>(null);
   const [rxBytes, setRxBytes] = useState(0);
+  const rxBytesRef = useRef(0);
+  const rxFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const handleRxBytes = useCallback((delta: number) => {
+    rxBytesRef.current += delta;
+    if (rxFlushTimerRef.current === null) {
+      rxFlushTimerRef.current = setTimeout(() => {
+        rxFlushTimerRef.current = null;
+        setRxBytes(rxBytesRef.current);
+      }, 100);
+    }
+  }, []);
   const [statusText, setStatusText] = useState("Ready");
   const [showWinUsbHelp, setShowWinUsbHelp] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
 
-  // Tools modal state (Flash Backup + Demo Traces)
+  // Tools modal state (Flash Backup + Experimental Firmware Flasher + Demo Traces)
   const [toolsTab, setToolsTab] = useState<ToolsTab | null>(null);
   const [supportsFlashBackup, setSupportsFlashBackup] = useState<boolean | null>(null);
   const [flashProgress, setFlashProgress] = useState<{ received: number; total: number } | null>(
@@ -91,6 +111,11 @@ export function App() {
   );
   const [flashBackup, setFlashBackup] = useState<FlashBackupState | null>(null);
   const [flashError, setFlashError] = useState<string | null>(null);
+  const [flsReport, setFlsReport] = useState<FlsValidationReport | null>(null);
+  const [flsFlashProgress, setFlsFlashProgress] = useState<FlashProgress | null>(null);
+  const [flsFlashError, setFlsFlashError] = useState<string | null>(null);
+  const [flashingActive, setFlashingActive] = useState(false);
+  const flashAbortRef = useRef<AbortController | null>(null);
   const initLoggedRef = useRef(false);
 
   // Display / cursor / zoom state (view tied to capture id)
@@ -151,6 +176,10 @@ export function App() {
   // Clean up USB connection on unmount
   useEffect(() => {
     return () => {
+      if (rxFlushTimerRef.current !== null) {
+        clearTimeout(rxFlushTimerRef.current);
+        rxFlushTimerRef.current = null;
+      }
       pollActiveRef.current = null;
       linkRef.current?.dispose();
       void transportRef.current?.close();
@@ -263,7 +292,7 @@ export function App() {
 
       const link = new ZeeTweakLink(transport, {
         onPassiveData: handlePassivePayload,
-        onRxBytes: (delta) => setRxBytes((prev) => prev + delta),
+        onRxBytes: handleRxBytes,
         onLog: (msg, level) => appendLog(msg, level),
       });
 
@@ -501,6 +530,18 @@ export function App() {
     for (const file of Array.from(files)) {
       try {
         const bytes = new Uint8Array(await file.arrayBuffer());
+        if (isFlsContainer(bytes) || file.name.toLowerCase().endsWith(".fls")) {
+          const report = await validateFlsFirmware(bytes, file.name);
+          setFlsReport(report);
+          setFlsFlashError(null);
+          setFlsFlashProgress(null);
+          setToolsTab("firmware");
+          appendLog(
+            `Validated .fls firmware ${file.name}: ${report.safeToFlash ? "SAFE" : `REFUSED (${report.errors.join("; ")})`}`,
+            report.safeToFlash ? "ok" : "warn",
+          );
+          continue;
+        }
         const parsed = detectAndParse(bytes, settings.deviceVariant);
         if (!parsed) {
           appendLog(`Unrecognized file format: ${file.name} (${bytes.length} B)`, "warn");
@@ -660,8 +701,13 @@ export function App() {
         appendLog(msg, "warn");
         return;
       }
+      let lastProgressUi = 0;
       const res = await link.readPersistFlash(undefined, undefined, (received, total) => {
-        setFlashProgress({ received, total });
+        const now = performance.now();
+        if (received >= total || now - lastProgressUi >= 80) {
+          lastProgressUi = now;
+          setFlashProgress({ received, total });
+        }
       });
       const dump = parseZwFlash(res.data);
       const manifest = await buildPersistManifest(dump);
@@ -701,6 +747,79 @@ export function App() {
       setFlashError(msg);
       appendLog(`Invalid ZWFLSH file ${file.name}: ${msg}`, "err");
     }
+  };
+
+  const handleInspectFlsFile = async (file: File): Promise<void> => {
+    setFlsFlashError(null);
+    setFlsFlashProgress(null);
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const report = await validateFlsFirmware(bytes, file.name);
+      setFlsReport(report);
+      appendLog(
+        `Validated ${file.name}: ${report.records.length} record(s), ${report.safeToFlash ? "SAFE TO FLASH" : `REFUSED (${report.errors.join("; ")})`}`,
+        report.safeToFlash ? "ok" : "warn",
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setFlsFlashError(msg);
+      appendLog(`Failed reading ${file.name}: ${msg}`, "err");
+    }
+  };
+
+  const handleStartFirmwareFlash = async (
+    targetBaud: number,
+    autoResetPulse: boolean,
+  ): Promise<void> => {
+    const transport = transportRef.current;
+    if (!transport || !flsReport?.safeToFlash) return;
+
+    const ac = new AbortController();
+    flashAbortRef.current = ac;
+    setBusy(true);
+    setFlashingActive(true);
+    setFlsFlashError(null);
+    setFlsFlashProgress(null);
+
+    // Temporarily detach ZeeTweakLink so passive push parser ignores bootloader bytes
+    linkRef.current?.dispose();
+    linkRef.current = null;
+
+    try {
+      const res = await flashW806AppImage(transport, flsReport, {
+        targetBaud,
+        autoResetPulse,
+        signal: ac.signal,
+        onProgress: (p) => {
+          setFlsFlashProgress(p);
+          setCurrentBaud(p.baud);
+        },
+        onLog: (msg, level) => appendLog(msg, level),
+      });
+      setStatusText(
+        `Flashed ${flsReport.fileName} (${res.blocksSent} blocks in ${(res.elapsedMs / 1000).toFixed(1)} s)`,
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setFlsFlashError(msg);
+      appendLog(`Firmware flash error: ${msg}`, "err");
+    } finally {
+      flashAbortRef.current = null;
+      setFlashingActive(false);
+      setBusy(false);
+      // Re-attach ZeeTweakLink if transport is still open
+      if (transport.isConnected) {
+        linkRef.current = new ZeeTweakLink(transport, {
+          onPassiveData: handlePassivePayload,
+          onRxBytes: handleRxBytes,
+          onLog: (msg, level) => appendLog(msg, level),
+        });
+      }
+    }
+  };
+
+  const handleCancelFirmwareFlash = (): void => {
+    flashAbortRef.current?.abort();
   };
 
   const handleLoadPhosphorDemo = (): void => {
@@ -848,6 +967,10 @@ export function App() {
           flashProgress={flashProgress}
           flashBackup={flashBackup}
           flashError={flashError}
+          flsReport={flsReport}
+          flsFlashProgress={flsFlashProgress}
+          flsFlashError={flsFlashError}
+          flashingActive={flashingActive}
           onClose={() => setToolsTab(null)}
           onStartFlashBackup={() => void handleStartFlashBackup()}
           onInspectOfflineFlash={(file) => void handleInspectOfflineFlash(file)}
@@ -878,6 +1001,11 @@ export function App() {
               `Zeeweii_Backup_${timestampSlug()}.manifest.json`,
             );
           }}
+          onInspectFlsFile={(file) => void handleInspectFlsFile(file)}
+          onStartFirmwareFlash={(baud, resetPulse) =>
+            void handleStartFirmwareFlash(baud, resetPulse)
+          }
+          onCancelFirmwareFlash={handleCancelFirmwareFlash}
           onLoadPhosphorDemo={handleLoadPhosphorDemo}
           onLoadSincDemo={handleLoadSincDemo}
         />

@@ -189,4 +189,39 @@ describe("ZeeTweakLink", () => {
     expect(Array.from(received[0] ?? [])).toEqual([1, 2, 3, 4, 5]);
     link.dispose();
   });
+
+  it("recovers from a truncated DATA frame via timeout NAK retransmission", async () => {
+    const transport = new MockTransport();
+    transport.baudRate = 2000000;
+    const payload = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
+    let droppedOnce = false;
+
+    transport.onHostFrame = (frame) => {
+      if (frame.type === FRAME_LCD_SCREENSHOT) {
+        const begin = new Uint8Array(10);
+        const dv = new DataView(begin.buffer);
+        dv.setUint8(0, FRAME_OK);
+        dv.setUint16(1, frame.seq, true);
+        dv.setUint8(3, FRAME_CONTAINER_LCD_SCREENSHOT);
+        dv.setUint16(4, 16, true);
+        dv.setUint32(6, payload.length, true);
+        queueMicrotask(() => transport.emitRx(packFrame(FRAME_LCD_SHOT_BEGIN, frame.seq, begin)));
+      } else if (frame.type === FRAME_DATA_ACK) {
+        const pkt = packFrame(FRAME_DATA, 0, payload);
+        if (!droppedOnce) {
+          droppedOnce = true;
+          // Simulate 4 lost bytes in CH340 FIFO
+          queueMicrotask(() => transport.emitRx(pkt.subarray(0, pkt.length - 4)));
+        } else {
+          queueMicrotask(() => transport.emitRx(pkt));
+        }
+      }
+    };
+
+    const link = new ZeeTweakLink(transport);
+    const res = await link.captureLcdScreenshot();
+    expect(Array.from(res.data)).toEqual(Array.from(payload));
+    expect(res.crcRetries).toBe(1);
+    link.dispose();
+  });
 });

@@ -99,3 +99,15 @@ Two USB traps solved by pipelining **32 concurrent `32`-byte (`epIn.packetSize`)
 
 ### `.zwcap` CBOR Container
 - 8-byte magic `ZWCAP\x00\x01\x00` + CBOR-encoded array of `CaptureRecord` objects, interoperable with `wm-tools`.
+
+---
+
+## 4. W806 1 MB Flash Memory Map & `.fls` Validation
+
+| Range | Region | Notes |
+|-------|--------|-------|
+| `0x08000000..0x08001FFF` | Flash header / reserved | Boot metadata |
+| `0x08002000..0x0800FFFF` | `secboot` (stage-2 bootloader) | Initializes flash & verifies app CRC before jumping to `0x08010400`. Bundled in `.fls` files for blank factory chips; **skipped** by `zeebench` to protect the bootloader. |
+| `0x08010000..0x08095FFF` | Application firmware (`app`) | Valid `.fls` app target region (`0xA0FFFF9F` header @ `0x08010000`, body @ `0x08010400`, both JAMCRC-32 verified). |
+| `0x08096000..0x080FEFFF` | Persistent window (`430,080 B`) | Factory UUID, settings, scope & DMM calibration, screenshot index, 63 Gallery screenshots. Backed up via `0x17 PERSIST` (`ZWFLSH`); **never overlapped** by validated app flashes. |
+| `0x080FF000..0x080FFFFF` | Bootloader tail (`4 KB`) | Protected reserved tail. |

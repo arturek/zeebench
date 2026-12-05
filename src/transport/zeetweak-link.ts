@@ -466,6 +466,7 @@ export class ZeeTweakLink {
       let crcRetries = 0;
       let duplicates = 0;
       let outOfOrder = 0;
+      let stallRetries = 0;
       const tAck = ackTimeoutMs(this.transport.baudRate, frameSize);
 
       while (received < total) {
@@ -473,6 +474,20 @@ export class ZeeTweakLink {
         try {
           frame = await this.waitFrame(tAck, true);
         } catch (err) {
+          if (stallRetries < 3) {
+            stallRetries++;
+            crcRetries++;
+            this.parser.reset();
+            await this.sendFrame(
+              FRAME_DATA_ACK,
+              expected,
+              ackPayload(expected, FRAME_CRC_ERROR),
+            );
+            continue;
+          }
+          const abortBuf = new Uint8Array(2);
+          new DataView(abortBuf.buffer).setUint16(0, xid, true);
+          await this.sendFrame(FRAME_ABORT, this.nextSeq(), abortBuf).catch(() => undefined);
           const msg = err instanceof Error ? err.message : String(err);
           throw new Error(
             `${msg} (after ${received}/${total} B, expected seq ${expected}, buffered ${this.parser.bufferedBytes} B)`,
@@ -523,6 +538,7 @@ export class ZeeTweakLink {
           chunks.push(frame.payload);
           received += frame.payload.length;
           expected++;
+          stallRetries = 0;
           options.onProgress?.(received, total);
           await this.sendFrame(FRAME_DATA_ACK, frame.seq, ackPayload(expected, FRAME_OK));
         } else if (frame.seq < expected) {
