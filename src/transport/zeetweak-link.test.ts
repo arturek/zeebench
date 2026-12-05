@@ -1,0 +1,192 @@
+import { describe, expect, it } from "vitest";
+import {
+  CAP_FLASH,
+  FRAME_BAUD_STATUS,
+  FRAME_BUSY,
+  FRAME_CONTAINER_LCD_SCREENSHOT,
+  FRAME_DATA,
+  FRAME_DATA_ACK,
+  FRAME_ERROR,
+  FRAME_HELLO,
+  FRAME_INFO,
+  FRAME_LCD_SCREENSHOT,
+  FRAME_LCD_SHOT_BEGIN,
+  FRAME_OK,
+  FRAME_SET_BAUD,
+  FrameParser,
+  packFrame,
+  type ParsedFrame,
+} from "../protocol/frame.ts";
+import { calcCh340Divisor, type Ch340Divisor } from "./ch340-math.ts";
+import type { ByteTransport } from "./ch340.ts";
+import { ZeeTweakLink } from "./zeetweak-link.ts";
+
+class MockTransport implements ByteTransport {
+  baudRate = 115200;
+  readonly deviceLabel = "1a86:7523 (Mock)";
+  readonly chipVersion = "35 00";
+  isConnected = true;
+
+  private readonly dataListeners = new Set<(chunk: Uint8Array) => void>();
+  private readonly disconnectListeners = new Set<(reason?: string) => void>();
+  private readonly txParser = new FrameParser();
+  onHostFrame?: (frame: ParsedFrame) => void;
+
+  async write(bytes: Uint8Array): Promise<void> {
+    this.txParser.feed(bytes);
+    let f = this.txParser.pop();
+    while (f) {
+      this.onHostFrame?.(f);
+      f = this.txParser.pop();
+    }
+  }
+
+  async setBaud(baudRate: number): Promise<Ch340Divisor> {
+    const d = calcCh340Divisor(baudRate);
+    this.baudRate = baudRate;
+    return d;
+  }
+
+  emitRx(bytes: Uint8Array): void {
+    for (const l of this.dataListeners) l(bytes);
+  }
+
+  onData(listener: (chunk: Uint8Array) => void): () => void {
+    this.dataListeners.add(listener);
+    return () => this.dataListeners.delete(listener);
+  }
+
+  onDisconnect(listener: (reason?: string) => void): () => void {
+    this.disconnectListeners.add(listener);
+    return () => this.disconnectListeners.delete(listener);
+  }
+
+  async close(): Promise<void> {
+    this.isConnected = false;
+  }
+}
+
+describe("ZeeTweakLink", () => {
+  it("completes HELLO -> INFO handshake", async () => {
+    const transport = new MockTransport();
+    transport.onHostFrame = (frame) => {
+      if (frame.type === FRAME_HELLO) {
+        const p = new Uint8Array(9);
+        const dv = new DataView(p.buffer);
+        dv.setUint8(0, 1);
+        dv.setUint16(1, 64, true);
+        dv.setUint16(3, 1024, true);
+        dv.setUint32(5, 0x0f | CAP_FLASH, true);
+        queueMicrotask(() => transport.emitRx(packFrame(FRAME_INFO, frame.seq, p)));
+      }
+    };
+
+    const link = new ZeeTweakLink(transport);
+    const info = await link.hello(1, 300);
+    expect(info.version).toBe(1);
+    expect(info.maxControl).toBe(64);
+    expect(info.maxData).toBe(1024);
+    expect(info.supportsFlashBackup).toBe(true);
+    link.dispose();
+  });
+
+  it("handles BUSY retry, corrupt DATA frame CRC retry, and duplicate ACK", async () => {
+    const transport = new MockTransport();
+    const payloadA = new Uint8Array([10, 20, 30, 40]);
+    const payloadB = new Uint8Array([50, 60, 70]);
+    let reqCount = 0;
+    let sentCorruptOnce = false;
+    let sentDupOnce = false;
+
+    transport.onHostFrame = (frame) => {
+      if (frame.type === FRAME_LCD_SCREENSHOT) {
+        reqCount++;
+        if (reqCount === 1) {
+          const err = new Uint8Array([FRAME_BUSY, FRAME_LCD_SCREENSHOT, 0, 0]);
+          queueMicrotask(() => transport.emitRx(packFrame(FRAME_ERROR, frame.seq, err)));
+          return;
+        }
+        const begin = new Uint8Array(10);
+        const dv = new DataView(begin.buffer);
+        dv.setUint8(0, FRAME_OK);
+        dv.setUint16(1, frame.seq, true);
+        dv.setUint8(3, FRAME_CONTAINER_LCD_SCREENSHOT);
+        dv.setUint16(4, 16, true);
+        dv.setUint32(6, payloadA.length + payloadB.length, true);
+        queueMicrotask(() => transport.emitRx(packFrame(FRAME_LCD_SHOT_BEGIN, frame.seq, begin)));
+      } else if (frame.type === FRAME_DATA_ACK) {
+        const dv = new DataView(frame.payload.buffer, frame.payload.byteOffset);
+        const nextExpected = dv.getUint16(2, true);
+        if (nextExpected === 0) {
+          const pkt = packFrame(FRAME_DATA, 0, payloadA);
+          if (!sentCorruptOnce) {
+            sentCorruptOnce = true;
+            pkt[pkt.length - 1] = (pkt[pkt.length - 1] ?? 0) ^ 0xaa;
+          }
+          queueMicrotask(() => transport.emitRx(pkt));
+        } else if (nextExpected === 1) {
+          if (!sentDupOnce) {
+            sentDupOnce = true;
+            queueMicrotask(() => transport.emitRx(packFrame(FRAME_DATA, 0, payloadA)));
+          } else {
+            queueMicrotask(() => transport.emitRx(packFrame(FRAME_DATA, 1, payloadB)));
+          }
+        }
+      }
+    };
+
+    const link = new ZeeTweakLink(transport);
+    const res = await link.captureLcdScreenshot();
+    expect(Array.from(res.data)).toEqual([10, 20, 30, 40, 50, 60, 70]);
+    expect(res.frames).toBe(2);
+    expect(res.crcRetries).toBe(1);
+    expect(res.duplicates).toBe(1);
+    link.dispose();
+  });
+
+  it("switches baud rate in-place via SET_BAUD and confirms with HELLO", async () => {
+    const transport = new MockTransport();
+    let scopeBaud = 115200;
+
+    transport.onHostFrame = (frame) => {
+      if (frame.type === FRAME_SET_BAUD && transport.baudRate === scopeBaud) {
+        const target = new DataView(frame.payload.buffer, frame.payload.byteOffset).getUint32(
+          0,
+          true,
+        );
+        queueMicrotask(() => {
+          transport.emitRx(packFrame(FRAME_BAUD_STATUS, frame.seq, new Uint8Array([FRAME_OK])));
+          scopeBaud = target;
+        });
+      } else if (frame.type === FRAME_HELLO && transport.baudRate === scopeBaud) {
+        const p = new Uint8Array(9);
+        p[0] = 1;
+        queueMicrotask(() => transport.emitRx(packFrame(FRAME_INFO, frame.seq, p)));
+      }
+    };
+
+    const link = new ZeeTweakLink(transport);
+    const res = await link.negotiateBaud(1000000);
+    expect(res.switched).toBe(true);
+    expect(res.baud).toBe(1000000);
+    expect(transport.baudRate).toBe(1000000);
+    link.dispose();
+  });
+
+  it("buffers passive push bytes and flushes after idle timeout", async () => {
+    const transport = new MockTransport();
+    const received: Uint8Array[] = [];
+    const link = new ZeeTweakLink(transport, {
+      pushIdleMs: 25,
+      onPassiveData: (buf) => received.push(buf),
+    });
+
+    transport.emitRx(new Uint8Array([1, 2, 3]));
+    transport.emitRx(new Uint8Array([4, 5]));
+    await new Promise((r) => setTimeout(r, 60));
+
+    expect(received.length).toBe(1);
+    expect(Array.from(received[0] ?? [])).toEqual([1, 2, 3, 4, 5]);
+    link.dispose();
+  });
+});

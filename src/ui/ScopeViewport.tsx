@@ -1,0 +1,619 @@
+import { useEffect, useRef, useState } from "react";
+import { getSampleCount, type CaptureItem, type ResolvedScale } from "../model/capture.ts";
+import {
+  UNIT_VIEW,
+  X_LIMITS,
+  Y_LIMITS,
+  axisSpan,
+  axisToData,
+  axisToScreen,
+  isUnitView,
+  panAxis,
+  zoomAxisAt,
+  type PlotView,
+} from "../plot/decimate.ts";
+import {
+  computePlotRect,
+  renderScopeCanvas,
+  type CursorState,
+  type HoveredCursor,
+  type PlotRect,
+  type ViewMode,
+} from "../plot/scope-canvas.ts";
+
+export interface ScopeViewportProps {
+  capture: CaptureItem | null;
+  scale: ResolvedScale;
+  view: PlotView;
+  viewMode: ViewMode;
+  showCh1: boolean;
+  showCh2: boolean;
+  showScales: boolean;
+  showDeviceX: boolean;
+  showDeviceY: boolean;
+  useVisibleSlice: boolean;
+  cursors: CursorState;
+  rxBytes: number;
+  statusText: string;
+  onViewChange: (next: PlotView) => void;
+  onCursorsChange: (next: CursorState) => void;
+  onToggleCh1: (val: boolean) => void;
+  onToggleCh2: (val: boolean) => void;
+  onToggleDeviceX: (val: boolean) => void;
+  onToggleDeviceY: (val: boolean) => void;
+  onViewModeChange: (mode: ViewMode) => void;
+  onToggleScales: (val: boolean) => void;
+  onToggleVisibleSlice: (val: boolean) => void;
+  onFilesDropped: (files: FileList) => void;
+}
+
+type DragTarget =
+  | { kind: "pan"; startX: number; startY: number; startView: PlotView }
+  | { kind: "cursor"; xWhich?: "x1" | "x2"; yWhich?: "y1" | "y2" };
+
+function normalizeWheelPx(delta: number, deltaMode: number): number {
+  if (deltaMode === 1) return delta * 32; // DOM_DELTA_LINE
+  if (deltaMode === 2) return delta * 300; // DOM_DELTA_PAGE
+  return delta; // DOM_DELTA_PIXEL
+}
+
+export function ScopeViewport(props: ScopeViewportProps) {
+  const {
+    capture,
+    scale,
+    view,
+    viewMode,
+    showCh1,
+    showCh2,
+    showScales,
+    showDeviceX,
+    showDeviceY,
+    useVisibleSlice,
+    cursors,
+    rxBytes,
+    statusText,
+  } = props;
+
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const scopeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lcdCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const plotRectRef = useRef<PlotRect>(computePlotRect(600, 400, showScales));
+  const dragRef = useRef<DragTarget | null>(null);
+  const preClickCursorsRef = useRef<CursorState | null>(null);
+  const lastClickRef = useRef<{ time: number; x: number; y: number } | null>(null);
+
+  // Live refs so high-frequency wheel / pointer events never read stale React closures
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const cursorsRef = useRef(cursors);
+  cursorsRef.current = cursors;
+  const captureRef = useRef(capture);
+  captureRef.current = capture;
+  const onViewChangeRef = useRef(props.onViewChange);
+  onViewChangeRef.current = props.onViewChange;
+
+  const [size, setSize] = useState({ width: 800, height: 460 });
+  const [dragOver, setDragOver] = useState(false);
+  const [hoverCursorCss, setHoverCursorCss] = useState<string>("crosshair");
+  const [hoveredCursor, setHoveredCursor] = useState<HoveredCursor | null>(null);
+
+  const isLcd = capture?.kind === "lcd-screenshot" && capture.lcd !== null;
+  const hasDeviceX = Boolean(capture?.scopeState?.cursorsXEnable);
+  const hasDeviceY = Boolean(capture?.scopeState?.cursorsYEnable);
+  const hasFullRange = Boolean(capture?.visibleRange);
+
+  // Track stage size for crisp HiDPI rendering
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const obs = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      const w = Math.max(200, Math.floor(entry.contentRect.width));
+      const h = Math.max(180, Math.floor(entry.contentRect.height));
+      setSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
+    });
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, []);
+
+  // Native non-passive wheel listener for smooth proportional high-res wheel zoom & thumbwheel pan
+  useEffect(() => {
+    if (isLcd) return;
+    const canvas = scopeCanvasRef.current;
+    if (!canvas) return;
+
+    const handleNativeWheel = (e: WheelEvent): void => {
+      e.preventDefault();
+      const r = canvas.getBoundingClientRect();
+      const px = e.clientX - r.left;
+      const py = e.clientY - r.top;
+      const rect = plotRectRef.current;
+      const curView = viewRef.current;
+
+      const dx = normalizeWheelPx(e.deltaX, e.deltaMode);
+      const dy = normalizeWheelPx(e.deltaY, e.deltaMode);
+
+      // Horizontal pan via Shift+wheel or horizontal thumbwheel (e.g. Logitech MX Master)
+      if (e.shiftKey || Math.abs(dx) > Math.abs(dy)) {
+        const panPx = Math.abs(dx) > Math.abs(dy) ? dx : dy;
+        const clamped = Math.max(-240, Math.min(240, panPx));
+        const fracDelta = (clamped / Math.max(1, rect.width)) * axisSpan(curView.x) * 0.85;
+        const nextView = { ...curView, x: panAxis(curView.x, fracDelta, X_LIMITS) };
+        viewRef.current = nextView;
+        onViewChangeRef.current(nextView);
+        return;
+      }
+
+      if (dy === 0) return;
+
+      // Proportional exponential zoom: 100 px notch => 1.22x; high-res 6 px ticks => ~1.012x each
+      const clampedY = Math.max(-180, Math.min(180, dy));
+      const factor = Math.pow(1.22, clampedY / 100);
+      const onVoltageMargin = px < rect.left || px > rect.right;
+
+      let nextView: PlotView;
+      if (e.altKey || onVoltageMargin) {
+        const anchor = (py - rect.top) / Math.max(1, rect.height);
+        nextView = {
+          ...curView,
+          y: zoomAxisAt(curView.y, anchor, factor, 8 / 200, Y_LIMITS),
+        };
+      } else {
+        const anchor = (px - rect.left) / Math.max(1, rect.width);
+        const cap = captureRef.current;
+        const totalSamples = cap ? Math.max(10, getSampleCount(cap)) : 1000;
+        const minSpan = Math.min(1, 10 / totalSamples);
+        nextView = {
+          ...curView,
+          x: zoomAxisAt(curView.x, anchor, factor, minSpan, X_LIMITS),
+        };
+      }
+      viewRef.current = nextView;
+      onViewChangeRef.current(nextView);
+    };
+
+    canvas.addEventListener("wheel", handleNativeWheel, { passive: false });
+    return () => canvas.removeEventListener("wheel", handleNativeWheel);
+  }, [isLcd]);
+
+  // Render LCD image
+  useEffect(() => {
+    if (!isLcd || !capture?.lcd) return;
+    const canvas = lcdCanvasRef.current;
+    if (!canvas) return;
+    canvas.width = capture.lcd.width;
+    canvas.height = capture.lcd.height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const img = ctx.createImageData(capture.lcd.width, capture.lcd.height);
+    img.data.set(capture.lcd.rgba);
+    ctx.putImageData(img, 0, 0);
+  }, [isLcd, capture]);
+
+  // Render waveform canvas
+  useEffect(() => {
+    if (isLcd) return;
+    const canvas = scopeCanvasRef.current;
+    if (!canvas) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    canvas.width = Math.round(size.width * dpr);
+    canvas.height = Math.round(size.height * dpr);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    plotRectRef.current = renderScopeCanvas(ctx, size.width, size.height, {
+      capture,
+      scale,
+      view,
+      viewMode,
+      showCh1,
+      showCh2,
+      showScales,
+      showDeviceX,
+      showDeviceY,
+      useVisibleSlice,
+      cursors,
+      hoveredCursor,
+    });
+  }, [
+    isLcd,
+    size,
+    capture,
+    scale,
+    view,
+    viewMode,
+    showCh1,
+    showCh2,
+    showScales,
+    showDeviceX,
+    showDeviceY,
+    useVisibleSlice,
+    cursors,
+    hoveredCursor,
+  ]);
+
+  const localPoint = (clientX: number, clientY: number): { x: number; y: number } => {
+    const canvas = scopeCanvasRef.current;
+    if (!canvas) return { x: 0, y: 0 };
+    const r = canvas.getBoundingClientRect();
+    return { x: clientX - r.left, y: clientY - r.top };
+  };
+
+  const hitTestCursor = (
+    px: number,
+    py: number,
+  ): { xWhich?: "x1" | "x2"; yWhich?: "y1" | "y2"; css: string } => {
+    const rect = plotRectRef.current;
+    if (px < rect.left || px > rect.right || py < rect.top || py > rect.bottom) {
+      return { css: "default" };
+    }
+    const cur = cursorsRef.current;
+    const curView = viewRef.current;
+
+    let bestX: { which: "x1" | "x2"; dist: number } | null = null;
+    if (cur.xEnabled) {
+      for (const which of ["x1", "x2"] as const) {
+        const sx = axisToScreen(curView.x, cur[which]);
+        if (sx < 0 || sx > 1) continue;
+        const lineX = rect.left + sx * rect.width;
+        const dist = Math.abs(lineX - px);
+        // Wider hit area on the top grab handle pill
+        const threshold = py <= rect.top + 22 ? 28 : 14;
+        if (dist <= threshold && (!bestX || dist < bestX.dist)) {
+          bestX = { which, dist };
+        }
+      }
+    }
+
+    let bestY: { which: "y1" | "y2"; dist: number } | null = null;
+    if (cur.yEnabled) {
+      for (const which of ["y1", "y2"] as const) {
+        const sy = axisToScreen(curView.y, cur[which]);
+        if (sy < 0 || sy > 1) continue;
+        const lineY = rect.top + sy * rect.height;
+        const dist = Math.abs(lineY - py);
+        // Wider hit area on the left grab handle pill
+        const threshold = px <= rect.left + 72 ? 16 : 14;
+        if (dist <= threshold && (!bestY || dist < bestY.dist)) {
+          bestY = { which, dist };
+        }
+      }
+    }
+
+    if (bestX && bestY && bestX.dist <= 14 && bestY.dist <= 14) {
+      return { xWhich: bestX.which, yWhich: bestY.which, css: "move" };
+    }
+    if (bestX && (!bestY || bestX.dist <= bestY.dist)) {
+      return { xWhich: bestX.which, css: "ew-resize" };
+    }
+    if (bestY) {
+      return { yWhich: bestY.which, css: "ns-resize" };
+    }
+    return { css: isUnitView(curView) ? "crosshair" : "grab" };
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>): void => {
+    if (isLcd) return;
+    const pt = localPoint(e.clientX, e.clientY);
+    const rect = plotRectRef.current;
+    const curView = viewRef.current;
+    const curCursors = cursorsRef.current;
+
+    // Middle or right button always pans
+    if (e.button === 1 || e.button === 2) {
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      dragRef.current = { kind: "pan", startX: pt.x, startY: pt.y, startView: curView };
+      setHoverCursorCss("grabbing");
+      return;
+    }
+
+    if (e.button !== 0) return;
+
+    // Double-click detection (300 ms, 8 px) -> reset zoom & restore pre-click cursors
+    const now = performance.now();
+    const prev = lastClickRef.current;
+    if (
+      prev &&
+      now - prev.time <= 300 &&
+      Math.hypot(pt.x - prev.x, pt.y - prev.y) <= 8
+    ) {
+      lastClickRef.current = null;
+      viewRef.current = UNIT_VIEW;
+      props.onViewChange(UNIT_VIEW);
+      if (preClickCursorsRef.current) {
+        cursorsRef.current = preClickCursorsRef.current;
+        props.onCursorsChange(preClickCursorsRef.current);
+        preClickCursorsRef.current = null;
+      }
+      return;
+    }
+    lastClickRef.current = { time: now, x: pt.x, y: pt.y };
+    preClickCursorsRef.current = { ...curCursors };
+
+    if (pt.x < rect.left || pt.x > rect.right || pt.y < rect.top || pt.y > rect.bottom) {
+      return;
+    }
+
+    // 1. Check direct hit on an active measurement cursor line or handle tab
+    const hit = hitTestCursor(pt.x, pt.y);
+    if (hit.xWhich || hit.yWhich) {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      dragRef.current = { kind: "cursor", xWhich: hit.xWhich, yWhich: hit.yWhich };
+      setHoveredCursor({ xWhich: hit.xWhich, yWhich: hit.yWhich });
+      const next = { ...curCursors };
+      if (hit.xWhich) {
+        const sx = Math.max(0, Math.min(1, (pt.x - rect.left) / rect.width));
+        next[hit.xWhich] = Math.max(0, Math.min(1, axisToData(curView.x, sx)));
+      }
+      if (hit.yWhich) {
+        const sy = Math.max(0, Math.min(1, (pt.y - rect.top) / rect.height));
+        next[hit.yWhich] = Math.max(Y_LIMITS.lo, Math.min(Y_LIMITS.hi, axisToData(curView.y, sy)));
+      }
+      cursorsRef.current = next;
+      props.onCursorsChange(next);
+      return;
+    }
+
+    // 2. If zoomed in, left-dragging anywhere else pans smoothly
+    if (!isUnitView(curView)) {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      dragRef.current = { kind: "pan", startX: pt.x, startY: pt.y, startView: curView };
+      setHoverCursorCss("grabbing");
+      return;
+    }
+
+    // 3. When unzoomed and cursors are enabled, clicking snaps the nearest cursor line
+    if (curCursors.xEnabled || curCursors.yEnabled) {
+      let dX = Number.POSITIVE_INFINITY;
+      let dY = Number.POSITIVE_INFINITY;
+      let candX: "x1" | "x2" | undefined;
+      let candY: "y1" | "y2" | undefined;
+      if (curCursors.xEnabled) {
+        for (const w of ["x1", "x2"] as const) {
+          const sx = axisToScreen(curView.x, curCursors[w]);
+          const dist = Math.abs(rect.left + sx * rect.width - pt.x);
+          if (dist < dX) {
+            dX = dist;
+            candX = w;
+          }
+        }
+      }
+      if (curCursors.yEnabled) {
+        for (const w of ["y1", "y2"] as const) {
+          const sy = axisToScreen(curView.y, curCursors[w]);
+          const dist = Math.abs(rect.top + sy * rect.height - pt.y);
+          if (dist < dY) {
+            dY = dist;
+            candY = w;
+          }
+        }
+      }
+      const xWhich = dX <= dY ? candX : undefined;
+      const yWhich = dX > dY ? candY : undefined;
+      if (xWhich || yWhich) {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        dragRef.current = { kind: "cursor", xWhich, yWhich };
+        setHoveredCursor({ xWhich, yWhich });
+        const next = { ...curCursors };
+        if (xWhich) {
+          const sx = Math.max(0, Math.min(1, (pt.x - rect.left) / rect.width));
+          next[xWhich] = Math.max(0, Math.min(1, axisToData(curView.x, sx)));
+        }
+        if (yWhich) {
+          const sy = Math.max(0, Math.min(1, (pt.y - rect.top) / rect.height));
+          next[yWhich] = Math.max(Y_LIMITS.lo, Math.min(Y_LIMITS.hi, axisToData(curView.y, sy)));
+        }
+        cursorsRef.current = next;
+        props.onCursorsChange(next);
+      }
+    }
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>): void => {
+    if (isLcd) return;
+    const pt = localPoint(e.clientX, e.clientY);
+    const rect = plotRectRef.current;
+    const drag = dragRef.current;
+
+    if (!drag) {
+      const hit = hitTestCursor(pt.x, pt.y);
+      setHoverCursorCss(hit.css);
+      setHoveredCursor((prev) => {
+        if (prev?.xWhich === hit.xWhich && prev?.yWhich === hit.yWhich) return prev;
+        return hit.xWhich || hit.yWhich ? { xWhich: hit.xWhich, yWhich: hit.yWhich } : null;
+      });
+      return;
+    }
+
+    if (drag.kind === "pan") {
+      const dx = -((pt.x - drag.startX) / Math.max(1, rect.width)) * axisSpan(drag.startView.x);
+      const dy = -((pt.y - drag.startY) / Math.max(1, rect.height)) * axisSpan(drag.startView.y);
+      const nextView: PlotView = {
+        x: panAxis(drag.startView.x, dx, X_LIMITS),
+        y: panAxis(drag.startView.y, dy, Y_LIMITS),
+      };
+      viewRef.current = nextView;
+      props.onViewChange(nextView);
+      return;
+    }
+
+    const curView = viewRef.current;
+    const next = { ...cursorsRef.current };
+    if (drag.xWhich) {
+      const sx = Math.max(0, Math.min(1, (pt.x - rect.left) / rect.width));
+      next[drag.xWhich] = Math.max(0, Math.min(1, axisToData(curView.x, sx)));
+    }
+    if (drag.yWhich) {
+      const sy = Math.max(0, Math.min(1, (pt.y - rect.top) / rect.height));
+      next[drag.yWhich] = Math.max(Y_LIMITS.lo, Math.min(Y_LIMITS.hi, axisToData(curView.y, sy)));
+    }
+    cursorsRef.current = next;
+    props.onCursorsChange(next);
+  };
+
+  const handlePointerUp = (): void => {
+    dragRef.current = null;
+    setHoverCursorCss(isUnitView(viewRef.current) ? "crosshair" : "grab");
+  };
+
+  const handlePointerLeave = (): void => {
+    if (!dragRef.current) {
+      setHoveredCursor(null);
+    }
+  };
+
+  return (
+    <div className="viewport-col">
+      <div
+        ref={stageRef}
+        className={`canvas-stage ${dragOver ? "drag-over" : ""}`}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragOver(true);
+        }}
+        onDragLeave={() => setDragOver(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragOver(false);
+          if (e.dataTransfer.files.length > 0) {
+            props.onFilesDropped(e.dataTransfer.files);
+          }
+        }}
+      >
+        {isLcd ? (
+          <canvas ref={lcdCanvasRef} className="lcd-canvas" />
+        ) : (
+          <canvas
+            ref={scopeCanvasRef}
+            className="scope-canvas"
+            style={{ cursor: hoverCursorCss }}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerUp}
+            onPointerLeave={handlePointerLeave}
+            onContextMenu={(e) => e.preventDefault()}
+          />
+        )}
+        {dragOver && (
+          <div className="drop-overlay">Drop .zwcap / .bin / .txt / .zwshot / .zwdump file</div>
+        )}
+      </div>
+
+      <div className="viewport-controls">
+        <div className="ctrl-group">
+          <label className="check-label">
+            <input
+              type="checkbox"
+              checked={showCh1}
+              disabled={isLcd}
+              onChange={(e) => props.onToggleCh1(e.target.checked)}
+            />
+            <span className="ch1-dot">CH1</span>
+          </label>
+          <label className={`check-label ${!capture?.ch2 || isLcd ? "disabled" : ""}`}>
+            <input
+              type="checkbox"
+              checked={showCh2}
+              disabled={!capture?.ch2 || isLcd}
+              onChange={(e) => props.onToggleCh2(e.target.checked)}
+            />
+            <span className="ch2-dot">CH2</span>
+          </label>
+
+          <div className="sep" />
+
+          <label className={`check-label ${isLcd ? "disabled" : ""}`} title="Show draggable time measurement cursors (X1/X2)">
+            <input
+              type="checkbox"
+              checked={cursors.xEnabled}
+              disabled={isLcd}
+              onChange={(e) => props.onCursorsChange({ ...cursors, xEnabled: e.target.checked })}
+            />
+            <span className="pink-dot">Cursor X</span>
+          </label>
+          <label className={`check-label ${isLcd ? "disabled" : ""}`} title="Show draggable voltage measurement cursors (Y1/Y2)">
+            <input
+              type="checkbox"
+              checked={cursors.yEnabled}
+              disabled={isLcd}
+              onChange={(e) => props.onCursorsChange({ ...cursors, yEnabled: e.target.checked })}
+            />
+            <span className="pink-dot">Cursor Y</span>
+          </label>
+
+          <div className="sep" />
+
+          <label className={`check-label ${!hasDeviceX || isLcd ? "disabled" : ""}`}>
+            <input
+              type="checkbox"
+              checked={showDeviceX}
+              disabled={!hasDeviceX || isLcd}
+              onChange={(e) => props.onToggleDeviceX(e.target.checked)}
+            />
+            <span className="dev-dot">Dev X</span>
+          </label>
+          <label className={`check-label ${!hasDeviceY || isLcd ? "disabled" : ""}`}>
+            <input
+              type="checkbox"
+              checked={showDeviceY}
+              disabled={!hasDeviceY || isLcd}
+              onChange={(e) => props.onToggleDeviceY(e.target.checked)}
+            />
+            <span className="dev-dot">Dev Y</span>
+          </label>
+
+          <div className="sep" />
+
+          <select
+            aria-label="Waveform view mode"
+            value={viewMode}
+            disabled={isLcd}
+            onChange={(e) => props.onViewModeChange(e.target.value as ViewMode)}
+          >
+            <option value="line">View: Line</option>
+            <option value="dot">View: Dot</option>
+            <option value="smooth">View: Smooth</option>
+          </select>
+
+          <label className="check-label">
+            <input
+              type="checkbox"
+              checked={showScales}
+              disabled={isLcd}
+              onChange={(e) => props.onToggleScales(e.target.checked)}
+            />
+            Scales
+          </label>
+
+          {hasFullRange && !isLcd && (
+            <label
+              className="check-label"
+              title="Toggle between scope visible window and full FPGA memory"
+            >
+              <input
+                type="checkbox"
+                checked={useVisibleSlice}
+                onChange={(e) => props.onToggleVisibleSlice(e.target.checked)}
+              />
+              Screen Window
+            </label>
+          )}
+
+          {!isLcd && !isUnitView(view) && (
+            <button onClick={() => props.onViewChange(UNIT_VIEW)}>Reset Zoom</button>
+          )}
+        </div>
+
+        <div
+          className="status-mono"
+          title="Wheel: zoom X · Alt+Wheel: zoom Y · Drag/Thumbwheel: pan · Double-click: reset zoom"
+        >
+          {statusText} · RX: {rxBytes.toLocaleString()} B
+        </div>
+      </div>
+    </div>
+  );
+}

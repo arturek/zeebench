@@ -1,0 +1,78 @@
+import { describe, expect, it } from "vitest";
+import {
+  DEFAULT_MANUAL_SCALE,
+  captureFromAscii,
+  exportCaptureCsv,
+  resolveCaptureScale,
+  sampleChannelAtUnitX,
+} from "../model/capture.ts";
+import {
+  UNIT_AXIS,
+  X_LIMITS,
+  Y_LIMITS,
+  columnSpans,
+  distinctValues,
+  isUnitAxis,
+  panAxis,
+  smoothSamples,
+  zoomAxisAt,
+} from "./decimate.ts";
+
+describe("Plot decimation, zoom/pan, and scale isolation", () => {
+  it("preserves single-sample spikes in columnSpans", () => {
+    const samples = new Uint8Array(1000).fill(127);
+    samples[503] = 10; // narrow upward spike
+    samples[777] = 240; // narrow downward spike
+
+    const spans = columnSpans(samples, 100);
+    expect(spans.length).toBe(100);
+    expect(spans.some((s) => s.min === 10)).toBe(true);
+    expect(spans.some((s) => s.max === 240)).toBe(true);
+  });
+
+  it("deduplicates dot values and smooths samples", () => {
+    const arr = new Uint8Array([100, 100, 50, 200, 50]);
+    expect(distinctValues(arr, 0, arr.length)).toEqual([50, 100, 200]);
+    const sm = smoothSamples(arr, 1);
+    expect(sm.length).toBe(arr.length);
+  });
+
+  it("snaps to UNIT_AXIS detent when zooming back through 1.0", () => {
+    const zoomedIn = zoomAxisAt(UNIT_AXIS, 0.5, 0.5, 0.01, X_LIMITS);
+    expect(zoomedIn.hi - zoomedIn.lo).toBeCloseTo(0.5, 6);
+
+    const snapped = zoomAxisAt(zoomedIn, 0.3, 2.5, 0.01, X_LIMITS);
+    expect(isUnitAxis(snapped)).toBe(true);
+
+    // Voltage axis allows zooming out past 0..1 to full ADC headroom
+    const zoomedOutY = zoomAxisAt(UNIT_AXIS, 0.5, 1.5, 0.04, Y_LIMITS);
+    expect(zoomedOutY.lo).toBeCloseTo(Y_LIMITS.lo, 6);
+    expect(zoomedOutY.hi).toBeCloseTo(Y_LIMITS.hi, 6);
+
+    // Pan stops cleanly at limits
+    const panned = panAxis(zoomedIn, 10, X_LIMITS);
+    expect(panned.hi).toBeCloseTo(1, 6);
+    expect(panned.lo).toBeCloseTo(0.5, 6);
+  });
+
+  it("exports calibrated CSV using per-capture scale", () => {
+    const cap = captureFromAscii({ ch1: new Uint8Array([27, 127, 227]), ch2: null }, new Uint8Array());
+    const scale = resolveCaptureScale(cap, { ...DEFAULT_MANUAL_SCALE, vPerDivCh1: 2.0 });
+    expect(scale.fromMetadata).toBe(false);
+    const csv = exportCaptureCsv(cap, scale);
+    const lines = csv.trim().split("\n");
+    expect(lines[0]).toBe("index,time_s,ch1_V");
+    // 27 = +4 div = +8V, 127 = 0V, 227 = -4 div = -8V
+    expect(lines[1]).toContain(",8.000000");
+    expect(lines[2]).toContain(",0.000000");
+    expect(lines[3]).toContain(",-8.000000");
+
+    // Verify trace cursor sampling at unitX = 0, 0.5, 1
+    const s0 = sampleChannelAtUnitX(cap, cap.ch1, 0, false, 2.0, 0);
+    const s1 = sampleChannelAtUnitX(cap, cap.ch1, 0.5, false, 2.0, 0);
+    const s2 = sampleChannelAtUnitX(cap, cap.ch1, 1, false, 2.0, 0);
+    expect(s0?.volts).toBeCloseTo(8, 5);
+    expect(s1?.volts).toBeCloseTo(0, 5);
+    expect(s2?.volts).toBeCloseTo(-8, 5);
+  });
+});

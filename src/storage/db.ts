@@ -1,0 +1,128 @@
+/**
+ * IndexedDB persistence for captures and localStorage persistence for user settings.
+ */
+
+import {
+  DEFAULT_MANUAL_SCALE,
+  type CaptureItem,
+  type ManualScale,
+} from "../model/capture.ts";
+import type { DeviceVariant } from "../parsers/screenshot.ts";
+import type { ViewMode } from "../plot/scope-canvas.ts";
+
+const DB_NAME = "zeebench-v1";
+const STORE_CAPTURES = "captures";
+const SETTINGS_KEY = "zeebench:settings:v1";
+
+export interface AppSettings {
+  initialBaud: number;
+  targetBaud: number;
+  deviceVariant: DeviceVariant;
+  viewMode: ViewMode;
+  showScales: boolean;
+  beepOnCapture: boolean;
+  useVisibleSlice: boolean;
+  manualScale: ManualScale;
+}
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  initialBaud: 115200,
+  targetBaud: 2000000,
+  deviceVariant: "dso3d12",
+  viewMode: "line",
+  showScales: true,
+  beepOnCapture: true,
+  useVisibleSlice: true,
+  manualScale: DEFAULT_MANUAL_SCALE,
+};
+
+export function loadSettings(): AppSettings {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (!raw) return DEFAULT_SETTINGS;
+    const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    return {
+      ...DEFAULT_SETTINGS,
+      ...parsed,
+      manualScale: {
+        ...DEFAULT_MANUAL_SCALE,
+        ...(parsed.manualScale ?? {}),
+      },
+    };
+  } catch {
+    return DEFAULT_SETTINGS;
+  }
+}
+
+export function saveSettings(settings: AppSettings): void {
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    // Ignore quota / private mode failures
+  }
+}
+
+function openDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === "undefined") {
+      reject(new Error("IndexedDB unavailable"));
+      return;
+    }
+    const req = indexedDB.open(DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(STORE_CAPTURES)) {
+        db.createObjectStore(STORE_CAPTURES, { keyPath: "id" });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error ?? new Error("Failed to open IndexedDB"));
+  });
+}
+
+export async function loadCapturesFromDb(): Promise<CaptureItem[]> {
+  try {
+    const db = await openDb();
+    return await new Promise<CaptureItem[]>((resolve, reject) => {
+      const tx = db.transaction(STORE_CAPTURES, "readonly");
+      const req = tx.objectStore(STORE_CAPTURES).getAll();
+      req.onsuccess = () => {
+        const items = (req.result as CaptureItem[]).sort((a, b) =>
+          a.createdAt.localeCompare(b.createdAt),
+        );
+        resolve(items);
+      };
+      req.onerror = () => reject(req.error ?? new Error("Failed reading captures"));
+    });
+  } catch {
+    return [];
+  }
+}
+
+export async function saveCaptureToDb(item: CaptureItem): Promise<void> {
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_CAPTURES, "readwrite");
+      tx.objectStore(STORE_CAPTURES).put(item);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error("Failed saving capture"));
+    });
+  } catch {
+    // Graceful no-op when storage is unavailable
+  }
+}
+
+export async function deleteCaptureFromDb(id: string): Promise<void> {
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_CAPTURES, "readwrite");
+      tx.objectStore(STORE_CAPTURES).delete(id);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error("Failed deleting capture"));
+    });
+  } catch {
+    // Graceful no-op
+  }
+}

@@ -1,0 +1,596 @@
+/**
+ * High-level ZeeTweak 5.x framed protocol session + passive push stream detector.
+ *
+ * Works over any ByteTransport (Ch340WebUsbTransport on real hardware, or a
+ * deterministic mock in Vitest unit tests).
+ */
+
+import { concatBytes } from "../protocol/bytes.ts";
+import {
+  AUTO_BAUD_PROBE_ORDER,
+  CAP_FLASH,
+  FRAME_ABORT,
+  FRAME_BAD_RATE,
+  FRAME_BAUD_STATUS,
+  FRAME_BUSY,
+  FRAME_CONTAINER_FLASH,
+  FRAME_CONTAINER_FPGA_CAPTURE,
+  FRAME_CONTAINER_LCD_SCREENSHOT,
+  FRAME_CRC_ERROR,
+  FRAME_DATA,
+  FRAME_DATA_ACK,
+  FRAME_ERROR,
+  FRAME_FPGA_CAPTURE,
+  FRAME_FPGA_CAPTURE_BEGIN,
+  FRAME_HELLO,
+  FRAME_INFO,
+  FRAME_LCD_SCREENSHOT,
+  FRAME_LCD_SHOT_BEGIN,
+  FRAME_MAX_DATA,
+  FRAME_OK,
+  FRAME_OUT_OF_ORDER,
+  FRAME_PERSIST,
+  FRAME_PERSIST_BEGIN,
+  FRAME_SET_BAUD,
+  FRAME_VERSION,
+  FrameParser,
+  packFrame,
+  statusName,
+  type ParsedFrame,
+} from "../protocol/frame.ts";
+import type { ByteTransport } from "./ch340.ts";
+
+export const PERSIST_BASE = 0x08096000;
+export const PERSIST_LIMIT = 0x080ff000;
+export const PUSH_IDLE_MS = 500;
+
+export interface ScopeInfo {
+  version: number;
+  maxControl: number;
+  maxData: number;
+  caps: number;
+  supportsFlashBackup: boolean;
+}
+
+export interface TransferResult {
+  data: Uint8Array;
+  frames: number;
+  crcRetries: number;
+  duplicates: number;
+  outOfOrder: number;
+  elapsedMs: number;
+}
+
+export interface FetchOptions {
+  reqTimeoutMs?: number;
+  reqPayload?: Uint8Array;
+  onProgress?: (received: number, total: number) => void;
+}
+
+export interface LinkOptions {
+  pushIdleMs?: number;
+  onPassiveData?: (payload: Uint8Array) => void;
+  onRxBytes?: (deltaBytes: number) => void;
+  onLog?: (message: string, level: "info" | "ok" | "warn" | "err") => void;
+}
+
+export class ScopeProtocolError extends Error {
+  readonly code: number;
+  readonly reqType: number;
+
+  constructor(code: number, reqType: number, message?: string) {
+    super(message ?? `Scope error ${statusName(code)} (type 0x${reqType.toString(16)})`);
+    this.name = "ScopeProtocolError";
+    this.code = code;
+    this.reqType = reqType;
+  }
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+export function wireTimeoutMs(baud: number, nbytes = 40): number {
+  return Math.max(500, (nbytes * 10000) / Math.max(baud, 1) + 100);
+}
+
+export function ackTimeoutMs(baud: number, frameSize = FRAME_MAX_DATA): number {
+  return Math.max(1000, (2 * ((frameSize + 12) * 10000)) / Math.max(baud, 1) + 250);
+}
+
+export class ZeeTweakLink {
+  private readonly transport: ByteTransport;
+  private readonly parser = new FrameParser();
+  private readonly pushIdleMs: number;
+  private readonly onPassiveData?: (payload: Uint8Array) => void;
+  private readonly onRxBytes?: (deltaBytes: number) => void;
+  private readonly onLog?: (message: string, level: "info" | "ok" | "warn" | "err") => void;
+  private readonly unsubData: () => void;
+
+  private activeMode: "passive" | "framed" = "passive";
+  private frameWaiter: (() => void) | null = null;
+  private pushChunks: Uint8Array[] = [];
+  private pushTimer: ReturnType<typeof setTimeout> | null = null;
+  private seqCounter = 0;
+
+  constructor(transport: ByteTransport, options: LinkOptions = {}) {
+    this.transport = transport;
+    this.pushIdleMs = options.pushIdleMs ?? PUSH_IDLE_MS;
+    this.onPassiveData = options.onPassiveData;
+    this.onRxBytes = options.onRxBytes;
+    this.onLog = options.onLog;
+
+    this.unsubData = this.transport.onData((chunk) => this.handleRxChunk(chunk));
+  }
+
+  get baudRate(): number {
+    return this.transport.baudRate;
+  }
+
+  dispose(): void {
+    this.unsubData();
+    this.clearPushBuffer();
+    this.frameWaiter = null;
+    this.parser.reset();
+  }
+
+  private nextSeq(): number {
+    this.seqCounter = (this.seqCounter % 0xffff) + 1;
+    return this.seqCounter;
+  }
+
+  private clearPushBuffer(): void {
+    if (this.pushTimer !== null) {
+      clearTimeout(this.pushTimer);
+      this.pushTimer = null;
+    }
+    this.pushChunks = [];
+  }
+
+  private handleRxChunk(chunk: Uint8Array): void {
+    this.onRxBytes?.(chunk.length);
+    if (this.activeMode === "framed") {
+      this.parser.feed(chunk);
+      if (this.frameWaiter && this.parser.pendingCount > 0) {
+        const wake = this.frameWaiter;
+        this.frameWaiter = null;
+        wake();
+      }
+    } else {
+      this.pushChunks.push(chunk.slice());
+      if (this.pushTimer !== null) {
+        clearTimeout(this.pushTimer);
+      }
+      this.pushTimer = setTimeout(() => this.flushPushBuffer(), this.pushIdleMs);
+    }
+  }
+
+  private flushPushBuffer(): void {
+    this.pushTimer = null;
+    if (this.pushChunks.length === 0) return;
+    const payload = concatBytes(this.pushChunks);
+    this.pushChunks = [];
+    this.onPassiveData?.(payload);
+  }
+
+  private async sendFrame(
+    type: number,
+    seq: number,
+    payload: Uint8Array = new Uint8Array(0),
+  ): Promise<void> {
+    await this.transport.write(packFrame(type, seq, payload));
+  }
+
+  private waitFrame(timeoutMs: number, allowCorrupt = false): Promise<ParsedFrame> {
+    return new Promise<ParsedFrame>((resolve, reject) => {
+      const deadline = performance.now() + timeoutMs;
+      const check = (): void => {
+        while (this.parser.pendingCount > 0) {
+          const frame = this.parser.pop();
+          if (!frame) break;
+          if (!frame.crcOk) {
+            if (allowCorrupt) {
+              resolve(frame);
+              return;
+            }
+            continue;
+          }
+          if (frame.version !== FRAME_VERSION) continue;
+          resolve(frame);
+          return;
+        }
+        const rem = deadline - performance.now();
+        if (rem <= 0) {
+          reject(new Error(`Timeout waiting for frame (${Math.round(timeoutMs)} ms)`));
+          return;
+        }
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        this.frameWaiter = () => {
+          if (timer !== null) clearTimeout(timer);
+          check();
+        };
+        timer = setTimeout(() => {
+          this.frameWaiter = null;
+          reject(new Error(`Timeout waiting for frame (${Math.round(timeoutMs)} ms)`));
+        }, rem);
+      };
+      check();
+    });
+  }
+
+  private async waitReply(seq: number, timeoutMs: number): Promise<ParsedFrame> {
+    const end = performance.now() + timeoutMs;
+    while (true) {
+      const rem = end - performance.now();
+      if (rem <= 0) {
+        throw new Error(`No reply within ${Math.round(timeoutMs)} ms`);
+      }
+      const frame = await this.waitFrame(rem, false);
+      if (frame.type === FRAME_DATA) {
+        await this.sendFrame(FRAME_ABORT, this.nextSeq(), new Uint8Array(2));
+        continue;
+      }
+      if (frame.type === FRAME_ERROR) {
+        if (frame.seq !== seq) continue;
+        const code = frame.payload.length >= 1 ? (frame.payload[0] ?? 10) : 10;
+        const reqType = frame.payload.length >= 2 ? (frame.payload[1] ?? 0) : 0;
+        throw new ScopeProtocolError(code, reqType);
+      }
+      if (frame.seq === seq) {
+        return frame;
+      }
+    }
+  }
+
+  private async runFramed<T>(fn: () => Promise<T>): Promise<T> {
+    this.clearPushBuffer();
+    this.parser.reset();
+    this.activeMode = "framed";
+    try {
+      return await fn();
+    } finally {
+      this.frameWaiter = null;
+      this.parser.reset();
+      this.activeMode = "passive";
+    }
+  }
+
+  private async sendHelloInFramed(attempts = 3, timeoutMs?: number): Promise<ScopeInfo> {
+    const tmo = timeoutMs ?? wireTimeoutMs(this.transport.baudRate);
+    const seq = this.nextSeq();
+    for (let i = 0; i < attempts; i++) {
+      await this.sendFrame(FRAME_HELLO, seq);
+      try {
+        const frame = await this.waitReply(seq, tmo);
+        if (frame.type !== FRAME_INFO || frame.payload.length < 9) {
+          throw new Error(`Unexpected reply 0x${frame.type.toString(16)} to HELLO`);
+        }
+        const dv = new DataView(
+          frame.payload.buffer,
+          frame.payload.byteOffset,
+          frame.payload.byteLength,
+        );
+        const caps = dv.getUint32(5, true);
+        return {
+          version: dv.getUint8(0),
+          maxControl: dv.getUint16(1, true),
+          maxData: dv.getUint16(3, true),
+          caps,
+          supportsFlashBackup: (caps & CAP_FLASH) !== 0,
+        };
+      } catch (err) {
+        if (i === attempts - 1) throw err;
+      }
+    }
+    throw new Error("HELLO failed");
+  }
+
+  async hello(attempts = 3, timeoutMs?: number): Promise<ScopeInfo> {
+    return this.runFramed(() => this.sendHelloInFramed(attempts, timeoutMs));
+  }
+
+  /**
+   * Perform an in-place ZeeTweak 5.x baud switch (SET_BAUD -> local CH340 switch
+   * -> HELLO confirmation within 1.0 s window, with automatic fallback).
+   */
+  async negotiateBaud(
+    targetBaud: number,
+  ): Promise<{ baud: number; switched: boolean; info?: ScopeInfo }> {
+    const oldBaud = this.transport.baudRate;
+    if (targetBaud === oldBaud) {
+      return { baud: oldBaud, switched: false };
+    }
+
+    this.onLog?.(`In-place baud switch: ${oldBaud} -> ${targetBaud}...`, "info");
+
+    const status = await this.runFramed(async () => {
+      const seq = this.nextSeq();
+      const payload = new Uint8Array(4);
+      new DataView(payload.buffer).setUint32(0, targetBaud, true);
+      await this.sendFrame(FRAME_SET_BAUD, seq, payload);
+      const reply = await this.waitReply(seq, wireTimeoutMs(oldBaud));
+      if (reply.type !== FRAME_BAUD_STATUS || reply.payload.length < 1) {
+        throw new Error(`Unexpected reply 0x${reply.type.toString(16)} to SET_BAUD`);
+      }
+      return reply.payload[0] ?? 10;
+    });
+
+    if (status === FRAME_BAD_RATE) {
+      this.onLog?.(`Scope refused ${targetBaud} baud (BAD_RATE).`, "warn");
+      return { baud: oldBaud, switched: false };
+    }
+    if (status !== FRAME_OK) {
+      throw new ScopeProtocolError(status, FRAME_SET_BAUD);
+    }
+
+    const divisor = await this.transport.setBaud(targetBaud);
+    this.onLog?.(
+      `CH340 switched in-place to ${targetBaud} (0x${divisor.val.toString(16).padStart(4, "0")}). Probing HELLO...`,
+      "info",
+    );
+
+    let confirmed: ScopeInfo | null = null;
+    for (const delayMs of [80, 200, 250]) {
+      await sleep(delayMs);
+      try {
+        confirmed = await this.hello(1, 250);
+        break;
+      } catch {
+        // Retry inside the 1.0s confirmation window
+      }
+    }
+
+    if (confirmed) {
+      this.onLog?.(
+        `Confirmed HELLO at ${targetBaud} baud (proto v${confirmed.version}).`,
+        "ok",
+      );
+      return { baud: targetBaud, switched: true, info: confirmed };
+    }
+
+    this.onLog?.(`No HELLO at ${targetBaud}; reverting CH340 to ${oldBaud}...`, "warn");
+    await sleep(800);
+    await this.transport.setBaud(oldBaud);
+    const recovered = await this.hello(2, 400);
+    this.onLog?.(`Recovered link at ${oldBaud} baud.`, "ok");
+    return { baud: oldBaud, switched: false, info: recovered };
+  }
+
+  /**
+   * Probe candidate baud rates in-place to find an already-configured scope.
+   */
+  async autoDetectBaud(
+    rates: readonly number[] = AUTO_BAUD_PROBE_ORDER,
+    onProbe?: (rate: number) => void,
+  ): Promise<{ baud: number; info: ScopeInfo }> {
+    for (const rate of rates) {
+      onProbe?.(rate);
+      await this.transport.setBaud(rate);
+      await sleep(30);
+      try {
+        const info = await this.hello(1, 250);
+        return { baud: rate, info };
+      } catch {
+        // Try next rate
+      }
+    }
+    throw new Error("No HELLO reply at any tested baud rate (is the scope on ZeeTweak 5.x?)");
+  }
+
+  async fetchContainer(
+    reqType: number,
+    beginType: number,
+    expectedKind: number,
+    options: FetchOptions = {},
+  ): Promise<TransferResult> {
+    const reqTimeoutMs = options.reqTimeoutMs ?? 3000;
+    const reqPayload = options.reqPayload ?? new Uint8Array(0);
+
+    return this.runFramed(async () => {
+      const t0 = performance.now();
+      let begin: ParsedFrame | null = null;
+      let reqSeq = 0;
+
+      for (let busyTry = 0; busyTry < 3; busyTry++) {
+        reqSeq = this.nextSeq();
+        let lastErr: Error | null = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          await this.sendFrame(reqType, reqSeq, reqPayload);
+          try {
+            begin = await this.waitReply(reqSeq, reqTimeoutMs);
+            lastErr = null;
+            break;
+          } catch (err) {
+            const error = err instanceof Error ? err : new Error(String(err));
+            lastErr = error;
+            if (error instanceof ScopeProtocolError && error.code === FRAME_BUSY) {
+              break;
+            }
+          }
+        }
+        if (!lastErr) break;
+        if (
+          lastErr instanceof ScopeProtocolError &&
+          lastErr.code === FRAME_BUSY &&
+          busyTry < 2
+        ) {
+          await this.sendFrame(FRAME_ABORT, this.nextSeq(), new Uint8Array(2));
+          await sleep(100);
+          continue;
+        }
+        throw lastErr;
+      }
+
+      if (!begin || begin.type !== beginType || begin.payload.length < 10) {
+        throw new Error(
+          `Unexpected BEGIN type 0x${begin ? begin.type.toString(16) : "none"}`,
+        );
+      }
+
+      const dv = new DataView(
+        begin.payload.buffer,
+        begin.payload.byteOffset,
+        begin.payload.byteLength,
+      );
+      const status = dv.getUint8(0);
+      const xid = dv.getUint16(1, true);
+      const kind = dv.getUint8(3);
+      const frameSize = dv.getUint16(4, true);
+      const total = dv.getUint32(6, true);
+
+      if (status !== FRAME_OK) {
+        throw new ScopeProtocolError(status, reqType, `BEGIN status ${statusName(status)}`);
+      }
+      if (xid !== reqSeq) {
+        throw new Error(`BEGIN xid ${xid} != seq ${reqSeq}`);
+      }
+      if (kind !== expectedKind) {
+        throw new Error(`BEGIN kind ${kind} != ${expectedKind}`);
+      }
+      if (frameSize <= 0 || frameSize > FRAME_MAX_DATA) {
+        throw new Error(`Invalid BEGIN frame size ${frameSize}`);
+      }
+
+      const ackPayload = (nextExpected: number, code: number): Uint8Array => {
+        const buf = new Uint8Array(5);
+        const view = new DataView(buf.buffer);
+        view.setUint16(0, xid, true);
+        view.setUint16(2, nextExpected & 0xffff, true);
+        view.setUint8(4, code & 0xff);
+        return buf;
+      };
+
+      await this.sendFrame(FRAME_DATA_ACK, xid, ackPayload(0, FRAME_OK));
+
+      const chunks: Uint8Array[] = [];
+      let received = 0;
+      let expected = 0;
+      let crcRetries = 0;
+      let duplicates = 0;
+      let outOfOrder = 0;
+      const tAck = ackTimeoutMs(this.transport.baudRate, frameSize);
+
+      while (received < total) {
+        let frame: ParsedFrame;
+        try {
+          frame = await this.waitFrame(tAck, true);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          throw new Error(
+            `${msg} (after ${received}/${total} B, expected seq ${expected}, buffered ${this.parser.bufferedBytes} B)`,
+          );
+        }
+
+        if (frame.type === FRAME_ERROR) {
+          const code = frame.payload.length >= 1 ? (frame.payload[0] ?? 10) : 10;
+          throw new ScopeProtocolError(
+            code,
+            reqType,
+            `Scope aborted transfer: ${statusName(code)}`,
+          );
+        }
+
+        if (!frame.crcOk) {
+          crcRetries++;
+          await this.sendFrame(
+            FRAME_DATA_ACK,
+            expected,
+            ackPayload(expected, FRAME_CRC_ERROR),
+          );
+          continue;
+        }
+
+        if (
+          (frame.type === FRAME_LCD_SHOT_BEGIN ||
+            frame.type === FRAME_FPGA_CAPTURE_BEGIN ||
+            frame.type === FRAME_PERSIST_BEGIN) &&
+          frame.seq === xid
+        ) {
+          await this.sendFrame(FRAME_DATA_ACK, xid, ackPayload(0, FRAME_OK));
+          continue;
+        }
+
+        if (frame.type !== FRAME_DATA) continue;
+
+        if (frame.seq === expected) {
+          if (
+            frame.payload.length === 0 ||
+            frame.payload.length > frameSize ||
+            received + frame.payload.length > total
+          ) {
+            throw new Error(
+              `Invalid DATA frame ${expected} length ${frame.payload.length} (${received}/${total} B)`,
+            );
+          }
+          chunks.push(frame.payload);
+          received += frame.payload.length;
+          expected++;
+          options.onProgress?.(received, total);
+          await this.sendFrame(FRAME_DATA_ACK, frame.seq, ackPayload(expected, FRAME_OK));
+        } else if (frame.seq < expected) {
+          duplicates++;
+          await this.sendFrame(FRAME_DATA_ACK, frame.seq, ackPayload(expected, FRAME_OK));
+        } else {
+          outOfOrder++;
+          await this.sendFrame(
+            FRAME_DATA_ACK,
+            expected,
+            ackPayload(expected, FRAME_OUT_OF_ORDER),
+          );
+        }
+      }
+
+      return {
+        data: concatBytes(chunks),
+        frames: expected,
+        crcRetries,
+        duplicates,
+        outOfOrder,
+        elapsedMs: performance.now() - t0,
+      };
+    });
+  }
+
+  captureLcdScreenshot(onProgress?: (received: number, total: number) => void): Promise<TransferResult> {
+    return this.fetchContainer(
+      FRAME_LCD_SCREENSHOT,
+      FRAME_LCD_SHOT_BEGIN,
+      FRAME_CONTAINER_LCD_SCREENSHOT,
+      { reqTimeoutMs: 2500, onProgress },
+    );
+  }
+
+  captureFpgaWaveform(onProgress?: (received: number, total: number) => void): Promise<TransferResult> {
+    return this.fetchContainer(
+      FRAME_FPGA_CAPTURE,
+      FRAME_FPGA_CAPTURE_BEGIN,
+      FRAME_CONTAINER_FPGA_CAPTURE,
+      { reqTimeoutMs: 5000, onProgress },
+    );
+  }
+
+  readPersistFlash(
+    addr = PERSIST_BASE,
+    length = PERSIST_LIMIT - addr,
+    onProgress?: (received: number, total: number) => void,
+  ): Promise<TransferResult> {
+    if (addr < PERSIST_BASE || addr >= PERSIST_LIMIT) {
+      throw new RangeError(
+        `Address 0x${addr.toString(16)} outside persistent window 0x${PERSIST_BASE.toString(16)}-0x${(PERSIST_LIMIT - 1).toString(16)}`,
+      );
+    }
+    if (length < 1 || addr + length > PERSIST_LIMIT) {
+      throw new RangeError(
+        `Length ${length} from 0x${addr.toString(16)} exceeds persistent window`,
+      );
+    }
+    const payload = new Uint8Array(8);
+    const dv = new DataView(payload.buffer);
+    dv.setUint32(0, addr >>> 0, true);
+    dv.setUint32(4, length >>> 0, true);
+    return this.fetchContainer(
+      FRAME_PERSIST,
+      FRAME_PERSIST_BEGIN,
+      FRAME_CONTAINER_FLASH,
+      { reqTimeoutMs: 5000, reqPayload: payload, onProgress },
+    );
+  }
+}
