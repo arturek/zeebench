@@ -1,0 +1,101 @@
+# zeebench — Hardware & Protocol Reference
+
+This document records the hardware-verified USB findings, CH340 register sequence, ZeeTweak 5.x framed protocol, and offline/passive capture formats supported by `zeebench`.
+
+---
+
+## 1. WebUSB Direct CH340 Transport (Real DSO3D12 Findings)
+
+Verified live on a Zeeweii **DSO3D12** (WCH CH340, `VID 0x1A86`, `PID 0x7523`, chip version `35 00`, ZeeTweak 5.x firmware):
+
+### Why WebUSB Instead of Web Serial on Windows
+1. Chromium's Windows Web Serial backend asserts `DTR_CONTROL_ENABLE` and `RTS_CONTROL_ENABLE` in Win32 `DCB` during `port.open()`, before JavaScript can clear them. On the DSO3D12, asserting DTR/RTS trips the power/reset circuit and shuts down the scope mid-open.
+2. Web Serial has no in-place `setBaudRate()` (closing and reopening re-pulses DTR/RTS).
+3. Direct **WebUSB** (`navigator.usb`) with the **WinUSB** driver (via Zadig on Windows) avoids both problems.
+
+### CH340 Control Transfer Init Sequence
+All vendor control transfers target `requestType: "vendor"`, `recipient: "device"`:
+
+| Step | Dir | `request` | `value` | `index` | Purpose |
+|------|-----|-----------|---------|---------|---------|
+| 1 | IN (2 B) | `0x5F` | `0x0000` | `0x0000` | Read CH340 chip version |
+| 2 | OUT | `0xA1` | `0x0000` | `0x0000` | Serial init |
+| 3 | OUT | `0x9A` | `0x1312` | `divisorVal` | Set baud prescaler/divisor (in-place!) |
+| 4 | OUT | `0x9A` | `0x2518` | `0x00C3` | Set LCR 8N1 (`ENABLE_RX 0x80 \| ENABLE_TX 0x40 \| CS8 0x03`) |
+| 5 | OUT | `0x9A` | `0x2727` | `0x0000` | Disable hardware flow control |
+| 6 | OUT | `0xA4` | `0x00FF` | `0x0000` | Modem control (**active-low**: `DTR=0x20`, `RTS=0x40`; `0xFF` keeps both inactive) |
+
+### CH340 Baud Divisor Formula (`48,000,000 Hz` Clock)
+```text
+baud = 48_000_000 / (2^(12 - 3*ps - fact) * div)
+ps ∈ [0..3], fact ∈ {0, 1}, div ∈ [fact ? 9 : 2, 256]
+low  = 0x80 | (fact << 2) | ps   // bit 7 disables 32-byte RX holdback
+high = (256 - div) & 0xFF
+val  = (high << 8) | low
+```
+
+Hardware-verified register values:
+
+| Baud Rate | `0x1312` Value | Error | Notes |
+|-----------|----------------|-------|-------|
+| `115200` | `0xCC83` | 0.16% | Scope boot default |
+| `460800` | `0xF383` | 0.16% | Supported (`fact=0, div=13`) |
+| `921600` | `0xF387` | 0.16% | Supported |
+| `1000000` | `0xFA83` | 0.00% | Verified live |
+| `1500000` | `0xFC83` | 0.00% | Supported |
+| `2000000` | `0xFD83` | 0.00% | Verified live (~510–560 ms for 60k dual-ch FPGA capture) |
+
+### Pipelined 32×32 B Bulk IN Reader
+Two USB traps solved by pipelining **32 concurrent `32`-byte (`epIn.packetSize`) `transferIn` URBs** in strict FIFO order:
+1. **FIFO overrun at 1–2 Mbps:** A single `transferIn` loop introduces 1–3 ms JS/IPC gaps that overflow the CH340 RX FIFO.
+2. **Missing ZLP on exact 32-byte multiples:** CH340 does not emit a Zero-Length Packet when a frame's wire length (`payload + 10 B`) is an exact multiple of 32 bytes (e.g., 64 B, 512 B, 608 B), causing large `transferIn(epIn, 2048)` calls to stall indefinitely in WinUSB.
+
+---
+
+## 2. ZeeTweak 5.x Bidirectional Framed Protocol
+
+### Wire Frame
+```text
+[0xA5, 0x5A] + <BBHH(version=1, type, seq, plen)> + payload[0..1024] + <H(crc16)>
+```
+- **CRC-16/CCITT-FALSE:** init `0xFFFF`, poly `0x1021`, MSB-first, no final XOR, computed over the 6-byte header + payload.
+- `seq` cycles `1..=0xFFFF` (little-endian).
+
+### Commands & Responses
+| Request | Response | Payload / Behavior |
+|---------|----------|--------------------|
+| `0x01 HELLO` | `0x81 INFO` | `<BHHI(version, maxControl, maxData, caps)` (`caps & 0x80` = flash backup supported) |
+| `0x02 SET_BAUD` (`<I rate`) | `0x82 BAUD_STATUS` (`<B status`) | On `OK (0)`, switch CH340 baud in-place and confirm with `HELLO` within `1.0 s` (scope auto-reverts if unconfirmed) |
+| `0x10 LCD_SCREENSHOT` | `0x90 BEGIN` (`kind=1`) → `0xC0 DATA` / `0x40 DATA_ACK` | `ZWSHOT\0\0` container |
+| `0x11 FPGA_CAPTURE` | `0x91 BEGIN` (`kind=2`) → `0xC0 DATA` / `0x40 DATA_ACK` | `ZWDUMP\0\0` container |
+| `0x17 PERSIST` (`<II addr, len`) | `0x97 BEGIN` (`kind=3`) → `0xC0 DATA` / `0x40 DATA_ACK` | `ZWFLSH\0\0` container (`0x08096000..0x080FF000`) |
+| `0x40 DATA_ACK` | — | `<HHB(xid, nextExpected, status)` |
+| `0x41 ABORT` | — | `<H(xid)` |
+| `0xFF ERROR` | — | `<BBH(code, reqType, detail)` |
+
+---
+
+## 3. Containers & Passive Formats
+
+### `ZWSHOT\0\0` (LCD Screenshot, v7, 64 B header)
+- Contains 256×RGB565 LE palette + `width * height` indexed framebuffer (`mode=0` RAW or `mode=1` RLE `(count, byte)` pairs), both verified with IEEE CRC-32.
+
+### `ZWDUMP\0\0` (FPGA Capture, v3–v5, 128 B header)
+- Flags: `CH2=0x01`, `BUSY=0x02`, `FULL=0x04`.
+- Sample encoding: `encoding=0` RAW or `encoding=1` 1000-sample blocks (`mode=0` raw, `mode=1` 4-bit zigzag delta with `0xF` + 8-bit escape).
+- Followed by `340 B` settings + `2 × 100 B` measurements (DSO3D12 layout). All 5 sections verified with IEEE CRC-32.
+
+### `ZWFLSH\0\0` (Persistent Flash Backup, v1, 32 B header)
+- Covers persistent flash window `0x08096000..0x080FF000` (`430,080 B`), IEEE CRC-32 verified.
+
+### Legacy 2048-Byte Gallery Screenshot (`2034..=2056` B)
+- `0..300` CH1 min, `300..600` CH1 max, `600..900` CH2 min, `900..1200` CH2 max (inverted screen coordinates: `0` = top, `128` = 0 V center, `255` = bottom).
+- `1200..1740`: settings + CH1/CH2 measurements (`12×i64 LE + 2×i16 LE`).
+- Supports 3 offset maps: `DSO3D12` (v3.x), `DSO2512G v2`, `DSO2512G v1`.
+
+### Stock ASCII Debug Dump
+- `--------CH1--------` followed by decimal integers `0..=255` separated by `" \0"`, optionally followed by `--------CH2--------`.
+- Normalized to screen coordinates (`255 - raw`) to match `wm-tools` schema v2.
+
+### `.zwcap` CBOR Container
+- 8-byte magic `ZWCAP\x00\x01\x00` + CBOR-encoded array of `CaptureRecord` objects, interoperable with `wm-tools`.

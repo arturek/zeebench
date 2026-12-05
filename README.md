@@ -1,0 +1,46 @@
+# zeebench
+
+Browser-based **WebUSB** oscilloscope workbench for **Zeeweii** handheld oscilloscopes (`DSO3D12`, `DSO2512G` v1/v2) running stock firmware or **ZeeTweak 5.x**.
+
+## Features
+
+- **Direct WebUSB CH340 driver** — talks directly to the CH340 USB interface with zero DTR/RTS power-cut glitch on Windows and supports in-place baud switching (`115.2k` → `1M` / `2M`) with no port close/reopen.
+- **ZeeTweak 5.x active protocol** — `HELLO`, in-place `SET_BAUD`, auto-baud detection, live 320×240 LCD screenshots (`ZWSHOT` RAW/RLE), live 60k-sample dual-channel FPGA captures (`ZWDUMP` RAW/4-bit delta), continuous live polling, and persistent flash backup parsing (`ZWFLSH`).
+- **Stock & Gallery passive push capture** — automatically receives 2048-byte Gallery screenshots (`DSO3D12`, `DSO2512G v2`, `DSO2512G v1`) and stock firmware ASCII debug dumps (`--------CH1--------`).
+- **Interactive oscilloscope viewer** — HiDPI 12×8 grid, spike-preserving per-column min/max decimation (`Line`, `Dot`, `Smooth`), wheel zoom & pan with 1× detent, independent pink interactive measurement cursors & green device cursors, per-capture scale isolation, and 14-row auto-measurements.
+- **Offline gallery & export** — `IndexedDB` persistence, drag-and-drop import (`.zwcap`, `.bin`, `.txt`, `.zwshot`, `.zwdump`), `.zwcap` CBOR save/load (compatible with `wm-tools`), PNG save/copy to clipboard, and calibrated CSV export.
+
+## Browser Support
+
+- **Live USB capture:** Chrome / Edge (desktop & Android USB-OTG) over `https://` or `http://127.0.0.1` via WebUSB.
+- **Offline viewing & export:** All modern browsers (Chrome, Edge, Firefox, Safari).
+
+## Windows Setup (WinUSB Prerequisite)
+
+On Windows, the standard WCH `CH341SER` COM driver prevents WebUSB from claiming the interface (and Chromium's Web Serial API trips the DSO3D12's DTR/RTS power/reset circuit on open).
+
+1. Download and open **Zadig** (https://zadig.akeo.ie/).
+2. Enable **Options → List All Devices**.
+3. Select **USB Serial** (`VID 1A86`, `PID 7523`).
+4. Choose **WinUSB** as the target driver and click **Replace Driver**.
+
+*(To revert back to a COM port later: Device Manager → Ports/USB devices → Update driver → Browse my computer → Let me pick → `USB-SERIAL CH340`.)*
+
+## Development
+
+```powershell
+pnpm install
+pnpm run dev        # Start Vite dev server at http://127.0.0.1:5173
+pnpm test           # Run Vitest unit tests
+pnpm run typecheck  # TypeScript strict check
+pnpm run build      # Production build to dist/
+```
+
+## Documentation
+
+- [Protocol & Hardware Notes](docs/PROTOCOL.md)
+- [Third-Party Notices](THIRD_PARTY_NOTICES.md)
+
+## License
+
+Licensed under the **MIT License** — see [LICENSE](LICENSE).
