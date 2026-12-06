@@ -11,7 +11,7 @@ Ideas for future improvements, grouped by whether they work with **existing ZeeT
 - [x] **Math Channels:** Software-computed traces for `CH1 − CH2` (differential), `CH1 + CH2`, `CH1 × CH2` (instantaneous power), and optional low-pass / moving-average filtering.
 - [x] **XY (Lissajous) Mode:** Plot CH1 vs CH2 for phase-shift inspection and I–V curves.
 - [ ] **Protocol Decoders (UART, I²C, SPI, PWM):** Threshold CH1/CH2 into digital edges and render decoded hex/ASCII packet bubbles directly on the zoomed waveform.
-- [ ] **Cursor-Gated Measurements:** Compute Vpp, RMS, Mean, Frequency, Duty Cycle, Pulse Count, and 10%–90% Rise/Fall time strictly between the X1–X2 pink cursors.
+- [x] **Cursor-Gated Measurements:** Compute Vpp, RMS, Mean, Frequency, Duty Cycle, Pulse Count, and 10%–90% Rise/Fall time strictly between the X1–X2 pink cursors.
 
 ### 2. Live Capture & Comparison
 - [ ] **Reference Waveform Overlay:** Pin any saved capture as a translucent ghost trace behind live or newly captured waveforms to compare before/after circuit changes.

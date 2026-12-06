@@ -1,3 +1,5 @@
+import { useMemo } from "react";
+import { computeCursorGatedMeasurements } from "../dsp/gated.ts";
 import {
   MATH_FILTERS,
   MATH_FILTER_WINDOWS,
@@ -35,6 +37,7 @@ import {
 } from "../model/metrics.ts";
 import {
   HORIZONTAL_DIVS,
+  formatDuty,
   formatFreq,
   formatSampleRate,
   formatTime,
@@ -162,6 +165,60 @@ export function MeasurementPanel({
   const xyYName = xySwapAxes ? "CH1" : "CH2";
 
   const traceById = new Map<string, ComputedMathTrace>(mathTraces.map((t) => [t.id, t]));
+
+  const gatedCh1 = useMemo(
+    () =>
+      !isXy && cursors.xEnabled && capture
+        ? computeCursorGatedMeasurements(
+            capture,
+            capture.ch1,
+            cursors.x1,
+            cursors.x2,
+            useVisibleSlice,
+            scale.vPerDivCh1,
+            scale.vOffCh1,
+            totalTimeS,
+          )
+        : null,
+    [
+      isXy,
+      cursors.xEnabled,
+      cursors.x1,
+      cursors.x2,
+      capture,
+      useVisibleSlice,
+      scale.vPerDivCh1,
+      scale.vOffCh1,
+      totalTimeS,
+    ],
+  );
+
+  const gatedCh2 = useMemo(
+    () =>
+      !isXy && cursors.xEnabled && capture?.ch2
+        ? computeCursorGatedMeasurements(
+            capture,
+            capture.ch2,
+            cursors.x1,
+            cursors.x2,
+            useVisibleSlice,
+            scale.vPerDivCh2,
+            scale.vOffCh2,
+            totalTimeS,
+          )
+        : null,
+    [
+      isXy,
+      cursors.xEnabled,
+      cursors.x1,
+      cursors.x2,
+      capture,
+      useVisibleSlice,
+      scale.vPerDivCh2,
+      scale.vOffCh2,
+      totalTimeS,
+    ],
+  );
 
   const statsCh1 = capture
     ? computeChannelStats(capture.ch1, scale.vPerDivCh1, scale.vOffCh1)
@@ -734,6 +791,82 @@ export function MeasurementPanel({
           </div>
         )}
       </section>
+
+      {/* Cursor-Gated Measurements (strictly between X1–X2) */}
+      {(gatedCh1 || gatedCh2) && (
+        <section className="panel-section">
+          <h3>
+            <span className="pink-dot">Gated (X1–X2)</span>
+            <span>{(gatedCh1 ?? gatedCh2)!.sampleCount.toLocaleString()} pts</span>
+          </h3>
+          <table className="meas-table">
+            <thead>
+              <tr>
+                <th>Metric</th>
+                <th className="ch1">CH1</th>
+                {gatedCh2 && <th className="ch2">CH2</th>}
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Vpp</td>
+                <td>{gatedCh1 ? formatVolts(gatedCh1.pkPkV) : "—"}</td>
+                {gatedCh2 && <td>{formatVolts(gatedCh2.pkPkV)}</td>}
+              </tr>
+              <tr>
+                <td>RMS</td>
+                <td>{gatedCh1 ? formatVolts(gatedCh1.rmsV) : "—"}</td>
+                {gatedCh2 && <td>{formatVolts(gatedCh2.rmsV)}</td>}
+              </tr>
+              <tr>
+                <td>Mean</td>
+                <td>{gatedCh1 ? formatVolts(gatedCh1.meanV) : "—"}</td>
+                {gatedCh2 && <td>{formatVolts(gatedCh2.meanV)}</td>}
+              </tr>
+              <tr>
+                <td>Max</td>
+                <td>{gatedCh1 ? formatVolts(gatedCh1.maxV) : "—"}</td>
+                {gatedCh2 && <td>{formatVolts(gatedCh2.maxV)}</td>}
+              </tr>
+              <tr>
+                <td>Min</td>
+                <td>{gatedCh1 ? formatVolts(gatedCh1.minV) : "—"}</td>
+                {gatedCh2 && <td>{formatVolts(gatedCh2.minV)}</td>}
+              </tr>
+              <tr>
+                <td>Freq</td>
+                <td>{gatedCh1 ? formatFreq(gatedCh1.freqHz) : "—"}</td>
+                {gatedCh2 && <td>{formatFreq(gatedCh2.freqHz)}</td>}
+              </tr>
+              <tr>
+                <td>Period</td>
+                <td>{gatedCh1 ? formatTime(gatedCh1.periodS) : "—"}</td>
+                {gatedCh2 && <td>{formatTime(gatedCh2.periodS)}</td>}
+              </tr>
+              <tr>
+                <td>+Duty</td>
+                <td>{gatedCh1 ? formatDuty(gatedCh1.dutyPct) : "—"}</td>
+                {gatedCh2 && <td>{formatDuty(gatedCh2.dutyPct)}</td>}
+              </tr>
+              <tr>
+                <td>+Pulses</td>
+                <td>{gatedCh1 ? gatedCh1.pulseCount : "—"}</td>
+                {gatedCh2 && <td>{gatedCh2.pulseCount}</td>}
+              </tr>
+              <tr>
+                <td>Rise 10–90%</td>
+                <td>{gatedCh1 ? formatTime(gatedCh1.riseTimeS) : "—"}</td>
+                {gatedCh2 && <td>{formatTime(gatedCh2.riseTimeS)}</td>}
+              </tr>
+              <tr>
+                <td>Fall 90–10%</td>
+                <td>{gatedCh1 ? formatTime(gatedCh1.fallTimeS) : "—"}</td>
+                {gatedCh2 && <td>{formatTime(gatedCh2.fallTimeS)}</td>}
+              </tr>
+            </tbody>
+          </table>
+        </section>
+      )}
 
       {/* Signal Stats & Trigger */}
       {capture && capture.kind !== "lcd-screenshot" && (

@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { computeCursorGatedMeasurements } from "../dsp/gated.ts";
 import { formatMathValue, type ComputedMathTrace } from "../dsp/math.ts";
 import {
   formatPhaseRelation,
@@ -30,6 +31,7 @@ export interface PinnedMetricsBarProps {
   xyData?: XyData | null;
   showCh1: boolean;
   showCh2: boolean;
+  useVisibleSlice?: boolean;
   theme: "dark" | "light";
   mathTraces?: readonly ComputedMathTrace[];
   cursors: CursorState;
@@ -44,6 +46,7 @@ export function PinnedMetricsBar({
   xyData = null,
   showCh1,
   showCh2,
+  useVisibleSlice = true,
   theme,
   mathTraces = [],
   cursors,
@@ -82,6 +85,39 @@ export function PinnedMetricsBar({
     unitYToVolts(cursors.y2, scale.vPerDivCh1, scale.vOffCh1) -
       unitYToVolts(cursors.y1, scale.vPerDivCh1, scale.vOffCh1),
   );
+
+  const gatedPrimary = useMemo(() => {
+    if (plotMode !== "yt" || !cursors.xEnabled) return null;
+    const useCh2 = !showCh1 && hasCh2;
+    const ch = useCh2 ? capture.ch2 : capture.ch1;
+    const vDiv = useCh2 ? scale.vPerDivCh2 : scale.vPerDivCh1;
+    const vOff = useCh2 ? scale.vOffCh2 : scale.vOffCh1;
+    const data = computeCursorGatedMeasurements(
+      capture,
+      ch,
+      cursors.x1,
+      cursors.x2,
+      useVisibleSlice,
+      vDiv,
+      vOff,
+      totalTimeS,
+    );
+    return data ? { channel: useCh2 ? "CH2" : "CH1", data } : null;
+  }, [
+    plotMode,
+    cursors.xEnabled,
+    cursors.x1,
+    cursors.x2,
+    showCh1,
+    hasCh2,
+    capture,
+    useVisibleSlice,
+    scale.vPerDivCh1,
+    scale.vOffCh1,
+    scale.vPerDivCh2,
+    scale.vOffCh2,
+    totalTimeS,
+  ]);
 
   return (
     <div className="hud-strip" aria-label="Pinned big measurement readouts">
@@ -225,6 +261,32 @@ export function PinnedMetricsBar({
                 )}
               </>
             )}
+          </div>
+        )}
+
+        {/* Cursor-Gated X1–X2 summary tile */}
+        {gatedPrimary && (
+          <div className="hud-card cursor">
+            <div className="hud-label pink-dot">
+              GATED X1–X2 ({gatedPrimary.channel})
+            </div>
+            <div className="hud-val pink dual">
+              <span className="hud-ch-tag">PP</span>
+              {formatVolts(gatedPrimary.data.pkPkV)}
+              <span className="hud-inline-sub">
+                {" · RMS "}
+                {formatVolts(gatedPrimary.data.rmsV)}
+              </span>
+            </div>
+            <div className="hud-sub">
+              {Number.isFinite(gatedPrimary.data.freqHz)
+                ? `${formatFreq(gatedPrimary.data.freqHz)} · `
+                : ""}
+              {gatedPrimary.data.pulseCount > 0 ? `${gatedPrimary.data.pulseCount}p · ` : ""}
+              {Number.isFinite(gatedPrimary.data.riseTimeS)
+                ? `Tr ${formatTime(gatedPrimary.data.riseTimeS)}`
+                : `Mean ${formatVolts(gatedPrimary.data.meanV)}`}
+            </div>
           </div>
         )}
 

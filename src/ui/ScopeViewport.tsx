@@ -613,6 +613,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
           xyData={xyData}
           showCh1={showCh1}
           showCh2={showCh2}
+          useVisibleSlice={useVisibleSlice}
           theme={props.theme}
           mathTraces={props.mathTraces}
           cursors={cursors}
