@@ -2,6 +2,8 @@
 
 Browser-based **WebUSB** oscilloscope workbench for **Zeeweii** handheld oscilloscopes (`DSO3D12`, `DSO2512G` v1/v2) running stock firmware or **ZeeTweak 5.x**.
 
+![zeebench live 2 Mbps WebUSB capture from DSO3D12](docs/screenshot.jpg)
+
 ## Features
 
 - **Direct WebUSB CH340 driver** — talks directly to the CH340 USB interface with zero DTR/RTS power-cut glitch on Windows and supports in-place baud switching (`115.2k` → `1M` / `2M`) with no port close/reopen.
