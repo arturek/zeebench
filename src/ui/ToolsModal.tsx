@@ -66,6 +66,7 @@ export interface ToolsModalProps {
   onLoadXyDemo: () => void;
   onLoadUartDemo: () => void;
   onLoadI2cDemo: () => void;
+  onLoadFftDemo: () => void;
 }
 
 function hex32(v: number): string {
@@ -992,7 +993,7 @@ export function ToolsModal(props: ToolsModalProps) {
               </button>
             </div>
 
-            <div className="panel-section">
+            <div className="panel-section" style={{ marginBottom: 10 }}>
               <h3>4. Protocol Decoders (UART · I²C · SPI · PWM)</h3>
               <p className="hint-text">
                 <strong>What it does:</strong> Thresholds CH1/CH2 into digital edges (on both 60k
@@ -1007,6 +1008,23 @@ export function ToolsModal(props: ToolsModalProps) {
                   Load I²C 100kHz Demo
                 </button>
               </div>
+            </div>
+
+            <div className="panel-section">
+              <h3>5. FFT Spectrum Analyzer &amp; Harmonics (THD / SFDR)</h3>
+              <p className="hint-text">
+                <strong>What it does:</strong> Computes a windowed Radix-2 FFT (Hann, Blackman,
+                Flat-top, or Rectangular) in dBV, dBm, or Vrms using the capture&apos;s exact{" "}
+                <code>sampleRateHz</code>, with Linear/Log frequency scales, peak markers, H1–H10
+                harmonic analysis, THD, and SFDR.
+              </p>
+              <p className="hint-text">
+                <strong>Try it:</strong> Load the 60,000-sample 500 kSa/s demo below (CH1 = 10 kHz
+                with ~5.1% THD + 137.5 kHz switching spur; CH2 = 25 kHz + 180 kHz dual tone).
+              </p>
+              <button className="primary" onClick={props.onLoadFftDemo}>
+                Load 60k FFT Spectrum Demo (switches to FFT)
+              </button>
             </div>
           </div>
         )}

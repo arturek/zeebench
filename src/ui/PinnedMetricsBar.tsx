@@ -1,4 +1,11 @@
 import { useMemo, useState } from "react";
+import {
+  fftUnitXToFreq,
+  fftUnitYToValue,
+  formatFftDelta,
+  formatFftValue,
+  type FftResult,
+} from "../dsp/fft.ts";
 import { computeCursorGatedMeasurements } from "../dsp/gated.ts";
 import { formatMathValue, type ComputedMathTrace } from "../dsp/math.ts";
 import {
@@ -29,6 +36,7 @@ export interface PinnedMetricsBarProps {
   scale: ResolvedScale;
   plotMode?: PlotMode;
   xyData?: XyData | null;
+  fftResult?: FftResult | null;
   showCh1: boolean;
   showCh2: boolean;
   useVisibleSlice?: boolean;
@@ -44,6 +52,7 @@ export function PinnedMetricsBar({
   scale,
   plotMode = "yt",
   xyData = null,
+  fftResult = null,
   showCh1,
   showCh2,
   useVisibleSlice = true,
@@ -180,6 +189,55 @@ export function PinnedMetricsBar({
           </div>
         )}
 
+        {/* FFT Spectrum summary tiles */}
+        {plotMode === "fft" && fftResult && fftResult.primary && (
+          <>
+            <div className="hud-card scope">
+              <div className="hud-label">
+                FFT PEAK ({fftResult.primary.channel.toUpperCase()})
+              </div>
+              <div
+                className={`hud-val ${fftResult.primary.channel === "ch2" ? "ch2" : "ch1"} dual`}
+              >
+                {fftResult.primary.peaks[0]
+                  ? formatFreq(fftResult.primary.peaks[0].freqHz)
+                  : "—"}
+              </div>
+              <div className="hud-sub">
+                {fftResult.primary.peaks[0]
+                  ? formatFftValue(fftResult.primary.peaks[0].value, fftResult.config.unit)
+                  : "No peak"}
+                {" · RBW "}
+                {formatFreq(fftResult.primary.rbwHz)}
+              </div>
+            </div>
+            {fftResult.primary.harmonics && (
+              <div className="hud-card scope">
+                <div className="hud-label">THD / SFDR</div>
+                <div className="hud-val ch1 dual">
+                  {Number.isFinite(fftResult.primary.harmonics.thdPct)
+                    ? `${fftResult.primary.harmonics.thdPct.toFixed(2)}%`
+                    : "—"}
+                  {Number.isFinite(fftResult.primary.harmonics.thdDb) && (
+                    <span className="hud-inline-sub">
+                      {" "}
+                      ({fftResult.primary.harmonics.thdDb.toFixed(1)} dB)
+                    </span>
+                  )}
+                </div>
+                <div className="hud-sub">
+                  SFDR{" "}
+                  {Number.isFinite(fftResult.primary.harmonics.sfdrDbc)
+                    ? `${fftResult.primary.harmonics.sfdrDbc.toFixed(1)} dBc`
+                    : "—"}
+                  {" · NF "}
+                  {formatFftValue(fftResult.primary.noiseFloor, fftResult.config.unit)}
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
         {/* Active Math channel summary tiles */}
         {plotMode === "yt" &&
           mathTraces.map((mt) => {
@@ -244,6 +302,32 @@ export function PinnedMetricsBar({
                             xyData?.yVOff ?? scale.vOffCh2,
                           ),
                       ),
+                    )}
+                  </div>
+                )}
+              </>
+            ) : plotMode === "fft" && fftResult ? (
+              <>
+                {cursors.xEnabled && (
+                  <div className="hud-val pink dual">
+                    Δf{" "}
+                    {formatFreq(
+                      Math.abs(
+                        fftUnitXToFreq(cursors.x2, fftResult) -
+                          fftUnitXToFreq(cursors.x1, fftResult),
+                      ),
+                    )}
+                  </div>
+                )}
+                {cursors.yEnabled && (
+                  <div className="hud-val pink dual">
+                    ΔL{" "}
+                    {formatFftDelta(
+                      Math.abs(
+                        fftUnitYToValue(cursors.y2, fftResult) -
+                          fftUnitYToValue(cursors.y1, fftResult),
+                      ),
+                      fftResult.config.unit,
                     )}
                   </div>
                 )}

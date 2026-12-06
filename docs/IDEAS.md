@@ -7,7 +7,7 @@ Ideas for future improvements, grouped by whether they work with **existing ZeeT
 ## No Firmware Changes Required (Client-Side in `zeebench`)
 
 ### 1. Waveform Analysis & DSP (60k FPGA Captures)
-- [ ] **FFT Spectrum Analyzer:** Hann / Blackman / Flat-top windowed FFT in dBV / dBm using the capture's exact `sampleRateHz`, with peak frequency markers and harmonic / THD readouts.
+- [x] **FFT Spectrum Analyzer:** Hann / Blackman / Flat-top windowed FFT in dBV / dBm using the capture's exact `sampleRateHz`, with peak frequency markers and harmonic / THD readouts.
 - [x] **Math Channels:** Software-computed traces for `CH1 − CH2` (differential), `CH1 + CH2`, `CH1 × CH2` (instantaneous power), and optional low-pass / moving-average filtering.
 - [x] **XY (Lissajous) Mode:** Plot CH1 vs CH2 for phase-shift inspection and I–V curves.
 - [x] **Protocol Decoders (UART, I²C, SPI, PWM):** Threshold CH1/CH2 into digital edges and render decoded hex/ASCII packet bubbles directly on the zoomed waveform.

@@ -15,7 +15,7 @@ import {
 import { SCREEN_CENTER_ADC, VERTICAL_DIVS } from "../parsers/units.ts";
 import { screenByteToUnitY } from "../plot/decimate.ts";
 
-export type PlotMode = "yt" | "xy";
+export type PlotMode = "yt" | "xy" | "fft";
 
 export interface XyData {
   xBytes: Uint8Array;

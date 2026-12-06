@@ -1,4 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  FFT_DB_PER_DIV_OPTIONS,
+  FFT_IMPEDANCE_OPTIONS,
+  FFT_SIZES,
+  FFT_WINDOWS,
+  fftUnitXToFreq,
+  fftUnitYToValue,
+  formatFftDelta,
+  formatFftValue,
+  sampleFftAtUnitX,
+  type FftConfig,
+  type FftDbPerDiv,
+  type FftFreqScale,
+  type FftImpedanceOhm,
+  type FftResult,
+  type FftSizeOption,
+  type FftSourceChannel,
+  type FftUnit,
+  type FftWindowKind,
+} from "../dsp/fft.ts";
 import { computeCursorGatedMeasurements } from "../dsp/gated.ts";
 import {
   MATH_FILTERS,
@@ -66,6 +86,8 @@ export interface MeasurementPanelProps {
   plotMode: PlotMode;
   xySwapAxes: boolean;
   xyData: XyData | null;
+  fftConfig: FftConfig;
+  fftResult: FftResult | null;
   useVisibleSlice: boolean;
   theme: "dark" | "light";
   mathChannels: readonly MathChannelConfig[];
@@ -77,6 +99,10 @@ export interface MeasurementPanelProps {
   onTogglePinnedMetric: (key: MetricKey) => void;
   onManualScaleChange: (next: ManualScale) => void;
   onToggleXySwapAxes: () => void;
+  onFftConfigChange: (next: FftConfig) => void;
+  onFocusFftFreq: (freqHz: number) => void;
+  onExportFftCsv: () => void;
+  onToggleVisibleSlice: (val: boolean) => void;
   onUpdateMathChannel: (id: string, next: MathChannelConfig) => void;
   onAddMathChannel: () => void;
   onRemoveMathChannel: (id: string) => void;
@@ -92,6 +118,8 @@ export function MeasurementPanel({
   plotMode,
   xySwapAxes,
   xyData,
+  fftConfig,
+  fftResult,
   useVisibleSlice,
   theme,
   mathChannels,
@@ -103,6 +131,10 @@ export function MeasurementPanel({
   onTogglePinnedMetric,
   onManualScaleChange,
   onToggleXySwapAxes,
+  onFftConfigChange,
+  onFocusFftFreq,
+  onExportFftCsv,
+  onToggleVisibleSlice,
   onUpdateMathChannel,
   onAddMathChannel,
   onRemoveMathChannel,
@@ -201,6 +233,7 @@ export function MeasurementPanel({
   const dvCh2 = Math.abs(y2Ch2 - y1Ch2);
 
   const isXy = plotMode === "xy";
+  const isFft = plotMode === "fft";
   const xyXVDiv = xySwapAxes ? scale.vPerDivCh2 : scale.vPerDivCh1;
   const xyXVOff = xySwapAxes ? scale.vOffCh2 : scale.vOffCh1;
   const xyYVDiv = xySwapAxes ? scale.vPerDivCh1 : scale.vPerDivCh2;
@@ -218,7 +251,7 @@ export function MeasurementPanel({
 
   const gatedCh1 = useMemo(
     () =>
-      !isXy && cursors.xEnabled && capture
+      !isXy && !isFft && cursors.xEnabled && capture
         ? computeCursorGatedMeasurements(
             capture,
             capture.ch1,
@@ -232,6 +265,7 @@ export function MeasurementPanel({
         : null,
     [
       isXy,
+      isFft,
       cursors.xEnabled,
       cursors.x1,
       cursors.x2,
@@ -245,7 +279,7 @@ export function MeasurementPanel({
 
   const gatedCh2 = useMemo(
     () =>
-      !isXy && cursors.xEnabled && capture?.ch2
+      !isXy && !isFft && cursors.xEnabled && capture?.ch2
         ? computeCursorGatedMeasurements(
             capture,
             capture.ch2,
@@ -259,6 +293,7 @@ export function MeasurementPanel({
         : null,
     [
       isXy,
+      isFft,
       cursors.xEnabled,
       cursors.x1,
       cursors.x2,
@@ -410,8 +445,354 @@ export function MeasurementPanel({
         </section>
       )}
 
+      {/* FFT Spectrum Analyzer */}
+      {isFft && (
+        <section className="panel-section">
+          <h3>
+            <span className={fftConfig.analysisChannel === "ch2" ? "ch2-dot" : "ch1-dot"}>
+              FFT Spectrum Analyzer
+            </span>
+            {fftResult?.primary && (
+              <span>
+                {fftResult.primary.fftSize.toLocaleString()} pt
+              </span>
+            )}
+          </h3>
+
+          <div className="math-grid">
+            {capture?.ch2 && (
+              <>
+                <span>Analyze</span>
+                <div className="proto-src-row" role="radiogroup" aria-label="FFT analysis channel">
+                  {(["ch1", "ch2"] as const).map((ch) => {
+                    const active = fftConfig.analysisChannel === ch;
+                    return (
+                      <button
+                        key={ch}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        className={`proto-src-btn ${active ? "active-src" : ""}`}
+                        onClick={() =>
+                          onFftConfigChange({ ...fftConfig, analysisChannel: ch as FftSourceChannel })
+                        }
+                      >
+                        <span
+                          className="ch-swatch"
+                          style={{ background: ch === "ch1" ? "var(--ch1)" : "var(--ch2)" }}
+                        />
+                        {ch.toUpperCase()}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+
+            <span>Window</span>
+            <select
+              aria-label="FFT window"
+              value={fftConfig.window}
+              onChange={(e) =>
+                onFftConfigChange({ ...fftConfig, window: e.target.value as FftWindowKind })
+              }
+            >
+              {FFT_WINDOWS.map((w) => (
+                <option key={w.kind} value={w.kind}>
+                  {w.label}
+                </option>
+              ))}
+            </select>
+
+            <span>Scale</span>
+            <div className="math-inline">
+              <select
+                aria-label="FFT magnitude unit"
+                value={fftConfig.unit}
+                onChange={(e) =>
+                  onFftConfigChange({ ...fftConfig, unit: e.target.value as FftUnit })
+                }
+              >
+                <option value="dbv">dBV</option>
+                <option value="dbm">dBm</option>
+                <option value="vrms">Vrms</option>
+              </select>
+              {fftConfig.unit === "dbm" && (
+                <select
+                  aria-label="dBm reference impedance"
+                  value={fftConfig.impedanceOhm}
+                  onChange={(e) =>
+                    onFftConfigChange({
+                      ...fftConfig,
+                      impedanceOhm: Number(e.target.value) as FftImpedanceOhm,
+                    })
+                  }
+                >
+                  {FFT_IMPEDANCE_OPTIONS.map((ohm) => (
+                    <option key={ohm} value={ohm}>
+                      {ohm} Ω
+                    </option>
+                  ))}
+                </select>
+              )}
+              {fftConfig.unit !== "vrms" && (
+                <select
+                  aria-label="dB per division"
+                  value={fftConfig.dbPerDiv}
+                  onChange={(e) =>
+                    onFftConfigChange({
+                      ...fftConfig,
+                      dbPerDiv: Number(e.target.value) as FftDbPerDiv,
+                    })
+                  }
+                >
+                  {FFT_DB_PER_DIV_OPTIONS.map((d) => (
+                    <option key={d} value={d}>
+                      {d} dB/div
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            <span>Axis</span>
+            <div className="math-inline">
+              <select
+                aria-label="FFT frequency scale"
+                value={fftConfig.freqScale}
+                onChange={(e) =>
+                  onFftConfigChange({
+                    ...fftConfig,
+                    freqScale: e.target.value as FftFreqScale,
+                  })
+                }
+              >
+                <option value="linear">Linear Hz</option>
+                <option value="log">Log Hz</option>
+              </select>
+              <select
+                aria-label="FFT size"
+                value={fftConfig.fftSize}
+                onChange={(e) =>
+                  onFftConfigChange({
+                    ...fftConfig,
+                    fftSize: Number(e.target.value) as FftSizeOption,
+                  })
+                }
+              >
+                {FFT_SIZES.map((sz) => (
+                  <option key={sz.value} value={sz.value}>
+                    {sz.value === 0 ? "N: Auto" : `${sz.label} pt`}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="fft-check-row">
+            <label className="check-label" title="Subtract mean DC offset before windowing">
+              <input
+                type="checkbox"
+                checked={fftConfig.removeDc}
+                onChange={(e) => onFftConfigChange({ ...fftConfig, removeDc: e.target.checked })}
+              />
+              Remove DC
+            </label>
+            <label className="check-label" title="Show peak frequency markers on the spectrum">
+              <input
+                type="checkbox"
+                checked={fftConfig.showPeaks}
+                onChange={(e) => onFftConfigChange({ ...fftConfig, showPeaks: e.target.checked })}
+              />
+              Peaks
+            </label>
+            <label className="check-label" title="Highlight fundamental & harmonics H1..H10">
+              <input
+                type="checkbox"
+                checked={fftConfig.showHarmonics}
+                onChange={(e) =>
+                  onFftConfigChange({ ...fftConfig, showHarmonics: e.target.checked })
+                }
+              />
+              Harmonics
+            </label>
+          </div>
+
+          {capture?.visibleRange && useVisibleSlice && (
+            <div className="meta-note math-hint" style={{ marginTop: 6 }}>
+              <span>Using LCD window slice.</span>
+              <button type="button" onClick={() => onToggleVisibleSlice(false)}>
+                Full {getSampleCount(capture).toLocaleString()} pts
+              </button>
+            </div>
+          )}
+
+          {fftResult?.primary ? (
+            <>
+              <div className="readout-list" style={{ marginTop: 8 }}>
+                <div className="readout-row">
+                  <span className="k">Sample rate</span>
+                  <span>
+                    {formatSampleRate(fftResult.sampleRateHz)}
+                    {fftResult.fromEnvelope ? " (300px)" : fftResult.exactSampleRate ? "" : " (est)"}
+                  </span>
+                </div>
+                <div className="readout-row">
+                  <span className="k">RBW / Bin Δf</span>
+                  <span>
+                    {formatFreq(fftResult.primary.rbwHz)} / {formatFreq(fftResult.primary.binWidthHz)}
+                  </span>
+                </div>
+                <div className="readout-row">
+                  <span className="k">Nyquist</span>
+                  <span>{formatFreq(fftResult.nyquistHz)}</span>
+                </div>
+                <div className="readout-row">
+                  <span className="k">Noise floor</span>
+                  <span>{formatFftValue(fftResult.primary.noiseFloor, fftConfig.unit)}</span>
+                </div>
+                <div className="readout-row">
+                  <span className="k">DC offset</span>
+                  <span>{formatVolts(fftResult.primary.dcOffsetV)}</span>
+                </div>
+              </div>
+
+              {/* Harmonics & THD Analysis */}
+              {fftResult.primary.harmonics && (
+                <div className="fft-subblock">
+                  <div className="fft-subhead">
+                    <span>Harmonics &amp; THD</span>
+                    <span className="status-mono">
+                      f₁ {formatFreq(fftResult.primary.harmonics.fundamental.freqHz)}
+                    </span>
+                  </div>
+                  <div className="readout-list">
+                    <div className="readout-row">
+                      <span className="k">Fundamental</span>
+                      <span>
+                        {formatFftValue(
+                          fftResult.primary.harmonics.fundamental.value,
+                          fftConfig.unit,
+                        )}
+                      </span>
+                    </div>
+                    <div className="readout-row">
+                      <span className="k">THD (H2–H{fftResult.primary.harmonics.harmonics.length})</span>
+                      <span>
+                        {Number.isFinite(fftResult.primary.harmonics.thdPct)
+                          ? `${fftResult.primary.harmonics.thdPct.toFixed(2)}%`
+                          : "—"}
+                        {Number.isFinite(fftResult.primary.harmonics.thdDb)
+                          ? ` (${fftResult.primary.harmonics.thdDb.toFixed(1)} dB)`
+                          : ""}
+                      </span>
+                    </div>
+                    <div className="readout-row">
+                      <span className="k">SFDR</span>
+                      <span>
+                        {Number.isFinite(fftResult.primary.harmonics.sfdrDbc)
+                          ? `${fftResult.primary.harmonics.sfdrDbc.toFixed(1)} dBc`
+                          : "—"}
+                        {Number.isFinite(fftResult.primary.harmonics.sfdrSpurFreqHz)
+                          ? ` @ ${formatFreq(fftResult.primary.harmonics.sfdrSpurFreqHz)}`
+                          : ""}
+                      </span>
+                    </div>
+                  </div>
+
+                  <table className="meas-table fft-table" style={{ marginTop: 6 }}>
+                    <thead>
+                      <tr>
+                        <th>H#</th>
+                        <th>Freq</th>
+                        <th>Level</th>
+                        <th>dBc</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {fftResult.primary.harmonics.harmonics.map((h) => (
+                        <tr
+                          key={h.order}
+                          className={`meas-row ${h.aboveFloor ? "" : "fft-dim-row"}`}
+                          title={`Click to zoom FFT onto H${h.order} (${formatFreq(h.freqHz)})`}
+                          onClick={() => onFocusFftFreq(h.freqHz)}
+                        >
+                          <td>H{h.order}</td>
+                          <td>{formatFreq(h.freqHz)}</td>
+                          <td>{formatFftValue(h.value, fftConfig.unit)}</td>
+                          <td>{h.order === 1 ? "0.0" : h.dbc.toFixed(1)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {/* Top Peaks list */}
+              {fftResult.primary.peaks.length > 0 && (
+                <div className="fft-subblock">
+                  <div className="fft-subhead">
+                    <span>Top Peaks (click to zoom)</span>
+                    <div className="fft-btn-pair">
+                      <button
+                        type="button"
+                        className="ghost"
+                        title="Copy detected peak frequencies & levels"
+                        onClick={() => {
+                          const lines = [
+                            `Rank\tTag\tFreq_Hz\t${fftResult.unitLabel}\tVrms`,
+                            ...fftResult.primary!.peaks.map((pk) => {
+                              const tag = pk.harmonicOrder ? `H${pk.harmonicOrder}` : `P${pk.rank}`;
+                              return `${pk.rank}\t${tag}\t${pk.freqHz.toFixed(2)}\t${pk.value.toFixed(2)}\t${pk.vRms.toExponential(4)}`;
+                            }),
+                          ].join("\n");
+                          copyTextWithFeedback(lines, "fft-peaks");
+                        }}
+                      >
+                        {copiedTag === "fft-peaks" ? "Copied ✓" : "Copy"}
+                      </button>
+                      <button
+                        type="button"
+                        className="ghost"
+                        title="Download full FFT spectrum bins as CSV"
+                        onClick={onExportFftCsv}
+                      >
+                        CSV
+                      </button>
+                    </div>
+                  </div>
+                  <div className="fft-peak-list">
+                    {fftResult.primary.peaks.slice(0, 8).map((pk) => (
+                      <button
+                        key={pk.rank}
+                        type="button"
+                        className="fft-peak-row"
+                        title={`Click to zoom onto ${formatFreq(pk.freqHz)}`}
+                        onClick={() => onFocusFftFreq(pk.freqHz)}
+                      >
+                        <span className={pk.harmonicOrder ? "math-dot" : "ch1-dot"}>
+                          {pk.harmonicOrder ? `H${pk.harmonicOrder}` : `P${pk.rank}`}
+                        </span>
+                        <span className="fft-peak-freq">{formatFreq(pk.freqHz)}</span>
+                        <span className="fft-peak-val">
+                          {formatFftValue(pk.value, fftConfig.unit)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="meta-note" style={{ marginTop: 6 }}>
+              Load or capture a waveform to compute its FFT spectrum.
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Software Math Channels */}
-      {!isXy && (
+      {!isXy && !isFft && (
       <section className={`panel-section ${mathOpen ? "" : "collapsed"}`}>
         <h3>
           <button
@@ -697,7 +1078,7 @@ export function MeasurementPanel({
       )}
 
       {/* Protocol Decoder (UART / I²C / SPI / PWM — works on raw & Gallery captures) */}
-      {!isXy && (
+      {!isXy && !isFft && (
         <section className={`panel-section ${protocolOpen ? "" : "collapsed"}`}>
           <h3>
             <button
@@ -1119,7 +1500,11 @@ export function MeasurementPanel({
             checked={cursors.xEnabled}
             onChange={(e) => onCursorsChange({ ...cursors, xEnabled: e.target.checked })}
           />
-          {isXy ? `Cursor X (${xyXName} Voltage)` : "Cursor X (Time)"}
+          {isXy
+            ? `Cursor X (${xyXName} Voltage)`
+            : isFft
+              ? "Cursor X (Frequency)"
+              : "Cursor X (Time)"}
         </label>
         <DualRangeSlider
           lo={Math.min(cursors.x1, cursors.x2)}
@@ -1142,6 +1527,50 @@ export function MeasurementPanel({
                   <span>{formatVolts(xyDvX)}</span>
                 </div>
               </>
+            ) : isFft && fftResult ? (
+              (() => {
+                const f1 = fftUnitXToFreq(cursors.x1, fftResult);
+                const f2 = fftUnitXToFreq(cursors.x2, fftResult);
+                const df = Math.abs(f2 - f1);
+                const s1Ch1 = sampleFftAtUnitX(fftResult.ch1, cursors.x1, fftResult);
+                const s2Ch1 = sampleFftAtUnitX(fftResult.ch1, cursors.x2, fftResult);
+                const s1Ch2 = sampleFftAtUnitX(fftResult.ch2, cursors.x1, fftResult);
+                const s2Ch2 = sampleFftAtUnitX(fftResult.ch2, cursors.x2, fftResult);
+                return (
+                  <>
+                    <div className="readout-row">
+                      <span className="k">f1 / f2</span>
+                      <span>
+                        {formatFreq(f1)} / {formatFreq(f2)}
+                      </span>
+                    </div>
+                    <div className="readout-row">
+                      <span className="k">Δf</span>
+                      <span>{formatFreq(df)}</span>
+                    </div>
+                    {s1Ch1 && s2Ch1 && (
+                      <div className="readout-row">
+                        <span className="ch1-dot">CH1 @ f</span>
+                        <span>
+                          {formatFftValue(s1Ch1.value, fftConfig.unit)} →{" "}
+                          {formatFftValue(s2Ch1.value, fftConfig.unit)} (Δ{" "}
+                          {formatFftDelta(s2Ch1.value - s1Ch1.value, fftConfig.unit)})
+                        </span>
+                      </div>
+                    )}
+                    {s1Ch2 && s2Ch2 && (
+                      <div className="readout-row">
+                        <span className="ch2-dot">CH2 @ f</span>
+                        <span>
+                          {formatFftValue(s1Ch2.value, fftConfig.unit)} →{" "}
+                          {formatFftValue(s2Ch2.value, fftConfig.unit)} (Δ{" "}
+                          {formatFftDelta(s2Ch2.value - s1Ch2.value, fftConfig.unit)})
+                        </span>
+                      </div>
+                    )}
+                  </>
+                );
+              })()
             ) : (
               <>
                 <div className="readout-row">
@@ -1202,7 +1631,11 @@ export function MeasurementPanel({
             checked={cursors.yEnabled}
             onChange={(e) => onCursorsChange({ ...cursors, yEnabled: e.target.checked })}
           />
-          {isXy ? `Cursor Y (${xyYName} Voltage)` : "Cursor Y (Voltage)"}
+          {isXy
+            ? `Cursor Y (${xyYName} Voltage)`
+            : isFft
+              ? `Cursor Y (${fftResult?.unitLabel ?? "dBV"})`
+              : "Cursor Y (Voltage)"}
         </label>
         <DualRangeSlider
           lo={Math.min(cursors.y1, cursors.y2)}
@@ -1231,6 +1664,25 @@ export function MeasurementPanel({
                   </div>
                 )}
               </>
+            ) : isFft && fftResult ? (
+              (() => {
+                const v1 = fftUnitYToValue(cursors.y1, fftResult);
+                const v2 = fftUnitYToValue(cursors.y2, fftResult);
+                return (
+                  <>
+                    <div className="readout-row">
+                      <span className="k">Y1 / Y2</span>
+                      <span>
+                        {formatFftValue(v1, fftConfig.unit)} / {formatFftValue(v2, fftConfig.unit)}
+                      </span>
+                    </div>
+                    <div className="readout-row">
+                      <span className="k">Δ Level</span>
+                      <span>{formatFftDelta(Math.abs(v2 - v1), fftConfig.unit)}</span>
+                    </div>
+                  </>
+                );
+              })()
             ) : (
               <>
                 <div className="readout-row">

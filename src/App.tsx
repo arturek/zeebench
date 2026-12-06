@@ -1,11 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  createFftDemoCapture,
   createI2cDemoCapture,
   createPhosphorDemoCapture,
   createSincDemoCapture,
   createUartDemoCapture,
   createXyLissajousDemoCapture,
 } from "./dsp/demo-traces.ts";
+import {
+  computeCaptureFft,
+  exportFftCsv,
+  fftFreqToUnitX,
+  normalizeFftConfig,
+  type FftConfig,
+} from "./dsp/fft.ts";
 import {
   DEFAULT_MATH_CHANNELS,
   MAX_MATH_CHANNELS,
@@ -186,6 +194,10 @@ export function App() {
     () => normalizeProtocolConfig(settings.protocol),
     [settings.protocol],
   );
+  const fftConfig: FftConfig = useMemo(
+    () => normalizeFftConfig(settings.fft),
+    [settings.fft],
+  );
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
@@ -250,6 +262,10 @@ export function App() {
     view: UNIT_VIEW,
   });
   const [xyViewState, setXyViewState] = useState<{ captureId: string | null; view: PlotView }>({
+    captureId: null,
+    view: UNIT_VIEW,
+  });
+  const [fftViewState, setFftViewState] = useState<{ captureId: string | null; view: PlotView }>({
     captureId: null,
     view: UNIT_VIEW,
   });
@@ -328,6 +344,8 @@ export function App() {
     activeCapture && viewState.captureId === activeCapture.id ? viewState.view : UNIT_VIEW;
   const activeXyView =
     activeCapture && xyViewState.captureId === activeCapture.id ? xyViewState.view : UNIT_VIEW;
+  const activeFftView =
+    activeCapture && fftViewState.captureId === activeCapture.id ? fftViewState.view : UNIT_VIEW;
 
   const resolvedScale = useMemo(
     () => resolveCaptureScale(activeCapture, settings.manualScale),
@@ -340,6 +358,21 @@ export function App() {
         ? extractXyData(activeCapture, resolvedScale, settings.useVisibleSlice, xySwapAxes)
         : null,
     [plotMode, activeCapture, resolvedScale, settings.useVisibleSlice, xySwapAxes],
+  );
+
+  const fftResult = useMemo(
+    () =>
+      plotMode === "fft"
+        ? computeCaptureFft(
+            activeCapture,
+            resolvedScale,
+            fftConfig,
+            settings.useVisibleSlice,
+            showCh1,
+            showCh2,
+          )
+        : null,
+    [plotMode, activeCapture, resolvedScale, fftConfig, settings.useVisibleSlice, showCh1, showCh2],
   );
 
   const mathTraces = useMemo(
@@ -358,6 +391,22 @@ export function App() {
           )
         : null,
     [plotMode, activeCapture, resolvedScale, protocolConfig, settings.useVisibleSlice],
+  );
+
+  const handleFocusFftFreq = useCallback(
+    (freqHz: number) => {
+      if (!activeCapture || !fftResult) return;
+      const centerU = fftFreqToUnitX(freqHz, fftResult);
+      const targetSpan = fftConfig.freqScale === "log" ? 0.2 : 0.14;
+      const lo = Math.max(0, Math.min(1 - targetSpan, centerU - targetSpan / 2));
+      const hi = Math.min(1, lo + targetSpan);
+      setPlotMode("fft");
+      setFftViewState({
+        captureId: activeCapture.id,
+        view: { x: { lo, hi }, y: activeFftView.y },
+      });
+    },
+    [activeCapture, fftResult, fftConfig.freqScale, activeFftView.y],
   );
 
   const handleFocusTimeRange = useCallback(
@@ -1134,7 +1183,14 @@ export function App() {
       plotMode,
       xySwapAxes,
       xyData,
-      view: plotMode === "xy" ? activeXyView : activeView,
+      fftConfig,
+      fftResult,
+      view:
+        plotMode === "xy"
+          ? activeXyView
+          : plotMode === "fft"
+            ? activeFftView
+            : activeView,
       viewMode: settings.viewMode,
       envelopeStyle: settings.envelopeStyle ?? "band",
       showCh1,
@@ -1172,6 +1228,20 @@ export function App() {
     } catch (err) {
       appendLog(`Copy PNG failed: ${err instanceof Error ? err.message : String(err)}`, "err");
     }
+  };
+
+  const handleExportFftCsv = (): void => {
+    if (!fftResult) return;
+    const csv = exportFftCsv(fftResult);
+    if (!csv) return;
+    downloadBlob(
+      new Blob([csv], { type: "text/csv;charset=utf-8" }),
+      `zeebench_fft_${timestampSlug()}.csv`,
+    );
+    appendLog(
+      `Exported FFT spectrum CSV (${fftResult.primary?.binCount.toLocaleString() ?? 0} bins, ${fftResult.unitLabel}).`,
+      "ok",
+    );
   };
 
   const handleExportCsv = (): void => {
@@ -1591,6 +1661,28 @@ export function App() {
     appendLog("Loaded I²C 100 kHz demo trace (W 0x3C: 0x00 0xAF 0x42).", "ok");
   };
 
+  const handleLoadFftDemo = (): void => {
+    const item = createFftDemoCapture();
+    addCapture(item, false);
+    setPlotMode("fft");
+    setFftViewState({ captureId: item.id, view: UNIT_VIEW });
+    setSettings((s) => ({
+      ...s,
+      fft: {
+        ...normalizeFftConfig(s.fft),
+        window: "blackman",
+        unit: "dbv",
+        freqScale: "linear",
+        analysisChannel: "ch1",
+        showPeaks: true,
+        showHarmonics: true,
+      },
+    }));
+    setToolsTab(null);
+    setStatusText("Loaded 60k FFT demo (CH1: 10 kHz · ~5.1% THD + 137.5 kHz spur)");
+    appendLog("Loaded 60k 500 kSa/s FFT Spectrum & Harmonics demo trace.", "ok");
+  };
+
   const handleTogglePinnedMetric = useCallback((key: MetricKey) => {
     setSettings((s) => {
       const current = s.pinnedMetrics ?? [...DEFAULT_PINNED_METRICS];
@@ -1690,8 +1782,11 @@ export function App() {
             plotMode={plotMode}
             xySwapAxes={xySwapAxes}
             xyData={xyData}
+            fftConfig={fftConfig}
+            fftResult={fftResult}
             view={activeView}
             xyView={activeXyView}
+            fftView={activeFftView}
             viewMode={settings.viewMode}
             envelopeStyle={settings.envelopeStyle ?? "band"}
             showCh1={showCh1}
@@ -1725,6 +1820,7 @@ export function App() {
             onOpenDemos={() => setToolsTab("demos")}
             onPlotModeChange={setPlotMode}
             onToggleXySwapAxes={() => setXySwapAxes((v) => !v)}
+            onFftConfigChange={(fft) => setSettings((s) => ({ ...s, fft }))}
             onToggleProtocol={(enabled) =>
               setSettings((s) => ({
                 ...s,
@@ -1736,6 +1832,9 @@ export function App() {
             }
             onXyViewChange={(view) =>
               setXyViewState({ captureId: activeCapture?.id ?? null, view })
+            }
+            onFftViewChange={(view) =>
+              setFftViewState({ captureId: activeCapture?.id ?? null, view })
             }
             onCursorsChange={setCursors}
             onToggleCh1={setShowCh1}
@@ -1772,6 +1871,8 @@ export function App() {
             plotMode={plotMode}
             xySwapAxes={xySwapAxes}
             xyData={xyData}
+            fftConfig={fftConfig}
+            fftResult={fftResult}
             useVisibleSlice={settings.useVisibleSlice}
             theme={effectiveTheme}
             mathChannels={mathChannels}
@@ -1783,6 +1884,12 @@ export function App() {
             onTogglePinnedMetric={handleTogglePinnedMetric}
             onManualScaleChange={(manualScale) => setSettings((s) => ({ ...s, manualScale }))}
             onToggleXySwapAxes={() => setXySwapAxes((v) => !v)}
+            onFftConfigChange={(fft) => setSettings((s) => ({ ...s, fft }))}
+            onFocusFftFreq={handleFocusFftFreq}
+            onExportFftCsv={handleExportFftCsv}
+            onToggleVisibleSlice={(useVisibleSlice) =>
+              setSettings((s) => ({ ...s, useVisibleSlice }))
+            }
             onUpdateMathChannel={handleUpdateMathChannel}
             onAddMathChannel={handleAddMathChannel}
             onRemoveMathChannel={handleRemoveMathChannel}
@@ -1897,6 +2004,7 @@ export function App() {
           onLoadXyDemo={handleLoadXyDemo}
           onLoadUartDemo={handleLoadUartDemo}
           onLoadI2cDemo={handleLoadI2cDemo}
+          onLoadFftDemo={handleLoadFftDemo}
         />
       )}
 

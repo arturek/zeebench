@@ -101,7 +101,7 @@ export const UI_TOUR_STEPS: readonly TourStep[] = [
       },
       {
         label: "Demo Traces",
-        text: "Load synthetic Phosphor, Sinc, XY Lissajous, UART/PWM, or I²C captures to explore the workbench without hardware.",
+        text: "Load synthetic Phosphor, Sinc, XY Lissajous, UART/PWM, I²C, or FFT Spectrum captures to explore the workbench without hardware.",
       },
     ],
     placement: "bottom",
@@ -148,7 +148,7 @@ export const UI_TOUR_STEPS: readonly TourStep[] = [
       },
       {
         label: "Modes & Buffers",
-        text: "Pick Line, Phosphor, Sinc, Dot, or Smooth rendering, toggle Decode or XY mode, show/hide Scales and top Readouts, or switch Screen Window to inspect the full FPGA buffer.",
+        text: "Pick Line, Phosphor, Sinc, Dot, or Smooth rendering, toggle Decode, XY, or FFT spectrum mode, show/hide Scales and top Readouts, or switch Screen Window to inspect the full FPGA buffer.",
       },
     ],
     placement: "top",

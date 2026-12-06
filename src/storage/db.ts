@@ -3,6 +3,11 @@
  */
 
 import {
+  DEFAULT_FFT_CONFIG,
+  normalizeFftConfig,
+  type FftConfig,
+} from "../dsp/fft.ts";
+import {
   DEFAULT_MATH_CHANNELS,
   MAX_MATH_CHANNELS,
   normalizeMathChannel,
@@ -38,6 +43,7 @@ export interface AppSettings {
   ch2Color: string | null;
   mathChannels: MathChannelConfig[];
   protocol: ProtocolDecodeConfig;
+  fft: FftConfig;
   deviceVariant: DeviceVariant;
   viewMode: ViewMode;
   envelopeStyle: EnvelopeStyle;
@@ -59,6 +65,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   ch2Color: null,
   mathChannels: DEFAULT_MATH_CHANNELS.map((c) => ({ ...c })),
   protocol: { ...DEFAULT_PROTOCOL_CONFIG },
+  fft: { ...DEFAULT_FFT_CONFIG },
   deviceVariant: "dso3d12",
   viewMode: "line",
   envelopeStyle: "band",
@@ -99,6 +106,7 @@ export function loadSettings(): AppSettings {
       ...parsed,
       mathChannels,
       protocol: normalizeProtocolConfig(parsed.protocol),
+      fft: normalizeFftConfig(parsed.fft),
       manualScale: {
         ...DEFAULT_MANUAL_SCALE,
         ...(parsed.manualScale ?? {}),

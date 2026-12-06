@@ -1,5 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  FFT_WINDOWS,
+  type FftConfig,
+  type FftResult,
+  type FftUnit,
+  type FftWindowKind,
+} from "../dsp/fft.ts";
+import {
   getDefaultMathColor,
   getMathOpDef,
   type ComputedMathTrace,
@@ -26,6 +33,7 @@ import {
 } from "../plot/decimate.ts";
 import {
   computePlotRect,
+  renderFftCanvas,
   renderScopeCanvas,
   renderXyCanvas,
   type CursorState,
@@ -44,8 +52,11 @@ export interface ScopeViewportProps {
   plotMode: PlotMode;
   xySwapAxes: boolean;
   xyData: XyData | null;
+  fftConfig: FftConfig;
+  fftResult: FftResult | null;
   view: PlotView;
   xyView: PlotView;
+  fftView: PlotView;
   viewMode: ViewMode;
   envelopeStyle: EnvelopeStyle;
   showCh1: boolean;
@@ -79,9 +90,11 @@ export interface ScopeViewportProps {
   onOpenDemos: () => void;
   onPlotModeChange: (mode: PlotMode) => void;
   onToggleXySwapAxes: () => void;
+  onFftConfigChange: (next: FftConfig) => void;
   onToggleProtocol: (enabled: boolean) => void;
   onViewChange: (next: PlotView) => void;
   onXyViewChange: (next: PlotView) => void;
+  onFftViewChange: (next: PlotView) => void;
   onCursorsChange: (next: CursorState) => void;
   onToggleCh1: (val: boolean) => void;
   onToggleCh2: (val: boolean) => void;
@@ -117,8 +130,11 @@ export function ScopeViewport(props: ScopeViewportProps) {
     plotMode,
     xySwapAxes,
     xyData,
+    fftConfig,
+    fftResult,
     view,
     xyView,
+    fftView,
     viewMode,
     envelopeStyle,
     showCh1,
@@ -133,7 +149,8 @@ export function ScopeViewport(props: ScopeViewportProps) {
   } = props;
 
   const isXy = plotMode === "xy";
-  const currentPlotView = isXy ? xyView : view;
+  const isFft = plotMode === "fft";
+  const currentPlotView = isXy ? xyView : isFft ? fftView : view;
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const emptyFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -147,14 +164,23 @@ export function ScopeViewport(props: ScopeViewportProps) {
   // Live refs so high-frequency wheel / pointer events never read stale React closures
   const isXyRef = useRef(isXy);
   isXyRef.current = isXy;
+  const isFftRef = useRef(isFft);
+  isFftRef.current = isFft;
+  const fftBinsRef = useRef(fftResult?.primary?.binCount ?? 2048);
+  fftBinsRef.current = fftResult?.primary?.binCount ?? 2048;
   const viewRef = useRef(currentPlotView);
   viewRef.current = currentPlotView;
   const cursorsRef = useRef(cursors);
   cursorsRef.current = cursors;
   const captureRef = useRef(capture);
   captureRef.current = capture;
-  const onActiveViewChangeRef = useRef(isXy ? props.onXyViewChange : props.onViewChange);
-  onActiveViewChangeRef.current = isXy ? props.onXyViewChange : props.onViewChange;
+  const activeViewHandler = isXy
+    ? props.onXyViewChange
+    : isFft
+      ? props.onFftViewChange
+      : props.onViewChange;
+  const onActiveViewChangeRef = useRef(activeViewHandler);
+  onActiveViewChangeRef.current = activeViewHandler;
 
   const [size, setSize] = useState({ width: 800, height: 460 });
   const [dragOver, setDragOver] = useState(false);
@@ -177,6 +203,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
   const showEmptyWelcome =
     !isLcd &&
     !isXy &&
+    !isFft &&
     props.capturesLoaded &&
     (!capture || getSampleCount(capture) === 0);
   const lcdWidth = capture?.lcd?.width ?? 320;
@@ -261,6 +288,22 @@ export function ScopeViewport(props: ScopeViewportProps) {
           x: zoomX ? zoomAxisAt(curView.x, anchorX, factor, 8 / 200, Y_LIMITS) : curView.x,
           y: zoomY ? zoomAxisAt(curView.y, anchorY, factor, 8 / 200, Y_LIMITS) : curView.y,
         };
+      } else if (isFftRef.current) {
+        const onMargin = px < rect.left || px > rect.right;
+        if (e.altKey || onMargin) {
+          const anchor = (py - rect.top) / Math.max(1, rect.height);
+          nextView = {
+            ...curView,
+            y: zoomAxisAt(curView.y, anchor, factor, 0.05, X_LIMITS),
+          };
+        } else {
+          const anchor = (px - rect.left) / Math.max(1, rect.width);
+          const minSpan = Math.min(1, 10 / Math.max(20, fftBinsRef.current));
+          nextView = {
+            ...curView,
+            x: zoomAxisAt(curView.x, anchor, factor, minSpan, X_LIMITS),
+          };
+        }
       } else {
         const onVoltageMargin = px < rect.left || px > rect.right;
         if (e.altKey || onVoltageMargin) {
@@ -351,6 +394,23 @@ export function ScopeViewport(props: ScopeViewportProps) {
         ch1Color: props.ch1Color,
         ch2Color: props.ch2Color,
       });
+    } else if (isFft) {
+      plotRectRef.current = renderFftCanvas(ctx, size.width, size.height, {
+        capture,
+        scale,
+        fftConfig,
+        fftResult,
+        view: fftView,
+        showCh1,
+        showCh2,
+        showScales,
+        useVisibleSlice,
+        cursors,
+        hoveredCursor,
+        theme: props.theme,
+        ch1Color: props.ch1Color,
+        ch2Color: props.ch2Color,
+      });
     } else {
       plotRectRef.current = renderScopeCanvas(ctx, size.width, size.height, {
         capture,
@@ -377,13 +437,17 @@ export function ScopeViewport(props: ScopeViewportProps) {
   }, [
     isLcd,
     isXy,
+    isFft,
     size,
     capture,
     scale,
     xyData,
     xySwapAxes,
+    fftConfig,
+    fftResult,
     view,
     xyView,
+    fftView,
     viewMode,
     envelopeStyle,
     showCh1,
@@ -518,7 +582,8 @@ export function ScopeViewport(props: ScopeViewportProps) {
       }
       if (hit.yWhich) {
         const sy = Math.max(0, Math.min(1, (pt.y - rect.top) / rect.height));
-        next[hit.yWhich] = Math.max(Y_LIMITS.lo, Math.min(Y_LIMITS.hi, axisToData(curView.y, sy)));
+        const yLim = isFftRef.current ? X_LIMITS : Y_LIMITS;
+        next[hit.yWhich] = Math.max(yLim.lo, Math.min(yLim.hi, axisToData(curView.y, sy)));
       }
       cursorsRef.current = next;
       props.onCursorsChange(next);
@@ -573,7 +638,8 @@ export function ScopeViewport(props: ScopeViewportProps) {
         }
         if (yWhich) {
           const sy = Math.max(0, Math.min(1, (pt.y - rect.top) / rect.height));
-          next[yWhich] = Math.max(Y_LIMITS.lo, Math.min(Y_LIMITS.hi, axisToData(curView.y, sy)));
+          const yLim = isFftRef.current ? X_LIMITS : Y_LIMITS;
+          next[yWhich] = Math.max(yLim.lo, Math.min(yLim.hi, axisToData(curView.y, sy)));
         }
         cursorsRef.current = next;
         props.onCursorsChange(next);
@@ -601,9 +667,10 @@ export function ScopeViewport(props: ScopeViewportProps) {
       const dx = -((pt.x - drag.startX) / Math.max(1, rect.width)) * axisSpan(drag.startView.x);
       const dy = -((pt.y - drag.startY) / Math.max(1, rect.height)) * axisSpan(drag.startView.y);
       const xLim = isXyRef.current ? Y_LIMITS : X_LIMITS;
+      const yLim = isFftRef.current ? X_LIMITS : Y_LIMITS;
       const nextView: PlotView = {
         x: panAxis(drag.startView.x, dx, xLim),
-        y: panAxis(drag.startView.y, dy, Y_LIMITS),
+        y: panAxis(drag.startView.y, dy, yLim),
       };
       viewRef.current = nextView;
       onActiveViewChangeRef.current(nextView);
@@ -619,7 +686,8 @@ export function ScopeViewport(props: ScopeViewportProps) {
     }
     if (drag.yWhich) {
       const sy = Math.max(0, Math.min(1, (pt.y - rect.top) / rect.height));
-      next[drag.yWhich] = Math.max(Y_LIMITS.lo, Math.min(Y_LIMITS.hi, axisToData(curView.y, sy)));
+      const yLim = isFftRef.current ? X_LIMITS : Y_LIMITS;
+      next[drag.yWhich] = Math.max(yLim.lo, Math.min(yLim.hi, axisToData(curView.y, sy)));
     }
     cursorsRef.current = next;
     props.onCursorsChange(next);
@@ -644,6 +712,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
           scale={scale}
           plotMode={plotMode}
           xyData={xyData}
+          fftResult={fftResult}
           showCh1={showCh1}
           showCh2={showCh2}
           useVisibleSlice={useVisibleSlice}
@@ -655,7 +724,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
         />
       )}
 
-      {capture && !isLcd && !isXy && !isUnitView(view) && (
+      {capture && !isLcd && !isXy && !isFft && !isUnitView(view) && (
         <ZoomMinimap
           capture={capture}
           view={view}
@@ -910,7 +979,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
               onChange={props.onCh2ColorChange}
             />
           </div>
-          {props.mathChannels.map((mc, idx) => {
+          {!isFft && props.mathChannels.map((mc, idx) => {
             const defHex = getDefaultMathColor(idx, props.theme);
             const effHex = mc.color ?? defHex;
             const displayName = props.mathChannels.length === 1 ? "Math" : mc.name;
@@ -944,49 +1013,104 @@ export function ScopeViewport(props: ScopeViewportProps) {
 
           <div className="sep" />
 
-          <label className={`check-label ${isLcd ? "disabled" : ""}`} title="Show draggable time measurement cursors (X1/X2)">
+          <label className={`check-label ${isLcd ? "disabled" : ""}`} title={isFft ? "Show draggable frequency cursors (X1/X2)" : "Show draggable time measurement cursors (X1/X2)"}>
             <input
               type="checkbox"
               checked={cursors.xEnabled}
               disabled={isLcd}
               onChange={(e) => props.onCursorsChange({ ...cursors, xEnabled: e.target.checked })}
             />
-            <span className="pink-dot">Cursor X</span>
+            <span className="pink-dot">{isFft ? "Freq X" : "Cursor X"}</span>
           </label>
-          <label className={`check-label ${isLcd ? "disabled" : ""}`} title="Show draggable voltage measurement cursors (Y1/Y2)">
+          <label className={`check-label ${isLcd ? "disabled" : ""}`} title={isFft ? "Show draggable amplitude cursors (Y1/Y2)" : "Show draggable voltage measurement cursors (Y1/Y2)"}>
             <input
               type="checkbox"
               checked={cursors.yEnabled}
               disabled={isLcd}
               onChange={(e) => props.onCursorsChange({ ...cursors, yEnabled: e.target.checked })}
             />
-            <span className="pink-dot">Cursor Y</span>
+            <span className="pink-dot">{isFft ? "Level Y" : "Cursor Y"}</span>
           </label>
+
+          {!isFft && (
+            <>
+              <div className="sep" />
+
+              <label className={`check-label ${!hasDeviceX || isLcd ? "disabled" : ""}`}>
+                <input
+                  type="checkbox"
+                  checked={showDeviceX}
+                  disabled={!hasDeviceX || isLcd}
+                  onChange={(e) => props.onToggleDeviceX(e.target.checked)}
+                />
+                <span className="dev-dot">Dev X</span>
+              </label>
+              <label className={`check-label ${!hasDeviceY || isLcd ? "disabled" : ""}`}>
+                <input
+                  type="checkbox"
+                  checked={showDeviceY}
+                  disabled={!hasDeviceY || isLcd}
+                  onChange={(e) => props.onToggleDeviceY(e.target.checked)}
+                />
+                <span className="dev-dot">Dev Y</span>
+              </label>
+            </>
+          )}
 
           <div className="sep" />
 
-          <label className={`check-label ${!hasDeviceX || isLcd ? "disabled" : ""}`}>
-            <input
-              type="checkbox"
-              checked={showDeviceX}
-              disabled={!hasDeviceX || isLcd}
-              onChange={(e) => props.onToggleDeviceX(e.target.checked)}
-            />
-            <span className="dev-dot">Dev X</span>
-          </label>
-          <label className={`check-label ${!hasDeviceY || isLcd ? "disabled" : ""}`}>
-            <input
-              type="checkbox"
-              checked={showDeviceY}
-              disabled={!hasDeviceY || isLcd}
-              onChange={(e) => props.onToggleDeviceY(e.target.checked)}
-            />
-            <span className="dev-dot">Dev Y</span>
-          </label>
-
-          <div className="sep" />
-
-          {!isXy && capture?.ch1?.kind === "envelope" ? (
+          {isFft ? (
+            <>
+              <select
+                aria-label="FFT window function"
+                value={fftConfig.window}
+                disabled={isLcd}
+                title="FFT window function"
+                onChange={(e) =>
+                  props.onFftConfigChange({
+                    ...fftConfig,
+                    window: e.target.value as FftWindowKind,
+                  })
+                }
+              >
+                {FFT_WINDOWS.map((w) => (
+                  <option key={w.kind} value={w.kind}>
+                    Win: {w.shortLabel}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="FFT magnitude unit"
+                value={fftConfig.unit}
+                disabled={isLcd}
+                title="FFT vertical magnitude unit"
+                onChange={(e) =>
+                  props.onFftConfigChange({
+                    ...fftConfig,
+                    unit: e.target.value as FftUnit,
+                  })
+                }
+              >
+                <option value="dbv">dBV</option>
+                <option value="dbm">dBm ({fftConfig.impedanceOhm}Ω)</option>
+                <option value="vrms">Vrms</option>
+              </select>
+              <button
+                type="button"
+                className={fftConfig.freqScale === "log" ? "primary" : ""}
+                disabled={isLcd}
+                title="Toggle Linear vs Logarithmic frequency axis"
+                onClick={() =>
+                  props.onFftConfigChange({
+                    ...fftConfig,
+                    freqScale: fftConfig.freqScale === "log" ? "linear" : "log",
+                  })
+                }
+              >
+                {fftConfig.freqScale === "log" ? "Log Hz" : "Lin Hz"}
+              </button>
+            </>
+          ) : !isXy && capture?.ch1?.kind === "envelope" ? (
             <select
               aria-label="Gallery envelope display style"
               value={envelopeStyle}
@@ -1014,7 +1138,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
             </select>
           )}
 
-          {!isXy && (
+          {!isXy && !isFft && (
             <button
               type="button"
               className={props.protocolConfig.enabled ? "primary" : ""}
@@ -1036,6 +1160,16 @@ export function ScopeViewport(props: ScopeViewportProps) {
             onClick={() => props.onPlotModeChange(isXy ? "yt" : "xy")}
           >
             XY
+          </button>
+
+          <button
+            type="button"
+            className={isFft ? "primary" : ""}
+            disabled={isLcd}
+            title="Toggle FFT Spectrum Analyzer — Hann/Blackman/Flat-top windowed FFT in dBV/dBm with peaks & THD"
+            onClick={() => props.onPlotModeChange(isFft ? "yt" : "fft")}
+          >
+            FFT
           </button>
 
           {isXy && (

@@ -3,6 +3,22 @@
  */
 
 import {
+  DEFAULT_FFT_CONFIG,
+  FFT_WINDOWS,
+  computeCaptureFft,
+  fftFreqToUnitX,
+  fftUnitXToFreq,
+  fftUnitYToValue,
+  fftValueToUnitY,
+  formatFftAxisTick,
+  formatFftDelta,
+  formatFftValue,
+  sampleFftAtUnitX,
+  type FftChannelSpectrum,
+  type FftConfig,
+  type FftResult,
+} from "../dsp/fft.ts";
+import {
   formatMathValue,
   getDefaultMathColor,
   mathValueToUnitY,
@@ -321,6 +337,27 @@ export function computeXyPlotRect(width: number, height: number, showScales: boo
     height: side,
     right: left + side,
     bottom: top + side,
+  };
+}
+
+/**
+ * Compute a wide PlotRect for FFT Spectrum Analyzer mode (left margin for dBV/dBm/Vrms labels,
+ * bottom margin for frequency ticks and axis summary).
+ */
+export function computeFftPlotRect(width: number, height: number, showScales: boolean): PlotRect {
+  const left = showScales ? 68 : 16;
+  const rightPad = showScales ? 20 : 16;
+  const top = 16;
+  const bottomPad = showScales ? 36 : 16;
+  const w = Math.max(40, width - left - rightPad);
+  const h = Math.max(40, height - top - bottomPad);
+  return {
+    left,
+    top,
+    width: w,
+    height: h,
+    right: left + w,
+    bottom: top + h,
   };
 }
 
@@ -1811,8 +1848,692 @@ export function renderXyCanvas(
   return rect;
 }
 
+export interface FftRenderOptions {
+  capture: CaptureItem | null;
+  scale: ResolvedScale;
+  fftConfig: FftConfig;
+  fftResult?: FftResult | null;
+  view: PlotView;
+  showCh1: boolean;
+  showCh2: boolean;
+  showScales: boolean;
+  useVisibleSlice: boolean;
+  cursors: CursorState;
+  hoveredCursor?: HoveredCursor | null;
+  theme?: "dark" | "light";
+  ch1Color?: string | null;
+  ch2Color?: string | null;
+}
+
+const FFT_LINEAR_DIVS = 10;
+
+function drawFftSpectrumTrace(
+  ctx: CanvasRenderingContext2D,
+  rect: PlotRect,
+  spec: FftChannelSpectrum,
+  result: FftResult,
+  view: PlotView,
+  color: string,
+  rgb: readonly [number, number, number],
+  isPrimary: boolean,
+): void {
+  const binCount = spec.binCount;
+  if (binCount < 2) return;
+
+  const isLog = result.config.freqScale === "log";
+  const fVisLo = fftUnitXToFreq(view.x.lo, result);
+  const fVisHi = fftUnitXToFreq(view.x.hi, result);
+  const binStart = Math.max(0, Math.floor(fVisLo / spec.binWidthHz) - 1);
+  const binEnd = Math.min(binCount - 1, Math.ceil(fVisHi / spec.binWidthHz) + 1);
+  const visibleBins = binEnd - binStart + 1;
+  if (visibleBins <= 0) return;
+
+  const mapX = (freqHz: number): number =>
+    rect.left + axisToScreen(view.x, fftFreqToUnitX(freqHz, result)) * rect.width;
+  const mapY = (val: number): number =>
+    rect.top + axisToScreen(view.y, fftValueToUnitY(val, result)) * rect.height;
+
+  const [r, g, b] = rgb;
+  const plotCols = Math.max(2, Math.floor(rect.width));
+
+  let xs: Float32Array;
+  let ys: Float32Array;
+  let ptCount = 0;
+
+  // When fewer bins than pixels, plot exact bins; otherwise peak-preserve per pixel column
+  if (visibleBins <= plotCols) {
+    const startK = isLog ? Math.max(1, binStart) : binStart;
+    const count = Math.max(0, binEnd - startK + 1);
+    if (count === 0) return;
+    xs = new Float32Array(count);
+    ys = new Float32Array(count);
+    for (let k = startK; k <= binEnd; k++) {
+      xs[ptCount] = mapX(k * spec.binWidthHz);
+      ys[ptCount] = mapY(spec.values[k]!);
+      ptCount++;
+    }
+  } else {
+    xs = new Float32Array(plotCols);
+    ys = new Float32Array(plotCols);
+    const minBinAllowed = isLog ? 1 : 0;
+    for (let c = 0; c < plotCols; c++) {
+      const u0 = axisToData(view.x, c / plotCols);
+      const u1 = axisToData(view.x, (c + 1) / plotCols);
+      const f0 = fftUnitXToFreq(u0, result);
+      const f1 = fftUnitXToFreq(u1, result);
+      const b0 = Math.max(minBinAllowed, Math.floor(f0 / spec.binWidthHz));
+      const b1 = Math.min(binCount - 1, Math.max(b0, Math.ceil(f1 / spec.binWidthHz)));
+      let maxV = Number.NEGATIVE_INFINITY;
+      for (let k = b0; k <= b1; k++) {
+        const v = spec.values[k]!;
+        if (v > maxV) maxV = v;
+      }
+      if (!Number.isFinite(maxV)) continue;
+      xs[ptCount] = rect.left + c + 0.5;
+      ys[ptCount] = mapY(maxV);
+      ptCount++;
+    }
+  }
+
+  if (ptCount < 2) return;
+
+  // Translucent area silhouette under the spectrum trace
+  ctx.save();
+  ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${isPrimary ? 0.14 : 0.08})`;
+  ctx.beginPath();
+  ctx.moveTo(xs[0]!, rect.bottom);
+  for (let i = 0; i < ptCount; i++) {
+    ctx.lineTo(xs[i]!, ys[i]!);
+  }
+  ctx.lineTo(xs[ptCount - 1]!, rect.bottom);
+  ctx.closePath();
+  ctx.fill();
+
+  // Crisp peak-preserving polyline
+  ctx.strokeStyle = color;
+  ctx.lineWidth = isPrimary ? 1.55 : 1.25;
+  ctx.globalAlpha = isPrimary ? 1 : 0.85;
+  ctx.beginPath();
+  for (let i = 0; i < ptCount; i++) {
+    if (i === 0) ctx.moveTo(xs[i]!, ys[i]!);
+    else ctx.lineTo(xs[i]!, ys[i]!);
+  }
+  ctx.stroke();
+
+  // Show individual FFT bin markers when zoomed deeply into a narrow band
+  if (visibleBins <= 90) {
+    ctx.fillStyle = color;
+    for (let i = 0; i < ptCount; i++) {
+      ctx.beginPath();
+      ctx.arc(xs[i]!, ys[i]!, 2.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
 /**
- * Render an LCD screenshot or waveform capture (Y-T or XY) to a crisp PNG Blob.
+ * Render the FFT Spectrum Analyzer view (Linear or Log Hz, dBV / dBm / Vrms,
+ * peak markers, harmonic annotations, noise floor guide, and interactive cursors).
+ */
+export function renderFftCanvas(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  opts: FftRenderOptions,
+): PlotRect {
+  const { capture, scale, fftConfig, view, showCh1, showCh2, showScales, cursors, hoveredCursor } =
+    opts;
+  const theme = opts.theme ?? "dark";
+  const pal = getScopePalette(theme, opts.ch1Color, opts.ch2Color);
+  const rect = computeFftPlotRect(width, height, showScales);
+
+  const fft =
+    opts.fftResult !== undefined
+      ? opts.fftResult
+      : computeCaptureFft(capture, scale, fftConfig, opts.useVisibleSlice, showCh1, showCh2);
+
+  // Outer background + plot screen background
+  ctx.fillStyle = pal.outerBg;
+  ctx.fillRect(0, 0, width, height);
+  ctx.fillStyle = pal.screenBg;
+  ctx.fillRect(rect.left, rect.top, rect.width, rect.height);
+
+  // Graticule: 8 horizontal amplitude divisions + Linear (10-div) or Logarithmic decade vertical lines
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = pal.grid;
+  ctx.beginPath();
+
+  // Horizontal amplitude lines
+  for (let j = 0; j <= VERTICAL_DIVS; j++) {
+    const y = Math.round(rect.top + (j / VERTICAL_DIVS) * rect.height) + 0.5;
+    ctx.moveTo(rect.left, y);
+    ctx.lineTo(rect.right, y);
+  }
+
+  const logMajorTicks: { freqHz: number; sx: number }[] = [];
+  if (fft && fftConfig.freqScale === "log") {
+    const fVisLo = fftUnitXToFreq(view.x.lo, fft);
+    const fVisHi = fftUnitXToFreq(view.x.hi, fft);
+    const minExp = Math.floor(Math.log10(Math.max(1e-3, fVisLo)));
+    const maxExp = Math.ceil(Math.log10(Math.max(1, fVisHi)));
+    for (let exp = minExp; exp <= maxExp; exp++) {
+      const dec = Math.pow(10, exp);
+      for (const mult of [1, 2, 3, 5]) {
+        const f = dec * mult;
+        if (f < fVisLo || f > fVisHi) continue;
+        const sx = axisToScreen(view.x, fftFreqToUnitX(f, fft));
+        if (sx < 0 || sx > 1) continue;
+        const x = Math.round(rect.left + sx * rect.width) + 0.5;
+        ctx.moveTo(x, rect.top);
+        ctx.lineTo(x, rect.bottom);
+        if (mult === 1 || (maxExp - minExp <= 2 && (mult === 2 || mult === 5))) {
+          logMajorTicks.push({ freqHz: f, sx });
+        }
+      }
+    }
+  } else {
+    for (let i = 0; i <= FFT_LINEAR_DIVS; i++) {
+      const x = Math.round(rect.left + (i / FFT_LINEAR_DIVS) * rect.width) + 0.5;
+      ctx.moveTo(x, rect.top);
+      ctx.lineTo(x, rect.bottom);
+    }
+  }
+  ctx.stroke();
+
+  // Subtle highlight on 0 dB line (in dBV / dBm modes)
+  if (fft && fftConfig.unit !== "vrms") {
+    const zeroSy = axisToScreen(view.y, fftValueToUnitY(0, fft));
+    if (zeroSy > 0.01 && zeroSy < 0.99) {
+      const zy = Math.round(rect.top + zeroSy * rect.height) + 0.5;
+      ctx.strokeStyle = pal.centerAxis;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(rect.left, zy);
+      ctx.lineTo(rect.right, zy);
+      ctx.stroke();
+    }
+  }
+
+  // Clipped interior: noise floor guide, traces, peak/harmonic markers, cursors
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(rect.left, rect.top, rect.width, rect.height);
+  ctx.clip();
+
+  if (fft && fft.primary) {
+    // Median noise floor dashed guide
+    if (fftConfig.unit !== "vrms") {
+      const nfSy = axisToScreen(view.y, fftValueToUnitY(fft.primary.noiseFloor, fft));
+      if (nfSy >= 0 && nfSy <= 1) {
+        const ny = Math.round(rect.top + nfSy * rect.height) + 0.5;
+        ctx.save();
+        ctx.strokeStyle = pal.ticks;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(rect.left, ny);
+        ctx.lineTo(rect.right, ny);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.font = "10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+        ctx.fillStyle = pal.timeLabel;
+        ctx.textAlign = "right";
+        ctx.textBaseline = "bottom";
+        ctx.fillText(
+          `NF ${formatFftValue(fft.primary.noiseFloor, fftConfig.unit)}`,
+          rect.right - 6,
+          ny - 2,
+        );
+        ctx.restore();
+      }
+    }
+
+    // Draw secondary channel underneath primary channel
+    const primaryIsCh2 = fft.primary.channel === "ch2";
+    if (!primaryIsCh2) {
+      if (showCh2 && fft.ch2) {
+        drawFftSpectrumTrace(ctx, rect, fft.ch2, fft, view, pal.ch2, pal.ch2Rgb, false);
+      }
+      if (showCh1 && fft.ch1) {
+        drawFftSpectrumTrace(ctx, rect, fft.ch1, fft, view, pal.ch1, pal.ch1Rgb, true);
+      }
+    } else {
+      if (showCh1 && fft.ch1) {
+        drawFftSpectrumTrace(ctx, rect, fft.ch1, fft, view, pal.ch1, pal.ch1Rgb, false);
+      }
+      if (showCh2 && fft.ch2) {
+        drawFftSpectrumTrace(ctx, rect, fft.ch2, fft, view, pal.ch2, pal.ch2Rgb, true);
+      }
+    }
+
+    // Peak frequency markers & harmonic annotations
+    const primaryColor = primaryIsCh2 ? pal.ch2 : pal.ch1;
+    const harmonicColor = theme === "light" ? "#7c3aed" : "#c084fc";
+
+    interface MarkerItem {
+      freqHz: number;
+      value: number;
+      tag: string;
+      detail: string;
+      isHarmonic: boolean;
+      isFundamental: boolean;
+      priority: number;
+    }
+
+    const markers: MarkerItem[] = [];
+    const seenBins = new Set<number>();
+
+    if (fftConfig.showHarmonics && fft.primary.harmonics) {
+      for (const h of fft.primary.harmonics.harmonics) {
+        if (!h.aboveFloor && h.order > 1) continue;
+        seenBins.add(h.bin);
+        markers.push({
+          freqHz: h.freqHz,
+          value: h.value,
+          tag: h.order === 1 ? "H1" : `H${h.order}`,
+          detail:
+            h.order === 1
+              ? `H1 ${formatFreq(h.freqHz)} · ${formatFftValue(h.value, fftConfig.unit)}`
+              : `H${h.order} ${formatFreq(h.freqHz)} (${h.dbc.toFixed(1)}dBc)`,
+          isHarmonic: true,
+          isFundamental: h.order === 1,
+          priority: h.order === 1 ? 1000 : 500 - h.order,
+        });
+      }
+    }
+
+    if (fftConfig.showPeaks) {
+      const topPeaks = fft.primary.peaks.slice(0, fftConfig.maxPeaks);
+      for (const pk of topPeaks) {
+        if (seenBins.has(pk.bin)) continue;
+        seenBins.add(pk.bin);
+        markers.push({
+          freqHz: pk.freqHz,
+          value: pk.value,
+          tag: `P${pk.rank}`,
+          detail: `P${pk.rank} ${formatFreq(pk.freqHz)} · ${formatFftValue(pk.value, fftConfig.unit)}`,
+          isHarmonic: false,
+          isFundamental: pk.rank === 1,
+          priority: 400 - pk.rank,
+        });
+      }
+    }
+
+    markers.sort((a, b) => b.priority - a.priority);
+    const placedBoxes: { x0: number; y0: number; x1: number; y1: number }[] = [];
+    const cursorTopGuard = cursors.xEnabled ? rect.top + 22 : rect.top + 4;
+
+    ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    for (const m of markers) {
+      const sx = axisToScreen(view.x, fftFreqToUnitX(m.freqHz, fft));
+      const sy = axisToScreen(view.y, fftValueToUnitY(m.value, fft));
+      if (sx < 0 || sx > 1 || sy < -0.05 || sy > 1.05) continue;
+      const px = rect.left + sx * rect.width;
+      const py = Math.max(rect.top + 4, Math.min(rect.bottom - 4, rect.top + sy * rect.height));
+      const accent = m.isFundamental
+        ? primaryColor
+        : m.isHarmonic
+          ? harmonicColor
+          : pal.zoomText;
+
+      // Subtle vertical drop line for harmonics
+      if (m.isHarmonic && !m.isFundamental) {
+        ctx.save();
+        ctx.strokeStyle = accent;
+        ctx.globalAlpha = 0.25;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([2, 3]);
+        ctx.beginPath();
+        ctx.moveTo(Math.round(px) + 0.5, py + 4);
+        ctx.lineTo(Math.round(px) + 0.5, rect.bottom);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Inverted triangle / diamond peak pin
+      ctx.fillStyle = accent;
+      ctx.strokeStyle = pal.markerStroke;
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.moveTo(px, py - 1);
+      ctx.lineTo(px - 4.5, py - 8);
+      ctx.lineTo(px + 4.5, py - 8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Try placing full callout pill above pin, falling back to compact tag if crowded
+      const tryLabels = [m.detail, m.tag];
+      for (const text of tryLabels) {
+        const tw = ctx.measureText(text).width + 8;
+        const th = 15;
+        const bx = Math.max(rect.left + 4, Math.min(rect.right - tw - 4, px - tw / 2));
+        const by = Math.max(cursorTopGuard, py - 26);
+        const box = { x0: bx - 2, y0: by - 2, x1: bx + tw + 2, y1: by + th + 2 };
+        const overlaps = placedBoxes.some(
+          (p) => !(box.x1 < p.x0 || box.x0 > p.x1 || box.y1 < p.y0 || box.y0 > p.y1),
+        );
+        if (!overlaps) {
+          placedBoxes.push(box);
+          ctx.fillStyle = pal.pillBg;
+          ctx.strokeStyle = accent;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.roundRect(bx, by, tw, th, 3);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = accent;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(text, bx + tw / 2, by + th / 2 + 0.5);
+          break;
+        }
+      }
+    }
+  }
+
+  // Pink interactive X (Frequency) and Y (Magnitude) cursors
+  if (fft && cursors.xEnabled) {
+    const sx1 = axisToScreen(view.x, cursors.x1);
+    const sx2 = axisToScreen(view.x, cursors.x2);
+    const x1 = rect.left + sx1 * rect.width;
+    const x2 = rect.left + sx2 * rect.width;
+    ctx.fillStyle = pal.cursorFill;
+    ctx.fillRect(Math.min(x1, x2), rect.top, Math.abs(x2 - x1), rect.height);
+
+    for (const [which, label, sx, px, unitX] of [
+      ["x1", "X1", sx1, x1, cursors.x1],
+      ["x2", "X2", sx2, x2, cursors.x2],
+    ] as const) {
+      if (sx < 0 || sx > 1) continue;
+      const active = hoveredCursor?.xWhich === which;
+      ctx.strokeStyle = active ? pal.cursorActive : pal.cursor;
+      ctx.lineWidth = active ? 2 : 1.25;
+      ctx.setLineDash(active ? [] : [6, 4]);
+      const snappedX = Math.round(px) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(snappedX, rect.top);
+      ctx.lineTo(snappedX, rect.bottom);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+      const fHz = fftUnitXToFreq(unitX, fft);
+      const tag = `${label} ${formatFreq(fHz)}`;
+      const tw = ctx.measureText(tag).width + 8;
+      const hx = Math.max(rect.left + 2, Math.min(rect.right - tw - 2, px - tw / 2));
+      ctx.fillStyle = active ? pal.cursorActive : pal.cursor;
+      ctx.beginPath();
+      ctx.roundRect(hx, rect.top + 2, tw, 15, 3);
+      ctx.fill();
+      ctx.fillStyle = pal.cursorText;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(tag, hx + tw / 2, rect.top + 10);
+
+      // Intersection dots on CH1 / CH2 spectrum traces
+      const drawDot = (spec: FftChannelSpectrum | null, vis: boolean, fill: string): void => {
+        if (!vis || !spec) return;
+        const pt = sampleFftAtUnitX(spec, unitX, fft);
+        if (!pt) return;
+        const sy = axisToScreen(view.y, fftValueToUnitY(pt.value, fft));
+        if (sy < 0 || sy > 1) return;
+        const py = rect.top + sy * rect.height;
+        ctx.fillStyle = fill;
+        ctx.strokeStyle = pal.markerStroke;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(px, py, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      };
+      drawDot(fft.ch2, showCh2, pal.ch2);
+      drawDot(fft.ch1, showCh1, pal.ch1);
+    }
+  }
+
+  if (fft && cursors.yEnabled) {
+    const sy1 = axisToScreen(view.y, cursors.y1);
+    const sy2 = axisToScreen(view.y, cursors.y2);
+    const y1 = rect.top + sy1 * rect.height;
+    const y2 = rect.top + sy2 * rect.height;
+    ctx.fillStyle = pal.cursorFill;
+    ctx.fillRect(rect.left, Math.min(y1, y2), rect.width, Math.abs(y2 - y1));
+
+    for (const [which, label, sy, py, unitY] of [
+      ["y1", "Y1", sy1, y1, cursors.y1],
+      ["y2", "Y2", sy2, y2, cursors.y2],
+    ] as const) {
+      if (sy < 0 || sy > 1) continue;
+      const active = hoveredCursor?.yWhich === which;
+      ctx.strokeStyle = active ? pal.cursorActive : pal.cursor;
+      ctx.lineWidth = active ? 2 : 1.25;
+      ctx.setLineDash(active ? [] : [6, 4]);
+      const snappedY = Math.round(py) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(rect.left, snappedY);
+      ctx.lineTo(rect.right, snappedY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+      const val = fftUnitYToValue(unitY, fft);
+      const tag = `${label} ${formatFftValue(val, fftConfig.unit)}`;
+      const tw = ctx.measureText(tag).width + 8;
+      const hy = Math.max(rect.top + 2, Math.min(rect.bottom - 17, py - 7.5));
+      ctx.fillStyle = active ? pal.cursorActive : pal.cursor;
+      ctx.beginPath();
+      ctx.roundRect(rect.left + 2, hy, tw, 15, 3);
+      ctx.fill();
+      ctx.fillStyle = pal.cursorText;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(tag, rect.left + 6, hy + 8);
+    }
+  }
+
+  ctx.restore();
+
+  // Plot border
+  ctx.strokeStyle = pal.border;
+  ctx.lineWidth = 1;
+  ctx.strokeRect(rect.left + 0.5, rect.top + 0.5, rect.width - 1, rect.height - 1);
+
+  // Axis scales
+  if (showScales && fft) {
+    ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+
+    // Left amplitude ticks (dBV / dBm / Vrms)
+    const primaryColor = fft.primary?.channel === "ch2" ? pal.ch2 : pal.ch1;
+    ctx.fillStyle = primaryColor;
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    for (let j = 0; j <= VERTICAL_DIVS; j += 2) {
+      const sy = j / VERTICAL_DIVS;
+      const unitY = axisToData(view.y, sy);
+      const val = fftUnitYToValue(unitY, fft);
+      ctx.fillText(formatFftAxisTick(val, fftConfig.unit), rect.left - 6, rect.top + sy * rect.height);
+    }
+    ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    const unitCap =
+      fftConfig.unit === "dbm" ? `dBm(${fftConfig.impedanceOhm}Ω)` : fft.unitLabel;
+    ctx.fillText(unitCap, rect.left - 6, Math.max(8, rect.top - 2));
+
+    // Bottom frequency ticks
+    ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.fillStyle = pal.timeLabel;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    if (fftConfig.freqScale === "log") {
+      let lastTickPx = -100;
+      for (const tick of logMajorTicks) {
+        const px = rect.left + tick.sx * rect.width;
+        if (px - lastTickPx < 52) continue;
+        lastTickPx = px;
+        ctx.fillText(formatFreq(tick.freqHz), px, rect.bottom + 6);
+      }
+    } else {
+      for (let i = 0; i <= FFT_LINEAR_DIVS; i += 2) {
+        const sx = i / FFT_LINEAR_DIVS;
+        const unitX = axisToData(view.x, sx);
+        const fHz = fftUnitXToFreq(unitX, fft);
+        ctx.fillText(formatFreq(fHz), rect.left + sx * rect.width, rect.bottom + 6);
+      }
+    }
+
+    // Subtle bottom axis caption (Span & RBW)
+    const fLo = fftUnitXToFreq(view.x.lo, fft);
+    const fHi = fftUnitXToFreq(view.x.hi, fft);
+    const rbw = fft.primary ? formatFreq(fft.primary.rbwHz) : "—";
+    const winMeta = FFT_WINDOWS.find((w) => w.kind === fftConfig.window);
+    ctx.font = "10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.fillText(
+      `Span ${formatFreq(fLo)}..${formatFreq(fHi)} (${fftConfig.freqScale === "log" ? "Log" : "Lin"})  ·  ${winMeta?.shortLabel ?? fftConfig.window}  ·  RBW ${rbw}`,
+      rect.left + rect.width / 2,
+      rect.bottom + 21,
+    );
+  }
+
+  // Zoom badge (top-right inside plot)
+  if (!isUnitView(view)) {
+    const parts: string[] = [];
+    if (!isUnitAxis(view.x)) parts.push(`F ×${(1 / axisSpan(view.x)).toFixed(1)}`);
+    if (!isUnitAxis(view.y)) parts.push(`Y ×${(1 / axisSpan(view.y)).toFixed(1)}`);
+    const label = parts.join("  ");
+    ctx.font = "600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    const tw = ctx.measureText(label).width;
+    const bx = rect.right - tw - 18;
+    const by = rect.top + 8;
+    ctx.fillStyle = pal.pillBg;
+    ctx.strokeStyle = pal.zoomBorder;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, tw + 12, 20, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = pal.zoomText;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, bx + 6, by + 10);
+  }
+
+  // Compact FFT summary badge (bottom-left inside plot)
+  if (fft && fft.primary) {
+    const p = fft.primary;
+    const primaryColor = p.channel === "ch2" ? pal.ch2 : pal.ch1;
+    const winMeta = FFT_WINDOWS.find((w) => w.kind === fftConfig.window);
+    const thdPart =
+      p.harmonics && Number.isFinite(p.harmonics.thdPct)
+        ? ` · THD ${p.harmonics.thdPct.toFixed(2)}%`
+        : p.peaks[0]
+          ? ` · Peak ${formatFreq(p.peaks[0].freqHz)}`
+          : "";
+    const label = `FFT ${p.channel.toUpperCase()} · ${winMeta?.shortLabel ?? fftConfig.window} · ${p.fftSize}pt${thdPart}`;
+    ctx.font = "600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    const tw = ctx.measureText(label).width;
+    const bx = rect.left + 8;
+    const by = rect.bottom - 28;
+    ctx.fillStyle = pal.pillBg;
+    ctx.strokeStyle = primaryColor;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, tw + 12, 20, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = primaryColor;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, bx + 6, by + 10);
+  }
+
+  // Cursor delta pill (bottom-right inside plot)
+  if (fft && (cursors.xEnabled || cursors.yEnabled)) {
+    const lines: string[] = [];
+    if (cursors.xEnabled) {
+      const f1 = fftUnitXToFreq(cursors.x1, fft);
+      const f2 = fftUnitXToFreq(cursors.x2, fft);
+      const df = Math.abs(f2 - f1);
+      let xLine = `Δf ${formatFreq(df)}`;
+      if (fft.ch1 && showCh1) {
+        const s1 = sampleFftAtUnitX(fft.ch1, cursors.x1, fft);
+        const s2 = sampleFftAtUnitX(fft.ch1, cursors.x2, fft);
+        if (s1 && s2) {
+          xLine += ` · CH1 Δ ${formatFftDelta(s2.value - s1.value, fftConfig.unit)}`;
+        }
+      }
+      if (fft.ch2 && showCh2) {
+        const s1 = sampleFftAtUnitX(fft.ch2, cursors.x1, fft);
+        const s2 = sampleFftAtUnitX(fft.ch2, cursors.x2, fft);
+        if (s1 && s2) {
+          xLine += ` · CH2 Δ ${formatFftDelta(s2.value - s1.value, fftConfig.unit)}`;
+        }
+      }
+      lines.push(xLine);
+    }
+    if (cursors.yEnabled) {
+      const v1 = fftUnitYToValue(cursors.y1, fft);
+      const v2 = fftUnitYToValue(cursors.y2, fft);
+      lines.push(`Y Δ ${formatFftDelta(Math.abs(v2 - v1), fftConfig.unit)}`);
+    }
+    ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    let maxW = 0;
+    for (const l of lines) maxW = Math.max(maxW, ctx.measureText(l).width);
+    const bw = maxW + 14;
+    const bh = lines.length * 16 + 8;
+    const bx = rect.right - bw - 8;
+    const by = rect.bottom - bh - 8;
+    ctx.fillStyle = pal.pillBg;
+    ctx.strokeStyle = pal.pillBorder;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, bw, bh, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = pal.pillText;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    lines.forEach((l, idx) => {
+      ctx.fillText(l, bx + 7, by + 5 + idx * 16);
+    });
+  }
+
+  // Empty state card
+  if (!fft) {
+    const title = "Connect a Zeeweii scope or load a waveform capture for FFT Spectrum";
+    const sub = "Try Demo: FFT Spectrum & Harmonics in Tools or drop a .zwcap / .zwdump file";
+    ctx.font = "600 13px system-ui, -apple-system, Segoe UI, sans-serif";
+    const titleW = ctx.measureText(title).width;
+    ctx.font = "11.5px system-ui, -apple-system, Segoe UI, sans-serif";
+    const subW = ctx.measureText(sub).width;
+    const cardW = Math.min(width - 24, Math.max(titleW, subW) + 32);
+    const cardH = 58;
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+
+    ctx.fillStyle = pal.emptyBg;
+    ctx.strokeStyle = pal.emptyBorder;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(cx - cardW / 2, cy - cardH / 2, cardW, cardH, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = pal.emptyTitle;
+    ctx.font = "600 13px system-ui, -apple-system, Segoe UI, sans-serif";
+    ctx.fillText(title, cx, cy - 10, cardW - 18);
+
+    ctx.fillStyle = pal.emptySub;
+    ctx.font = "11.5px system-ui, -apple-system, Segoe UI, sans-serif";
+    ctx.fillText(sub, cx, cy + 11, cardW - 18);
+  }
+
+  return rect;
+}
+
+/**
+ * Render an LCD screenshot or waveform capture (Y-T, XY, or FFT) to a crisp PNG Blob.
  */
 export async function renderCapturePngBlob(
   capture: CaptureItem,
@@ -1821,6 +2542,8 @@ export async function renderCapturePngBlob(
     plotMode?: PlotMode;
     xySwapAxes?: boolean;
     xyData?: XyData | null;
+    fftConfig?: FftConfig;
+    fftResult?: FftResult | null;
   },
 ): Promise<Blob> {
   const canvas = document.createElement("canvas");
@@ -1844,6 +2567,26 @@ export async function renderCapturePngBlob(
       swapAxes: opts.xySwapAxes,
       view: opts.view ?? { x: { lo: 0, hi: 1 }, y: { lo: 0, hi: 1 } },
       viewMode: opts.viewMode,
+      showScales: opts.showScales,
+      useVisibleSlice: opts.useVisibleSlice,
+      cursors: opts.cursors,
+      theme: opts.theme,
+      ch1Color: opts.ch1Color,
+      ch2Color: opts.ch2Color,
+    });
+  } else if (opts.plotMode === "fft") {
+    canvas.width = 1200;
+    canvas.height = 600;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("2D canvas context unavailable");
+    renderFftCanvas(ctx, 1200, 600, {
+      capture,
+      scale: opts.scale,
+      fftConfig: opts.fftConfig ?? DEFAULT_FFT_CONFIG,
+      fftResult: opts.fftResult,
+      view: opts.view ?? { x: { lo: 0, hi: 1 }, y: { lo: 0, hi: 1 } },
+      showCh1: opts.showCh1,
+      showCh2: opts.showCh2,
       showScales: opts.showScales,
       useVisibleSlice: opts.useVisibleSlice,
       cursors: opts.cursors,

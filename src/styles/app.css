@@ -2151,3 +2151,88 @@ button.ghost:hover:not(:disabled) {
   font-size: 10.5px;
   color: var(--text);
 }
+
+
+/* FFT Spectrum Analyzer inspector controls & tables */
+.fft-check-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin-top: 8px;
+}
+
+.fft-subblock {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--row-border);
+}
+
+.fft-subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.fft-btn-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.fft-btn-pair button {
+  padding: 2px 6px;
+  font-size: 10.5px;
+}
+
+.fft-table th,
+.fft-table td {
+  padding: 2px 4px;
+  font-size: 11px;
+}
+
+.fft-dim-row td {
+  opacity: 0.55;
+}
+
+.fft-peak-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.fft-peak-row {
+  display: grid;
+  grid-template-columns: 30px 1fr auto;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 3px 6px;
+  text-align: left;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  background: var(--surface-alt);
+  border: 1px solid var(--row-border);
+  border-radius: 4px;
+}
+
+.fft-peak-row:hover {
+  border-color: var(--accent);
+  background: var(--btn-hover);
+}
+
+.fft-peak-freq {
+  color: var(--text);
+}
+
+.fft-peak-val {
+  color: var(--muted);
+}

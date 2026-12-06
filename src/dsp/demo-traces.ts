@@ -467,3 +467,88 @@ export function createI2cDemoCapture(): CaptureItem {
     lcd: null,
   };
 }
+
+
+/**
+ * 60,000-sample dual-channel FFT Spectrum Analyzer showcase (500 kSa/s, Nyquist 250 kHz):
+ *  - CH1: 10 kHz fundamental (+3 dBV) with H2 (4%), H3 (3%), H5 (1.2%) harmonics (~5.1% THD)
+ *         plus an unrelated 137.5 kHz switching-regulator spur and low noise floor.
+ *  - CH2: 25 kHz reference tone + 180 kHz secondary carrier for dual-channel spectrum comparison.
+ */
+export function createFftDemoCapture(): CaptureItem {
+  const n = 60_000;
+  const fs = 500_000; // 120 ms span (10 ms/div) -> 500 kSa/s, Nyquist 250 kHz
+  const ch1 = new Uint8Array(n);
+  const ch2 = new Uint8Array(n);
+  const rand = mulberry32(250_010);
+
+  const f1 = 10_000;
+  const a1 = 2.0; // 1.414 Vrms (+3.01 dBV)
+
+  for (let i = 0; i < n; i++) {
+    const t = i / fs;
+    const v1 =
+      a1 * Math.sin(2 * Math.PI * f1 * t) +
+      0.04 * a1 * Math.sin(2 * Math.PI * 2 * f1 * t + 0.3) +
+      0.03 * a1 * Math.sin(2 * Math.PI * 3 * f1 * t - 0.5) +
+      0.012 * a1 * Math.sin(2 * Math.PI * 5 * f1 * t + 0.8) +
+      0.025 * a1 * Math.sin(2 * Math.PI * 137_500 * t) +
+      gaussian(rand) * 0.015;
+    ch1[i] = voltsToScreenByte(v1, 1.0);
+
+    const v2 =
+      1.2 * Math.sin(2 * Math.PI * 25_000 * t) +
+      0.4 * Math.sin(2 * Math.PI * 180_000 * t) +
+      gaussian(rand) * 0.015;
+    ch2[i] = voltsToScreenByte(v2, 1.0);
+  }
+
+  return {
+    id: makeId("demo_fft"),
+    kind: "fpga-dump",
+    title: "Demo: FFT Spectrum (10kHz · 5.1% THD + Spur)",
+    createdAt: new Date().toISOString(),
+    deviceModel: "zeebench Demo",
+    rawBytes: ch1.slice(),
+    ch1: { kind: "raw", samples: ch1 },
+    ch2: { kind: "raw", samples: ch2 },
+    visibleRange: null,
+    scopeState: {
+      timebaseLabel: "10ms",
+      timebaseNsPerDiv: 10_000_000,
+      sampleRateHz: fs,
+      bufferDepth: n,
+      triggerSource: "CH1",
+      triggerMode: "Auto",
+      triggerEdge: "Rise",
+      triggerLevelV: 0,
+      triggerDelayS: 0,
+      ch1: {
+        vdivV: 1.0,
+        coupling: "DC",
+        probe: "×1",
+        probeMode: 0,
+        vOffsetV: 0,
+        zeroVoltPixels: 0,
+        measurements: null,
+      },
+      ch2: {
+        vdivV: 1.0,
+        coupling: "DC",
+        probe: "×1",
+        probeMode: 0,
+        vOffsetV: 0,
+        zeroVoltPixels: 0,
+        measurements: null,
+      },
+      cursorsXEnable: false,
+      cursorsYEnable: false,
+      cursorX1Frac: 0.25,
+      cursorX2Frac: 0.75,
+      cursorY1Frac: 0.25,
+      cursorY2Frac: 0.75,
+      activeChannel: 0,
+    },
+    lcd: null,
+  };
+}
