@@ -178,5 +178,19 @@ describe("FS9922-DMM4 multimeter parser", () => {
     expect(csv).toContain("timestamp_iso,elapsed_s,display,unit,value_si,base_unit,mode,flags");
     expect(csv).toContain("1.000,V,");
     expect(csv).toContain("50.00,mV,");
+
+    // Enriched CSV with Software Tare + Shunt Calculator
+    const enrichedCsv = exportDmmCsv([r1, r2], {
+      tare: { enabled: true, referenceSi: 0.05, unit: "V" },
+      shunt: { enabled: true, resistanceOhms: 0.1 },
+    });
+    const lines = enrichedCsv.trim().split("\n");
+    expect(lines[0]).toBe(
+      "timestamp_iso,elapsed_s,display,unit,value_si,base_unit,mode,flags,rel_value_si,tare_ref_si,shunt_r_ohm,calc_current_a,calc_voltage_v,calc_power_w",
+    );
+    // Row 1: 1.00 V - 0.05 V = 0.95 V -> I = 9.5 A, P = 9.025 W
+    expect(lines[1]).toContain("9.500000e-1,5.000000e-2,1.000000e-1,9.500000e+0,9.500000e-1,9.025000e+0");
+    // Row 2: 0.05 V - 0.05 V = 0 V -> I = 0 A, P = 0 W
+    expect(lines[2]).toContain("0.000000e+0,5.000000e-2,1.000000e-1,0.000000e+0,0.000000e+0,0.000000e+0");
   });
 });

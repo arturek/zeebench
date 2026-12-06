@@ -424,10 +424,60 @@ export function formatDmmSiValue(valueSi: number, baseUnit: DmmBaseUnit): string
   return `${(valueSi * 1e9).toFixed(2)} n${baseUnit}`;
 }
 
-export function exportDmmCsv(history: readonly DmmReading[]): string {
+export interface DmmCsvOptions {
+  /** Software Relative (Δ / Tare) offset applied to rows matching `unit`. */
+  tare?: {
+    enabled: boolean;
+    referenceSi: number;
+    unit: DmmBaseUnit;
+  };
+  /** Shunt / Load resistance calculator applied to V and A rows. */
+  shunt?: {
+    enabled: boolean;
+    resistanceOhms: number;
+  };
+}
+
+export function exportDmmCsv(
+  history: readonly DmmReading[],
+  options?: DmmCsvOptions,
+): string {
   if (history.length === 0) return "";
   const t0 = history[0]?.timestampMs ?? 0;
-  const lines = ["timestamp_iso,elapsed_s,display,unit,value_si,base_unit,mode,flags"];
+
+  const useTare = Boolean(
+    options?.tare?.enabled &&
+      options.tare.unit !== "" &&
+      Number.isFinite(options.tare.referenceSi),
+  );
+  const useShunt = Boolean(
+    options?.shunt?.enabled &&
+      Number.isFinite(options.shunt.resistanceOhms) &&
+      options.shunt.resistanceOhms > 0,
+  );
+
+  const headerCols = [
+    "timestamp_iso",
+    "elapsed_s",
+    "display",
+    "unit",
+    "value_si",
+    "base_unit",
+    "mode",
+    "flags",
+  ];
+  if (useTare) {
+    headerCols.push("rel_value_si", "tare_ref_si");
+  }
+  if (useShunt) {
+    headerCols.push("shunt_r_ohm", "calc_current_a", "calc_voltage_v", "calc_power_w");
+  }
+
+  const lines = [headerCols.join(",")];
+  const tareRef = options?.tare?.referenceSi ?? 0;
+  const tareUnit = options?.tare?.unit ?? "";
+  const shuntR = options?.shunt?.resistanceOhms ?? 0;
+
   for (const r of history) {
     const iso = new Date(r.timestampMs).toISOString();
     const elapsed = ((r.timestampMs - t0) / 1000).toFixed(3);
@@ -443,9 +493,60 @@ export function exportDmmCsv(history: readonly DmmReading[]): string {
     if (r.flags.beep) activeFlags.push("BEEP");
     if (r.flags.diode) activeFlags.push("DIODE");
     if (r.flags.lowBattery) activeFlags.push("LOW_BAT");
-    lines.push(
-      `${iso},${elapsed},${r.displayDigits},${r.unitLabel},${siStr},${r.baseUnit},${r.modeLabel},${activeFlags.join("|")}`,
-    );
+
+    const rowCols = [
+      iso,
+      elapsed,
+      r.displayDigits,
+      r.unitLabel,
+      siStr,
+      r.baseUnit,
+      r.modeLabel,
+      activeFlags.join("|"),
+    ];
+
+    let effectiveSi: number | null = r.value;
+    if (useTare) {
+      if (r.baseUnit === tareUnit) {
+        if (r.value !== null && Number.isFinite(r.value)) {
+          const diff = r.value - tareRef;
+          const eps = Math.max(Math.abs(r.value), Math.abs(tareRef)) * 1e-12;
+          effectiveSi = Math.abs(diff) <= eps ? 0 : diff;
+          rowCols.push(effectiveSi.toExponential(6), tareRef.toExponential(6));
+        } else {
+          effectiveSi = null;
+          rowCols.push("OL", tareRef.toExponential(6));
+        }
+      } else {
+        rowCols.push("", "");
+      }
+    }
+
+    if (useShunt) {
+      if (effectiveSi !== null && Number.isFinite(effectiveSi) && r.baseUnit === "V") {
+        const currentA = effectiveSi / shuntR;
+        const powerW = (effectiveSi * effectiveSi) / shuntR;
+        rowCols.push(
+          shuntR.toExponential(6),
+          currentA.toExponential(6),
+          effectiveSi.toExponential(6),
+          powerW.toExponential(6),
+        );
+      } else if (effectiveSi !== null && Number.isFinite(effectiveSi) && r.baseUnit === "A") {
+        const voltageV = effectiveSi * shuntR;
+        const powerW = effectiveSi * effectiveSi * shuntR;
+        rowCols.push(
+          shuntR.toExponential(6),
+          effectiveSi.toExponential(6),
+          voltageV.toExponential(6),
+          powerW.toExponential(6),
+        );
+      } else {
+        rowCols.push(shuntR.toExponential(6), "", "", "");
+      }
+    }
+
+    lines.push(rowCols.join(","));
   }
   return lines.join("\n") + "\n";
 }

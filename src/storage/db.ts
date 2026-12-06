@@ -20,6 +20,11 @@ import {
   type ProtocolDecodeConfig,
 } from "../dsp/protocol-decode.ts";
 import {
+  DEFAULT_DMM_SHUNT_CONFIG,
+  normalizeDmmShuntConfig,
+  type DmmShuntConfig,
+} from "../model/dmm-math.ts";
+import {
   DEFAULT_MANUAL_SCALE,
   type CaptureItem,
   type ManualScale,
@@ -53,6 +58,7 @@ export interface AppSettings {
   beepOnCapture: boolean;
   useVisibleSlice: boolean;
   manualScale: ManualScale;
+  dmmShunt: DmmShuntConfig;
   tourSeen: boolean;
 }
 
@@ -75,6 +81,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   beepOnCapture: true,
   useVisibleSlice: true,
   manualScale: DEFAULT_MANUAL_SCALE,
+  dmmShunt: { ...DEFAULT_DMM_SHUNT_CONFIG },
   tourSeen: false,
 };
 
@@ -107,6 +114,7 @@ export function loadSettings(): AppSettings {
       mathChannels,
       protocol: normalizeProtocolConfig(parsed.protocol),
       fft: normalizeFftConfig(parsed.fft),
+      dmmShunt: normalizeDmmShuntConfig(parsed.dmmShunt),
       manualScale: {
         ...DEFAULT_MANUAL_SCALE,
         ...(parsed.manualScale ?? {}),

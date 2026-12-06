@@ -24,7 +24,7 @@ Ideas for future improvements, grouped by whether they work with **existing ZeeT
 - [ ] **Keyboard Shortcuts:** Bench hotkeys (`Space` = capture/freeze, `L` = live waveform, `M` = DMM, `R` = reset zoom, `C` = toggle cursors).
 
 ### 4. Multimeter (DMM) Enhancements
-- [ ] **Software Relative (Δ / Tare) & Shunt/Power Calculator:** Zero out lead resistance/offset in software, or enter a known shunt/load resistance to show live `I = V/R` or `P = V²/R` alongside the meter reading.
+- [x] **Software Relative (Δ / Tare) & Shunt/Power Calculator:** Zero out lead resistance/offset in software, or enter a known shunt/load resistance to show live `I = V/R` or `P = V²/R` alongside the meter reading.
 - [ ] **Audio Continuity / Limit Alert:** Optional Web Audio tone when the `BEEP` flag triggers or a reading enters/leaves a target window.
 - [ ] **Saved DMM Sessions:** Persist logged DMM runs in `IndexedDB` alongside scope captures for later inspection and CSV export.
 

@@ -39,6 +39,14 @@ import {
   resolveCaptureScale,
   type CaptureItem,
 } from "./model/capture.ts";
+import {
+  DEFAULT_DMM_TARE_STATE,
+  formatDmmResistance,
+  isTareAppliedToUnit,
+  normalizeDmmShuntConfig,
+  type DmmShuntConfig,
+  type DmmTareState,
+} from "./model/dmm-math.ts";
 import { DEFAULT_PINNED_METRICS, type MetricKey } from "./model/metrics.ts";
 import { detectAndParse } from "./parsers/detect.ts";
 import {
@@ -151,6 +159,7 @@ export function App() {
   const [dmmLatest, setDmmLatest] = useState<DmmReading | null>(null);
   const [dmmHistory, setDmmHistory] = useState<DmmReading[]>([]);
   const [dmmUiHold, setDmmUiHold] = useState(false);
+  const [dmmTare, setDmmTare] = useState<DmmTareState>(DEFAULT_DMM_TARE_STATE);
   const dmmStreamingRef = useRef(false);
   dmmStreamingRef.current = dmmStreaming;
   const dmmUiHoldRef = useRef(false);
@@ -1043,14 +1052,36 @@ export function App() {
     }
   };
 
+  const dmmShunt = useMemo(
+    () => normalizeDmmShuntConfig(settings.dmmShunt),
+    [settings.dmmShunt],
+  );
+
   const handleExportDmmCsv = (): void => {
     if (dmmHistory.length === 0) return;
-    const csv = exportDmmCsv(dmmHistory);
+    const csv = exportDmmCsv(dmmHistory, {
+      tare: dmmTare,
+      shunt: dmmShunt,
+    });
     downloadBlob(
       new Blob([csv], { type: "text/csv;charset=utf-8" }),
       `zeebench_dmm_${timestampSlug()}.csv`,
     );
-    appendLog(`Exported ${dmmHistory.length} DMM reading(s) to CSV.`, "ok");
+    const extras: string[] = [];
+    if (dmmTare.enabled && dmmTare.unit) {
+      extras.push(
+        `Δ Tare${dmmLatest && isTareAppliedToUnit(dmmTare, dmmLatest.baseUnit) ? "" : ` (${dmmTare.unit})`}`,
+      );
+    }
+    if (dmmShunt.enabled) {
+      extras.push(`Shunt ${formatDmmResistance(dmmShunt.resistanceOhms)}`);
+    }
+    appendLog(
+      extras.length > 0
+        ? `Exported ${dmmHistory.length} DMM reading(s) to CSV (${extras.join(", ")}).`
+        : `Exported ${dmmHistory.length} DMM reading(s) to CSV.`,
+      "ok",
+    );
   };
 
   const handleFreezeLive = (): void => {
@@ -1780,9 +1811,15 @@ export function App() {
             latest={dmmLatest}
             history={dmmHistory}
             uiHold={dmmUiHold}
+            tare={dmmTare}
+            shunt={dmmShunt}
             theme={effectiveTheme}
             ch1Color={ch1Color}
             onToggleUiHold={() => setDmmUiHold((v) => !v)}
+            onTareChange={setDmmTare}
+            onShuntChange={(next: DmmShuntConfig) =>
+              setSettings((s) => ({ ...s, dmmShunt: next }))
+            }
             onClearHistory={() => {
               setDmmHistory([]);
               setDmmLatest(null);
