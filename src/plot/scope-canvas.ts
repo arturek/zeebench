@@ -56,6 +56,7 @@ import {
 } from "./dsp.ts";
 
 export type ViewMode = "line" | "dot" | "smooth" | "sinc" | "phosphor";
+export type EnvelopeStyle = "band" | "outline" | "mid" | "bars";
 
 export interface CursorState {
   xEnabled: boolean;
@@ -85,6 +86,7 @@ export interface ScopeRenderOptions {
   scale: ResolvedScale;
   view: PlotView;
   viewMode: ViewMode;
+  envelopeStyle?: EnvelopeStyle;
   showCh1: boolean;
   showCh2: boolean;
   showScales: boolean;
@@ -337,6 +339,7 @@ function drawTrace(
   channel: WaveformChannel,
   view: PlotView,
   viewMode: ViewMode,
+  envelopeStyle: EnvelopeStyle,
   color: string,
   rgb: readonly [number, number, number],
 ): void {
@@ -353,23 +356,89 @@ function drawTrace(
     const denom = Math.max(1, n - 1);
     const i0 = Math.max(0, Math.floor(view.x.lo * denom) - 1);
     const i1 = Math.min(n - 1, Math.ceil(view.x.hi * denom) + 1);
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    let prevX: number | null = null;
-    let prevMidY: number | null = null;
-    for (let i = i0; i <= i1; i++) {
-      const x = mapX(i / denom);
-      const yMin = mapY(channel.min[i] ?? 127);
-      const yMax = mapY(channel.max[i] ?? 127);
-      const midY = (yMin + yMax) / 2;
-      if (prevX !== null && prevMidY !== null) {
-        ctx.moveTo(prevX, prevMidY);
-        ctx.lineTo(x, midY);
+    const count = i1 - i0 + 1;
+    if (count <= 0) return;
+
+    const xs = new Float32Array(count);
+    const yTops = new Float32Array(count);
+    const yBots = new Float32Array(count);
+    const yMids = new Float32Array(count);
+
+    for (let k = 0; k < count; k++) {
+      const i = i0 + k;
+      const yA = mapY(channel.min[i] ?? 127);
+      const yB = mapY(channel.max[i] ?? 127);
+      xs[k] = mapX(i / denom);
+      yTops[k] = Math.min(yA, yB);
+      yBots[k] = Math.max(yA, yB);
+      yMids[k] = (yA + yB) / 2;
+    }
+
+    const [r, g, b] = rgb;
+
+    if (envelopeStyle === "band" || envelopeStyle === "outline") {
+      // Filled translucent min..max envelope polygon
+      ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${envelopeStyle === "band" ? 0.26 : 0.14})`;
+      ctx.beginPath();
+      for (let k = 0; k < count; k++) {
+        if (k === 0) ctx.moveTo(xs[k]!, yTops[k]!);
+        else ctx.lineTo(xs[k]!, yTops[k]!);
       }
-      ctx.moveTo(x, Math.min(yMin, yMax));
-      ctx.lineTo(x, Math.max(yMin, yMax) + 0.75);
-      prevX = x;
-      prevMidY = midY;
+      for (let k = count - 1; k >= 0; k--) {
+        ctx.lineTo(xs[k]!, yBots[k]!);
+      }
+      ctx.closePath();
+      ctx.fill();
+
+      // Subtle upper & lower envelope bounds (dashed in outline mode, soft solid in band mode)
+      ctx.save();
+      ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${envelopeStyle === "outline" ? 0.72 : 0.45})`;
+      ctx.lineWidth = envelopeStyle === "outline" ? 1.15 : 0.9;
+      if (envelopeStyle === "outline") ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      for (let k = 0; k < count; k++) {
+        if (k === 0) ctx.moveTo(xs[k]!, yTops[k]!);
+        else ctx.lineTo(xs[k]!, yTops[k]!);
+      }
+      for (let k = 0; k < count; k++) {
+        if (k === 0) ctx.moveTo(xs[k]!, yBots[k]!);
+        else ctx.lineTo(xs[k]!, yBots[k]!);
+      }
+      ctx.stroke();
+      ctx.restore();
+    } else if (envelopeStyle === "bars") {
+      // Soft peak-to-peak vertical stems with crisp horizontal end-caps
+      ctx.save();
+      ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.55)`;
+      ctx.lineWidth = 1.2;
+      const colSpacing = count > 1 ? Math.abs(xs[1]! - xs[0]!) : 0;
+      const capHalf = colSpacing >= 6 ? Math.min(3.5, colSpacing * 0.22) : 0;
+      ctx.beginPath();
+      for (let k = 0; k < count; k++) {
+        const x = xs[k]!;
+        const yt = yTops[k]!;
+        const yb = yBots[k]!;
+        if (yb - yt < 0.75) continue;
+        ctx.moveTo(x, yt);
+        ctx.lineTo(x, yb);
+        if (capHalf > 0) {
+          ctx.moveTo(x - capHalf, yt);
+          ctx.lineTo(x + capHalf, yt);
+          ctx.moveTo(x - capHalf, yb);
+          ctx.lineTo(x + capHalf, yb);
+        }
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Crisp center midpoint polyline on top
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.65;
+    ctx.beginPath();
+    for (let k = 0; k < count; k++) {
+      if (k === 0) ctx.moveTo(xs[k]!, yMids[k]!);
+      else ctx.lineTo(xs[k]!, yMids[k]!);
     }
     ctx.stroke();
     return;
@@ -632,6 +701,7 @@ export function renderScopeCanvas(
   opts: ScopeRenderOptions,
 ): PlotRect {
   const { capture, scale, view, viewMode, showCh1, showCh2, showScales } = opts;
+  const envelopeStyle = opts.envelopeStyle ?? "band";
   const theme = opts.theme ?? "dark";
   const mathTraces = opts.mathTraces ?? [];
   const pal = getScopePalette(theme, opts.ch1Color, opts.ch2Color, opts.mathColor);
@@ -717,6 +787,7 @@ export function renderScopeCanvas(
         getSlice(capture.ch2, capture, opts.useVisibleSlice),
         view,
         viewMode,
+        envelopeStyle,
         pal.ch2,
         pal.ch2Rgb,
       );
@@ -728,6 +799,7 @@ export function renderScopeCanvas(
         getSlice(capture.ch1, capture, opts.useVisibleSlice),
         view,
         viewMode,
+        envelopeStyle,
         pal.ch1,
         pal.ch1Rgb,
       );

@@ -25,6 +25,7 @@ import {
   renderScopeCanvas,
   renderXyCanvas,
   type CursorState,
+  type EnvelopeStyle,
   type HoveredCursor,
   type PlotRect,
   type ViewMode,
@@ -42,6 +43,7 @@ export interface ScopeViewportProps {
   view: PlotView;
   xyView: PlotView;
   viewMode: ViewMode;
+  envelopeStyle: EnvelopeStyle;
   showCh1: boolean;
   showCh2: boolean;
   showScales: boolean;
@@ -72,6 +74,7 @@ export interface ScopeViewportProps {
   onToggleDeviceX: (val: boolean) => void;
   onToggleDeviceY: (val: boolean) => void;
   onViewModeChange: (mode: ViewMode) => void;
+  onEnvelopeStyleChange: (style: EnvelopeStyle) => void;
   onToggleScales: (val: boolean) => void;
   onToggleBigReadouts: (val: boolean) => void;
   onTogglePinnedMetric: (key: MetricKey) => void;
@@ -99,6 +102,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
     view,
     xyView,
     viewMode,
+    envelopeStyle,
     showCh1,
     showCh2,
     showScales,
@@ -329,6 +333,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
         scale,
         view,
         viewMode,
+        envelopeStyle,
         showCh1,
         showCh2,
         showScales,
@@ -354,6 +359,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
     view,
     xyView,
     viewMode,
+    envelopeStyle,
     showCh1,
     showCh2,
     showScales,
@@ -862,18 +868,33 @@ export function ScopeViewport(props: ScopeViewportProps) {
 
           <div className="sep" />
 
-          <select
-            aria-label="Waveform view mode"
-            value={viewMode}
-            disabled={isLcd}
-            onChange={(e) => props.onViewModeChange(e.target.value as ViewMode)}
-          >
-            <option value="line">View: Line</option>
-            <option value="phosphor">View: Phosphor</option>
-            <option value="sinc">View: Sinc</option>
-            <option value="dot">View: Dot</option>
-            <option value="smooth">View: Smooth</option>
-          </select>
+          {!isXy && capture?.ch1?.kind === "envelope" ? (
+            <select
+              aria-label="Gallery envelope display style"
+              value={envelopeStyle}
+              disabled={isLcd}
+              title="How 2048-byte Gallery min/max envelopes are drawn"
+              onChange={(e) => props.onEnvelopeStyleChange(e.target.value as EnvelopeStyle)}
+            >
+              <option value="band">Envelope: Shaded Band</option>
+              <option value="outline">Envelope: Min/Max Outline</option>
+              <option value="mid">Envelope: Midpoint Line</option>
+              <option value="bars">Envelope: Peak Bars</option>
+            </select>
+          ) : (
+            <select
+              aria-label="Waveform view mode"
+              value={viewMode}
+              disabled={isLcd}
+              onChange={(e) => props.onViewModeChange(e.target.value as ViewMode)}
+            >
+              <option value="line">View: Line</option>
+              <option value="phosphor">View: Phosphor</option>
+              <option value="sinc">View: Sinc</option>
+              <option value="dot">View: Dot</option>
+              <option value="smooth">View: Smooth</option>
+            </select>
+          )}
 
           <button
             type="button"

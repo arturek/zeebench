@@ -37,6 +37,16 @@ import {
   validateFlsFirmware,
   type FlsValidationReport,
 } from "./parsers/fls.ts";
+import {
+  GALLERY_REGION_ADDR,
+  GALLERY_REGION_LEN,
+  extractGallerySlotsFromBytes,
+  extractGallerySlotsFromZwFlash,
+  gallerySlotFilename,
+  type FlashGalleryResult,
+  type FlashGallerySlot,
+} from "./parsers/flash-gallery.ts";
+import { buildZipArchive } from "./parsers/zip.ts";
 import { serializeZwCap } from "./parsers/zwcap.ts";
 import { parseZwDump } from "./parsers/zwdump.ts";
 import { buildPersistManifest, parseZwFlash } from "./parsers/zwflsh.ts";
@@ -201,6 +211,12 @@ export function App() {
   );
   const [flashBackup, setFlashBackup] = useState<FlashBackupState | null>(null);
   const [flashError, setFlashError] = useState<string | null>(null);
+  const [galleryProgress, setGalleryProgress] = useState<{ received: number; total: number } | null>(
+    null,
+  );
+  const [galleryResult, setGalleryResult] = useState<FlashGalleryResult | null>(null);
+  const [galleryError, setGalleryError] = useState<string | null>(null);
+  const [galleryExporting, setGalleryExporting] = useState(false);
   const [flsReport, setFlsReport] = useState<FlsValidationReport | null>(null);
   const [flsFlashProgress, setFlsFlashProgress] = useState<FlashProgress | null>(null);
   const [flsFlashError, setFlsFlashError] = useState<string | null>(null);
@@ -997,9 +1013,15 @@ export function App() {
         } else if (parsed.kind === "zwflsh") {
           const manifest = await buildPersistManifest(parsed.flash);
           setFlashBackup({ dump: parsed.flash, rawContainer: bytes, manifest });
+          const gal = extractGallerySlotsFromZwFlash(
+            parsed.flash,
+            file.name,
+            settings.deviceVariant,
+          );
+          if (gal.slotsScanned > 0) setGalleryResult(gal);
           setToolsTab("flash");
           appendLog(
-            `Validated ZWFLSH backup ${file.name}: 0x${parsed.flash.addr.toString(16)} (${parsed.flash.length} B, CRC32 OK).`,
+            `Validated ZWFLSH backup ${file.name}: 0x${parsed.flash.addr.toString(16)} (${parsed.flash.length} B, CRC32 OK, ${gal.slots.length} Gallery screenshot(s)).`,
             "ok",
           );
         }
@@ -1066,6 +1088,7 @@ export function App() {
       xyData,
       view: plotMode === "xy" ? activeXyView : activeView,
       viewMode: settings.viewMode,
+      envelopeStyle: settings.envelopeStyle ?? "band",
       showCh1,
       showCh2,
       showScales: settings.showScales,
@@ -1147,11 +1170,18 @@ export function App() {
         manifest,
         elapsedMs: res.elapsedMs,
       });
+      const gal = extractGallerySlotsFromZwFlash(
+        dump,
+        "USB Persistent Backup",
+        settings.deviceVariant,
+        res.elapsedMs,
+      );
+      if (gal.slotsScanned > 0) setGalleryResult(gal);
       setStatusText(
-        `Flash backup OK (${dump.length.toLocaleString()} B in ${(res.elapsedMs / 1000).toFixed(1)} s)`,
+        `Flash backup OK (${dump.length.toLocaleString()} B, ${gal.slots.length} Gallery image(s) in ${(res.elapsedMs / 1000).toFixed(1)} s)`,
       );
       appendLog(
-        `Persistent flash backup OK: ${dump.length.toLocaleString()} B, CRC32 ${manifest.crc32Hex}, SHA-256 ${manifest.sha256.slice(0, 16)}… (${res.frames} frames, ${res.crcRetries} CRC retries, ${(res.elapsedMs / 1000).toFixed(1)} s).`,
+        `Persistent flash backup OK: ${dump.length.toLocaleString()} B, ${gal.slots.length} Gallery image(s), CRC32 ${manifest.crc32Hex}, SHA-256 ${manifest.sha256.slice(0, 16)}… (${res.frames} frames, ${res.crcRetries} CRC retries, ${(res.elapsedMs / 1000).toFixed(1)} s).`,
         "ok",
       );
     } catch (err) {
@@ -1171,12 +1201,198 @@ export function App() {
       const dump = parseZwFlash(bytes);
       const manifest = await buildPersistManifest(dump);
       setFlashBackup({ dump, rawContainer: bytes, manifest });
-      appendLog(`Loaded offline ZWFLSH ${file.name} (${dump.length.toLocaleString()} B, CRC32 OK).`, "ok");
+      const gal = extractGallerySlotsFromZwFlash(dump, file.name, settings.deviceVariant);
+      if (gal.slotsScanned > 0) setGalleryResult(gal);
+      appendLog(
+        `Loaded offline ZWFLSH ${file.name} (${dump.length.toLocaleString()} B, CRC32 OK, ${gal.slots.length} Gallery image(s)).`,
+        "ok",
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setFlashError(msg);
       appendLog(`Invalid ZWFLSH file ${file.name}: ${msg}`, "err");
     }
+  };
+
+  const handleStartGalleryRead = async (): Promise<void> => {
+    const link = linkRef.current;
+    if (!link) return;
+    setBusy(true);
+    setGalleryError(null);
+    setGalleryProgress({ received: 0, total: GALLERY_REGION_LEN });
+    try {
+      const info = await link.hello(2);
+      setSupportsFlashBackup(info.supportsFlashBackup);
+      if (!info.supportsFlashBackup) {
+        const msg = `Firmware does not advertise CAP_FLASH (caps=0x${info.caps.toString(16)}).`;
+        setGalleryError(msg);
+        appendLog(msg, "warn");
+        return;
+      }
+      let lastProgressUi = 0;
+      const res = await link.readPersistFlash(
+        GALLERY_REGION_ADDR,
+        GALLERY_REGION_LEN,
+        (received, total) => {
+          const now = performance.now();
+          if (received >= total || now - lastProgressUi >= 80) {
+            lastProgressUi = now;
+            setGalleryProgress({ received, total });
+          }
+        },
+      );
+      const dump = parseZwFlash(res.data);
+      const result = extractGallerySlotsFromZwFlash(
+        dump,
+        "USB Scope Flash",
+        settings.deviceVariant,
+        res.elapsedMs,
+      );
+      setGalleryResult(result);
+      setStatusText(
+        `Scope Gallery: found ${result.slots.length} image(s) in ${(res.elapsedMs / 1000).toFixed(2)} s`,
+      );
+      appendLog(
+        `Bulk Scope Gallery read OK: ${result.slots.length} occupied slot(s) across ${result.slotsScanned} slots (${res.frames} frames, ${res.crcRetries} CRC retries, ${(res.elapsedMs / 1000).toFixed(2)} s).`,
+        "ok",
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setGalleryError(msg);
+      appendLog(`Bulk Scope Gallery read failed: ${msg}`, "err");
+    } finally {
+      setGalleryProgress(null);
+      setBusy(false);
+    }
+  };
+
+  const handleInspectOfflineGallery = async (file: File): Promise<void> => {
+    setGalleryError(null);
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const result = extractGallerySlotsFromBytes(bytes, file.name, settings.deviceVariant);
+      setGalleryResult(result);
+      appendLog(
+        `Extracted ${result.slots.length} Gallery image(s) from ${file.name} (scanned ${result.slotsScanned} slots).`,
+        "ok",
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setGalleryError(msg);
+      appendLog(`Gallery extraction failed (${file.name}): ${msg}`, "err");
+    }
+  };
+
+  const handleOpenGallerySlot = (slot: FlashGallerySlot): void => {
+    const item = { ...slot.capture, id: crypto.randomUUID?.() ?? `${slot.capture.id}_${Date.now()}` };
+    addCapture(item, false);
+    setPlotMode("yt");
+    setToolsTab(null);
+    setStatusText(`Opened ${item.title}`);
+    appendLog(`Opened Gallery ${item.title} in workbench.`, "ok");
+  };
+
+  const handleImportGallerySlots = (slots: readonly FlashGallerySlot[]): void => {
+    if (slots.length === 0) return;
+    const created = slots.map((slot) => ({
+      ...slot.capture,
+      id:
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `${slot.capture.id}_${Date.now()}_${slot.slotIndex}`,
+    }));
+    setLivePreview(null);
+    setCaptures((prev) => [...prev, ...created]);
+    const first = created[0];
+    if (first) setSelectedId(first.id);
+    for (const item of created) {
+      void saveCaptureToDb(item);
+    }
+    setPlotMode("yt");
+    setToolsTab(null);
+    setStatusText(`Imported ${created.length} Gallery waveform(s)`);
+    appendLog(`Bulk-imported ${created.length} Gallery waveform(s) into workbench.`, "ok");
+  };
+
+  const renderGallerySlotPng = (slot: FlashGallerySlot): Promise<Blob> => {
+    const slotScale = resolveCaptureScale(slot.capture, settings.manualScale);
+    return renderCapturePngBlob(slot.capture, {
+      scale: slotScale,
+      viewMode: settings.viewMode,
+      envelopeStyle: settings.envelopeStyle ?? "band",
+      showCh1: true,
+      showCh2: Boolean(slot.capture.ch2),
+      showScales: true,
+      showDeviceX: Boolean(slot.capture.scopeState?.cursorsXEnable),
+      showDeviceY: Boolean(slot.capture.scopeState?.cursorsYEnable),
+      useVisibleSlice: false,
+      cursors: {
+        xEnabled: false,
+        yEnabled: false,
+        x1: 0.25,
+        x2: 0.75,
+        y1: 0.25,
+        y2: 0.75,
+      },
+      theme: effectiveTheme,
+      ch1Color,
+      ch2Color,
+      mathTraces: [],
+    });
+  };
+
+  const handleSaveGallerySlotPng = async (slot: FlashGallerySlot): Promise<void> => {
+    setGalleryExporting(true);
+    try {
+      const blob = await renderGallerySlotPng(slot);
+      downloadBlob(blob, gallerySlotFilename(slot));
+      appendLog(`Saved ${gallerySlotFilename(slot)}.`, "ok");
+    } catch (err) {
+      appendLog(
+        `Save Gallery PNG failed: ${err instanceof Error ? err.message : String(err)}`,
+        "err",
+      );
+    } finally {
+      setGalleryExporting(false);
+    }
+  };
+
+  const handleSaveGallerySlotsPngZip = async (slots: readonly FlashGallerySlot[]): Promise<void> => {
+    if (slots.length === 0) return;
+    if (slots.length === 1) {
+      await handleSaveGallerySlotPng(slots[0]!);
+      return;
+    }
+    setGalleryExporting(true);
+    try {
+      const entries: { name: string; data: Uint8Array }[] = [];
+      for (const slot of slots) {
+        const blob = await renderGallerySlotPng(slot);
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        entries.push({ name: gallerySlotFilename(slot), data: bytes });
+      }
+      const zipBytes = buildZipArchive(entries);
+      const filename = `zeebench_gallery_${entries.length}_images_${timestampSlug()}.zip`;
+      downloadBlob(new Blob([new Uint8Array(zipBytes)], { type: "application/zip" }), filename);
+      appendLog(`Saved ${entries.length} Gallery PNG image(s) to ${filename}.`, "ok");
+    } catch (err) {
+      appendLog(
+        `Bulk PNG export failed: ${err instanceof Error ? err.message : String(err)}`,
+        "err",
+      );
+    } finally {
+      setGalleryExporting(false);
+    }
+  };
+
+  const handleSaveGallerySlotsZwCap = (slots: readonly FlashGallerySlot[]): void => {
+    if (slots.length === 0) return;
+    const records = capturesToZwCapRecords(slots.map((s) => s.capture));
+    if (records.length === 0) return;
+    const bytes = serializeZwCap(records);
+    const filename = `zeebench_gallery_${records.length}_${timestampSlug()}.zwcap`;
+    downloadBlob(new Blob([new Uint8Array(bytes)], { type: "application/octet-stream" }), filename);
+    appendLog(`Saved ${records.length} Gallery waveform(s) to ${filename}.`, "ok");
   };
 
   const handleInspectFlsFile = async (file: File): Promise<void> => {
@@ -1376,6 +1592,7 @@ export function App() {
             view={activeView}
             xyView={activeXyView}
             viewMode={settings.viewMode}
+            envelopeStyle={settings.envelopeStyle ?? "band"}
             showCh1={showCh1}
             showCh2={showCh2}
             showScales={settings.showScales}
@@ -1416,6 +1633,7 @@ export function App() {
             onToggleDeviceX={setShowDeviceX}
             onToggleDeviceY={setShowDeviceY}
             onViewModeChange={(viewMode) => setSettings((s) => ({ ...s, viewMode }))}
+            onEnvelopeStyleChange={(envelopeStyle) => setSettings((s) => ({ ...s, envelopeStyle }))}
             onToggleScales={(showScales) => setSettings((s) => ({ ...s, showScales }))}
             onToggleBigReadouts={(showBigReadouts) =>
               setSettings((s) => ({ ...s, showBigReadouts }))
@@ -1493,15 +1711,29 @@ export function App() {
           connected={connected}
           busy={busy}
           currentBaud={currentBaud}
+          theme={effectiveTheme}
+          ch1Color={ch1Color}
+          ch2Color={ch2Color}
           supportsFlashBackup={supportsFlashBackup}
           flashProgress={flashProgress}
           flashBackup={flashBackup}
           flashError={flashError}
+          galleryProgress={galleryProgress}
+          galleryResult={galleryResult}
+          galleryError={galleryError}
+          galleryExporting={galleryExporting}
           flsReport={flsReport}
           flsFlashProgress={flsFlashProgress}
           flsFlashError={flsFlashError}
           flashingActive={flashingActive}
           onClose={() => setToolsTab(null)}
+          onStartGalleryRead={() => void handleStartGalleryRead()}
+          onInspectOfflineGallery={(file) => void handleInspectOfflineGallery(file)}
+          onOpenGallerySlot={handleOpenGallerySlot}
+          onImportGallerySlots={handleImportGallerySlots}
+          onSaveGallerySlotPng={(slot) => void handleSaveGallerySlotPng(slot)}
+          onSaveGallerySlotsPngZip={(slots) => void handleSaveGallerySlotsPngZip(slots)}
+          onSaveGallerySlotsZwCap={handleSaveGallerySlotsZwCap}
           onStartFlashBackup={() => void handleStartFlashBackup()}
           onInspectOfflineFlash={(file) => void handleInspectOfflineFlash(file)}
           onDownloadFlashBin={() => {

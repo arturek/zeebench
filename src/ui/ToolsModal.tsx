@@ -1,15 +1,22 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  type FlashGalleryResult,
+  type FlashGallerySlot,
+} from "../parsers/flash-gallery.ts";
 import {
   DSO_PERSIST_START,
   type FlsValidationReport,
 } from "../parsers/fls.ts";
+import { HORIZONTAL_DIVS, VERTICAL_DIVS, formatVolts } from "../parsers/units.ts";
 import type { PersistManifest, ZwFlashDump } from "../parsers/zwflsh.ts";
+import { screenByteToUnitY } from "../plot/decimate.ts";
+import { getScopePalette } from "../plot/scope-canvas.ts";
 import {
   W806_FLASH_BAUD_OPTIONS,
   type FlashProgress,
 } from "../transport/w806-flasher.ts";
 
-export type ToolsTab = "flash" | "firmware" | "demos";
+export type ToolsTab = "gallery" | "flash" | "firmware" | "demos";
 
 export interface FlashBackupState {
   dump: ZwFlashDump;
@@ -23,15 +30,29 @@ export interface ToolsModalProps {
   connected: boolean;
   busy: boolean;
   currentBaud: number;
+  theme: "dark" | "light";
+  ch1Color: string | null;
+  ch2Color: string | null;
   supportsFlashBackup: boolean | null;
   flashProgress: { received: number; total: number } | null;
   flashBackup: FlashBackupState | null;
   flashError: string | null;
+  galleryProgress: { received: number; total: number } | null;
+  galleryResult: FlashGalleryResult | null;
+  galleryError: string | null;
+  galleryExporting: boolean;
   flsReport: FlsValidationReport | null;
   flsFlashProgress: FlashProgress | null;
   flsFlashError: string | null;
   flashingActive: boolean;
   onClose: () => void;
+  onStartGalleryRead: () => void;
+  onInspectOfflineGallery: (file: File) => void;
+  onOpenGallerySlot: (slot: FlashGallerySlot) => void;
+  onImportGallerySlots: (slots: readonly FlashGallerySlot[]) => void;
+  onSaveGallerySlotPng: (slot: FlashGallerySlot) => void;
+  onSaveGallerySlotsPngZip: (slots: readonly FlashGallerySlot[]) => void;
+  onSaveGallerySlotsZwCap: (slots: readonly FlashGallerySlot[]) => void;
   onStartFlashBackup: () => void;
   onInspectOfflineFlash: (file: File) => void;
   onDownloadFlashBin: () => void;
@@ -49,14 +70,146 @@ function hex32(v: number): string {
   return `0x${(v >>> 0).toString(16).toUpperCase().padStart(8, "0")}`;
 }
 
+function GallerySlotThumbnail({
+  slot,
+  theme,
+  ch1Color,
+  ch2Color,
+}: {
+  slot: FlashGallerySlot;
+  theme: "dark" | "light";
+  ch1Color: string | null;
+  ch2Color: string | null;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const w = 240;
+    const h = 120;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const pal = getScopePalette(theme, ch1Color, ch2Color);
+    ctx.fillStyle = pal.screenBg;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle 12x8 grid
+    ctx.strokeStyle = pal.grid;
+    ctx.lineWidth = 0.75;
+    ctx.beginPath();
+    for (let i = 1; i < HORIZONTAL_DIVS; i++) {
+      const x = (i / HORIZONTAL_DIVS) * w;
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, h);
+    }
+    for (let j = 1; j < VERTICAL_DIVS; j++) {
+      const y = (j / VERTICAL_DIVS) * h;
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+    }
+    ctx.stroke();
+
+    // Center axes
+    ctx.strokeStyle = pal.centerAxis;
+    ctx.beginPath();
+    ctx.moveTo(w / 2, 0);
+    ctx.lineTo(w / 2, h);
+    ctx.moveTo(0, h / 2);
+    ctx.lineTo(w, h / 2);
+    ctx.stroke();
+
+    const drawEnvelope = (
+      minArr: Uint8Array,
+      maxArr: Uint8Array,
+      color: string,
+      rgb: readonly [number, number, number],
+    ): void => {
+      const n = Math.min(minArr.length, maxArr.length);
+      if (n === 0) return;
+      const denom = Math.max(1, n - 1);
+      const xs = new Float32Array(n);
+      const yTops = new Float32Array(n);
+      const yBots = new Float32Array(n);
+      const yMids = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        const y1 = screenByteToUnitY(minArr[i] ?? 127) * h;
+        const y2 = screenByteToUnitY(maxArr[i] ?? 127) * h;
+        xs[i] = (i / denom) * w;
+        yTops[i] = Math.min(y1, y2);
+        yBots[i] = Math.max(y1, y2);
+        yMids[i] = (y1 + y2) / 2;
+      }
+      // Shaded min..max band + crisp center line
+      ctx.fillStyle = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, 0.28)`;
+      ctx.beginPath();
+      for (let i = 0; i < n; i++) {
+        if (i === 0) ctx.moveTo(xs[i]!, yTops[i]!);
+        else ctx.lineTo(xs[i]!, yTops[i]!);
+      }
+      for (let i = n - 1; i >= 0; i--) {
+        ctx.lineTo(xs[i]!, yBots[i]!);
+      }
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      for (let i = 0; i < n; i++) {
+        if (i === 0) ctx.moveTo(xs[i]!, yMids[i]!);
+        else ctx.lineTo(xs[i]!, yMids[i]!);
+      }
+      ctx.stroke();
+    };
+
+    if (slot.packet.ch2Min && slot.packet.ch2Max) {
+      drawEnvelope(slot.packet.ch2Min, slot.packet.ch2Max, pal.ch2, pal.ch2Rgb);
+    }
+    drawEnvelope(slot.packet.ch1Min, slot.packet.ch1Max, pal.ch1, pal.ch1Rgb);
+  }, [slot, theme, ch1Color, ch2Color]);
+
+  return <canvas ref={canvasRef} className="fg-thumb-canvas" />;
+}
+
 export function ToolsModal(props: ToolsModalProps) {
   const [tab, setTab] = useState<ToolsTab>(props.initialTab);
   const [flashBaud, setFlashBaud] = useState<number>(1000000);
   const [autoResetPulse, setAutoResetPulse] = useState<boolean>(false);
   const [confirmedRisk, setConfirmedRisk] = useState<boolean>(false);
+  const [selectedSlots, setSelectedSlots] = useState<Set<number>>(() => new Set());
 
+  const galleryFileRef = useRef<HTMLInputElement | null>(null);
   const flashFileRef = useRef<HTMLInputElement | null>(null);
   const flsFileRef = useRef<HTMLInputElement | null>(null);
+
+  // Auto-select all found Gallery slots whenever a new gallery read/file arrives
+  useEffect(() => {
+    if (!props.galleryResult) {
+      setSelectedSlots(new Set());
+      return;
+    }
+    setSelectedSlots(new Set(props.galleryResult.slots.map((s) => s.slotIndex)));
+  }, [props.galleryResult]);
+
+  const selectedSlotList = useMemo(() => {
+    if (!props.galleryResult) return [];
+    return props.galleryResult.slots.filter((s) => selectedSlots.has(s.slotIndex));
+  }, [props.galleryResult, selectedSlots]);
+
+  const toggleSlotSelection = (slotIndex: number): void => {
+    setSelectedSlots((prev) => {
+      const next = new Set(prev);
+      if (next.has(slotIndex)) next.delete(slotIndex);
+      else next.add(slotIndex);
+      return next;
+    });
+  };
 
   useEffect(() => {
     setTab(props.initialTab);
@@ -74,6 +227,11 @@ export function ToolsModal(props: ToolsModalProps) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [props]);
+
+  const galleryPct =
+    props.galleryProgress && props.galleryProgress.total > 0
+      ? Math.min(100, (props.galleryProgress.received / props.galleryProgress.total) * 100)
+      : 0;
 
   const backupPct =
     props.flashProgress && props.flashProgress.total > 0
@@ -102,6 +260,13 @@ export function ToolsModal(props: ToolsModalProps) {
         <div className="modal-header">
           <div className="modal-tabs">
             <button
+              className={tab === "gallery" ? "primary" : ""}
+              disabled={props.flashingActive}
+              onClick={() => setTab("gallery")}
+            >
+              Scope Gallery (Flash)
+            </button>
+            <button
               className={tab === "flash" ? "primary" : ""}
               disabled={props.flashingActive}
               onClick={() => setTab("flash")}
@@ -127,6 +292,222 @@ export function ToolsModal(props: ToolsModalProps) {
             Close
           </button>
         </div>
+
+        {tab === "gallery" && (
+          <div className="modal-body">
+            <p className="hint-text">
+              Bulk-reads the scope&apos;s Gallery screenshot index &amp; 63 waveform slots (
+              <code>0x080BF000..0x080DF7FF</code>, 133,120 B) directly over USB via{" "}
+              <code>0x17 PERSIST</code> (~1–2 s at 1.5M baud), or extracts them offline from any{" "}
+              <code>.zwflsh</code> / <code>.bin</code> flash backup — so you can preview every saved
+              waveform and save PNGs or import them in one click.
+            </p>
+
+            <div className="ctrl-group" style={{ marginBottom: 10 }}>
+              <button
+                className="primary"
+                disabled={!props.connected || props.busy}
+                onClick={props.onStartGalleryRead}
+              >
+                {props.galleryProgress ? "Reading Gallery..." : "Read Scope Gallery (USB)"}
+              </button>
+
+              <input
+                ref={galleryFileRef}
+                type="file"
+                accept=".zwflsh,.zflsh,.bin"
+                style={{ display: "none" }}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) props.onInspectOfflineGallery(file);
+                  e.target.value = "";
+                }}
+              />
+              <button disabled={props.busy} onClick={() => galleryFileRef.current?.click()}>
+                Extract from .zwflsh / .bin…
+              </button>
+
+              {props.supportsFlashBackup !== null && (
+                <span className={`badge ${props.supportsFlashBackup ? "ok" : "warn"}`}>
+                  CAP_FLASH: {props.supportsFlashBackup ? "Supported" : "Unavailable"}
+                </span>
+              )}
+            </div>
+
+            {props.galleryProgress && (
+              <div className="progress-wrap">
+                <div className="progress-bar">
+                  <div className="progress-fill" style={{ width: `${galleryPct}%` }} />
+                </div>
+                <span className="status-mono">
+                  {props.galleryProgress.received.toLocaleString()} /{" "}
+                  {props.galleryProgress.total.toLocaleString()} B ({galleryPct.toFixed(1)}%)
+                </span>
+              </div>
+            )}
+
+            {props.galleryError && (
+              <div className="notice-banner error" style={{ marginBottom: 10 }}>
+                <span>
+                  <strong>Error:</strong> {props.galleryError}
+                </span>
+              </div>
+            )}
+
+            {props.galleryResult ? (
+              <div>
+                <div className="fg-toolbar">
+                  <span className="status-mono">
+                    <strong>{props.galleryResult.slots.length}</strong> saved image(s) in{" "}
+                    {props.galleryResult.sourceLabel} (scanned {props.galleryResult.slotsScanned}{" "}
+                    slots
+                    {props.galleryResult.elapsedMs !== undefined
+                      ? ` in ${(props.galleryResult.elapsedMs / 1000).toFixed(2)} s`
+                      : ""}
+                    )
+                  </span>
+                  {props.galleryResult.slots.length > 0 && (
+                    <div className="ctrl-group">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelectedSlots(
+                            new Set(props.galleryResult!.slots.map((s) => s.slotIndex)),
+                          )
+                        }
+                      >
+                        Select All
+                      </button>
+                      <button type="button" onClick={() => setSelectedSlots(new Set())}>
+                        None
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {props.galleryResult.slots.length > 0 && (
+                  <>
+                    <div className="ctrl-group" style={{ marginBottom: 10 }}>
+                      <button
+                        className="primary"
+                        disabled={selectedSlotList.length === 0 || props.galleryExporting}
+                        onClick={() => props.onImportGallerySlots(selectedSlotList)}
+                      >
+                        Import to Workbench ({selectedSlotList.length})
+                      </button>
+                      <button
+                        disabled={selectedSlotList.length === 0 || props.galleryExporting}
+                        onClick={() => props.onSaveGallerySlotsPngZip(selectedSlotList)}
+                        title="Render all selected waveforms as 1200×600 calibrated PNG images"
+                      >
+                        {props.galleryExporting
+                          ? "Rendering PNGs..."
+                          : selectedSlotList.length === 1
+                            ? "Save Selected PNG"
+                            : `Save ${selectedSlotList.length} PNGs (.zip)`}
+                      </button>
+                      <button
+                        disabled={selectedSlotList.length === 0 || props.galleryExporting}
+                        onClick={() => props.onSaveGallerySlotsZwCap(selectedSlotList)}
+                        title="Export all selected waveforms into a single .zwcap archive"
+                      >
+                        Save .zwcap ({selectedSlotList.length})
+                      </button>
+                    </div>
+
+                    <div className="fg-grid">
+                      {props.galleryResult.slots.map((slot) => {
+                        const checked = selectedSlots.has(slot.slotIndex);
+                        const st = slot.packet.scopeState;
+                        return (
+                          <div
+                            key={slot.slotIndex}
+                            className={`fg-card ${checked ? "selected" : ""}`}
+                          >
+                            <div className="fg-card-head">
+                              <label className="check-label">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => toggleSlotSelection(slot.slotIndex)}
+                                />
+                                <strong>Slot #{String(slot.slotNumber).padStart(2, "0")}</strong>
+                              </label>
+                              <span className="status-mono">{st.timebaseLabel}/div</span>
+                            </div>
+
+                            <div
+                              className="fg-thumb-wrap"
+                              role="button"
+                              tabIndex={0}
+                              title="Click to select · Double-click to open in viewer"
+                              onClick={() => toggleSlotSelection(slot.slotIndex)}
+                              onDoubleClick={() => props.onOpenGallerySlot(slot)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") props.onOpenGallerySlot(slot);
+                                else if (e.key === " ") {
+                                  e.preventDefault();
+                                  toggleSlotSelection(slot.slotIndex);
+                                }
+                              }}
+                            >
+                              <GallerySlotThumbnail
+                                slot={slot}
+                                theme={props.theme}
+                                ch1Color={props.ch1Color}
+                                ch2Color={props.ch2Color}
+                              />
+                            </div>
+
+                            <div className="fg-card-meta status-mono">
+                              <span className="ch1-dot">
+                                CH1 {st.ch1 ? formatVolts(st.ch1.vdivV) : "—"}
+                              </span>
+                              {st.ch2 && (
+                                <span className="ch2-dot">CH2 {formatVolts(st.ch2.vdivV)}</span>
+                              )}
+                            </div>
+
+                            <div className="fg-card-actions">
+                              <button
+                                type="button"
+                                className="primary"
+                                onClick={() => props.onOpenGallerySlot(slot)}
+                              >
+                                Open
+                              </button>
+                              <button
+                                type="button"
+                                disabled={props.galleryExporting}
+                                onClick={() => props.onSaveGallerySlotPng(slot)}
+                              >
+                                Save PNG
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+
+                {props.galleryResult.slots.length === 0 && (
+                  <div className="empty-box">
+                    No saved Gallery screenshots found across {props.galleryResult.slotsScanned}{" "}
+                    flash slots (all slots appear erased / empty).
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="empty-box">
+                Connect your ZeeTweak 5.x scope and click{" "}
+                <strong>Read Scope Gallery (USB)</strong> to preview and bulk-save all saved
+                screenshots in ~1–2 s — or click <strong>Extract from .zwflsh / .bin…</strong> to
+                browse screenshots inside an offline flash backup.
+              </div>
+            )}
+          </div>
+        )}
 
         {tab === "flash" && (
           <div className="modal-body">
@@ -269,6 +650,17 @@ export function ToolsModal(props: ToolsModalProps) {
                       settings, calibration, screenshots) to archive alongside your backup.
                     </span>
                   </div>
+                  {props.galleryResult && props.galleryResult.slots.length > 0 && (
+                    <div className="flash-export-row">
+                      <button className="primary" onClick={() => setTab("gallery")}>
+                        View &amp; Save {props.galleryResult.slots.length} Gallery Images →
+                      </button>
+                      <span>
+                        Preview thumbnails of all {props.galleryResult.slots.length} saved Gallery
+                        waveforms found in this backup, import them, or export PNGs in one click.
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
             ) : (

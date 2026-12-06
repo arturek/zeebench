@@ -38,7 +38,7 @@ export interface ConnectionBarProps {
   onTogglePoll: (mode: "lcd" | "fpga") => void;
   onFreezeLive: () => void;
   onToggleDmm: () => void;
-  onOpenTools: (tab: "flash" | "firmware" | "demos") => void;
+  onOpenTools: (tab: "gallery" | "flash" | "firmware" | "demos") => void;
   onToggleWinUsbHelp: () => void;
 }
 
@@ -259,6 +259,12 @@ export function ConnectionBar(props: ConnectionBarProps) {
             {dmmViewOpen ? "Scope View" : "Multimeter (DMM)"}
           </button>
           <div className="sep" />
+          <button
+            onClick={() => props.onOpenTools("gallery")}
+            title="Read all saved Gallery waveforms from scope flash (0x17) or offline .zwflsh/.bin backups to preview and save images"
+          >
+            Scope Gallery
+          </button>
           <button onClick={() => props.onOpenTools("flash")}>Flash Backup</button>
           <button onClick={() => props.onOpenTools("firmware")}>Firmware (.fls)</button>
           <button onClick={() => props.onOpenTools("demos")}>Demo Traces</button>

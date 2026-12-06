@@ -16,7 +16,7 @@ import {
 } from "../model/capture.ts";
 import { DEFAULT_PINNED_METRICS, type MetricKey } from "../model/metrics.ts";
 import type { DeviceVariant } from "../parsers/screenshot.ts";
-import type { ViewMode } from "../plot/scope-canvas.ts";
+import type { EnvelopeStyle, ViewMode } from "../plot/scope-canvas.ts";
 
 const DB_NAME = "zeebench-v1";
 const STORE_CAPTURES = "captures";
@@ -34,6 +34,7 @@ export interface AppSettings {
   mathChannels: MathChannelConfig[];
   deviceVariant: DeviceVariant;
   viewMode: ViewMode;
+  envelopeStyle: EnvelopeStyle;
   showScales: boolean;
   showBigReadouts: boolean;
   pinnedMetrics: MetricKey[];
@@ -52,6 +53,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   mathChannels: DEFAULT_MATH_CHANNELS.map((c) => ({ ...c })),
   deviceVariant: "dso3d12",
   viewMode: "line",
+  envelopeStyle: "band",
   showScales: true,
   showBigReadouts: true,
   pinnedMetrics: [...DEFAULT_PINNED_METRICS],
