@@ -93,7 +93,20 @@ import {
   type LiveWaveformMode,
   type ThemeMode,
 } from "./storage/db.ts";
-import { Ch340WebUsbTransport, isWebUsbSupported } from "./transport/ch340.ts";
+import {
+  type ByteTransport,
+  Ch340WebUsbTransport,
+  isWebUsbSupported,
+} from "./transport/ch340.ts";
+import {
+  detectHostPlatform,
+  getDefaultTransportMode,
+  type TransportMode,
+} from "./transport/platform.ts";
+import {
+  isWebSerialSupported,
+  WebSerialTransport,
+} from "./transport/web-serial.ts";
 import {
   flashW806AppImage,
   type FlashProgress,
@@ -169,8 +182,34 @@ export function App() {
   const [deletedUndo, setDeletedUndo] = useState<CaptureItem | null>(null);
 
   // Connection state
+  const hostPlatform = useMemo(() => detectHostPlatform(), []);
   const webUsbAvailable = useMemo(() => isWebUsbSupported(), []);
-  const transportRef = useRef<Ch340WebUsbTransport | null>(null);
+  const webSerialAvailable = useMemo(() => isWebSerialSupported(), []);
+  const defaultTransportMode = useMemo(
+    () =>
+      getDefaultTransportMode({
+        platform: hostPlatform,
+        webUsbAvailable,
+        webSerialAvailable,
+      }),
+    [hostPlatform, webUsbAvailable, webSerialAvailable],
+  );
+  const activeTransportMode: TransportMode = (() => {
+    const pref = settings.transportMode;
+    if (pref === "webserial") {
+      return webSerialAvailable || !webUsbAvailable ? "webserial" : "webusb";
+    }
+    if (pref === "webusb") {
+      return webUsbAvailable || !webSerialAvailable ? "webusb" : "webserial";
+    }
+    return defaultTransportMode;
+  })();
+  const transportAvailable =
+    activeTransportMode === "webserial" ? webSerialAvailable : webUsbAvailable;
+
+  const transportRef = useRef<ByteTransport | null>(null);
+  const connectedAtRef = useRef(0);
+  const connectedTransportModeRef = useRef<TransportMode | null>(null);
   const linkRef = useRef<ZeeTweakLink | null>(null);
   const pollActiveRef = useRef<PollMode>(null);
   const freezeOnStopRef = useRef(false);
@@ -415,17 +454,22 @@ export function App() {
     });
     if (!initLoggedRef.current) {
       initLoggedRef.current = true;
+      const anyTransport = webUsbAvailable || webSerialAvailable;
       appendLog(
-        webUsbAvailable
-          ? "Ready. Connect via WebUSB (CH340 + WinUSB on Windows) or drop capture files."
-          : "WebUSB unavailable in this browser. Offline viewing and export are fully enabled.",
-        webUsbAvailable ? "ok" : "warn",
+        anyTransport
+          ? activeTransportMode === "webserial"
+            ? hostPlatform === "windows"
+              ? "Ready (default: Web Serial). On Windows, ensure 'Disable ModemHandShake' is enabled in CH340 driver properties — or switch to WebUSB (Zadig/WinUSB)."
+              : "Ready (default: Web Serial). Connect to your CH340 serial port, switch to WebUSB, or drop capture files."
+            : "Ready (default: WebUSB). Connect via WebUSB or drop capture files."
+          : "Web Serial / WebUSB unavailable in this browser. Offline viewing and export are fully enabled.",
+        anyTransport ? "ok" : "warn",
       );
     }
     return () => {
       active = false;
     };
-  }, [appendLog, webUsbAvailable]);
+  }, [activeTransportMode, appendLog, hostPlatform, webSerialAvailable, webUsbAvailable]);
 
   // Clean up USB connection on unmount
   useEffect(() => {
@@ -884,17 +928,29 @@ export function App() {
     appendLog("Disconnected.", "dim");
   }, [appendLog, applyScopeInfo, cancelPendingLivePreview, clearDmmSilenceTimer]);
 
-  const attachDevice = useCallback(
-    async (dev: USBDevice) => {
-      const t0 = performance.now();
-      const { transport, divisor } = await Ch340WebUsbTransport.open(dev, {
-        initialBaud: settingsRef.current.initialBaud,
-        sendModemOff: true,
-        onError: (err) => appendLog(`USB read error: ${err.message}`, "err"),
-      });
+  const attachTransport = useCallback(
+    async (
+      transport: ByteTransport,
+      mode: TransportMode,
+      connectMeta: string,
+      startedAt: number,
+    ) => {
+      connectedAtRef.current = performance.now();
+      connectedTransportModeRef.current = mode;
 
       transport.onDisconnect((reason) => {
+        const elapsedSinceOpen = performance.now() - connectedAtRef.current;
+        const wasWindowsWebSerial =
+          hostPlatform === "windows" && connectedTransportModeRef.current === "webserial";
+        connectedTransportModeRef.current = null;
         if (reason) appendLog(reason, "warn");
+        if (reason && wasWindowsWebSerial && elapsedSinceOpen < 3500) {
+          setShowWinUsbHelp(true);
+          appendLog(
+            "Hint: Port dropped right after opening on Windows. If the DSO3D12 powered off, enable 'Disable ModemHandShake' in Device Manager (CH340 -> Properties -> Port Settings -> Advanced) or switch to WebUSB.",
+            "warn",
+          );
+        }
         clearDmmSilenceTimer();
         cancelPendingLivePreview();
         skipStopFullCaptureRef.current = true;
@@ -931,9 +987,10 @@ export function App() {
       setCurrentBaud(transport.baudRate);
       setStatusText("Auto-detecting scope baud...");
 
-      const dt = (performance.now() - t0).toFixed(1);
+      const dt = (performance.now() - startedAt).toFixed(1);
+      const modeName = mode === "webserial" ? "Web Serial" : "WebUSB";
       appendLog(
-        `WebUSB connected in ${dt} ms! ${transport.deviceLabel}, chipVer=[${transport.chipVersion}], reg 0x1312=0x${divisor.val.toString(16).padStart(4, "0")}`,
+        `${modeName} connected in ${dt} ms! ${transport.deviceLabel}, ${connectMeta}`,
         "ok",
       );
 
@@ -981,6 +1038,12 @@ export function App() {
           "No ZeeTweak 5.x HELLO or FS9922 DMM stream — staying at 115200 baud for stock/Gallery passive capture.",
           "info",
         );
+        if (hostPlatform === "windows" && mode === "webserial") {
+          appendLog(
+            "Tip: If your DSO3D12 powered off when opening the COM port, enable 'Disable ModemHandShake' in the CH340 driver (see ? USB Setup) or switch to WebUSB.",
+            "warn",
+          );
+        }
       }
     },
     [
@@ -991,22 +1054,70 @@ export function App() {
       handleDmmReading,
       handlePassivePayload,
       handleRxBytes,
+      hostPlatform,
       probeForAutoDmm,
     ],
+  );
+
+  const attachUsbDevice = useCallback(
+    async (dev: USBDevice) => {
+      const t0 = performance.now();
+      const { transport, divisor } = await Ch340WebUsbTransport.open(dev, {
+        initialBaud: settingsRef.current.initialBaud,
+        sendModemOff: true,
+        onError: (err) => appendLog(`USB read error: ${err.message}`, "err"),
+      });
+      await attachTransport(
+        transport,
+        "webusb",
+        `chipVer=[${transport.chipVersion}], reg 0x1312=0x${divisor.val.toString(16).padStart(4, "0")}`,
+        t0,
+      );
+    },
+    [appendLog, attachTransport],
+  );
+
+  const attachSerialPort = useCallback(
+    async (port: Parameters<typeof WebSerialTransport.open>[0]) => {
+      const t0 = performance.now();
+      const { transport } = await WebSerialTransport.open(port, {
+        initialBaud: settingsRef.current.initialBaud,
+        sendModemOff: true,
+        onError: (err) => appendLog(`Serial read error: ${err.message}`, "err"),
+      });
+      await attachTransport(transport, "webserial", `baud=${transport.baudRate}`, t0);
+    },
+    [appendLog, attachTransport],
   );
 
   const handleConnect = async (): Promise<void> => {
     setBusy(true);
     try {
-      const dev = await Ch340WebUsbTransport.requestDevice(true);
-      await attachDevice(dev);
+      if (activeTransportMode === "webserial") {
+        const port = await WebSerialTransport.requestPort(true);
+        await attachSerialPort(port);
+      } else {
+        const dev = await Ch340WebUsbTransport.requestDevice(true);
+        await attachUsbDevice(dev);
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      appendLog(`WebUSB connect failed: ${msg}`, "err");
-      if (/claim|access|denied|protected/i.test(msg)) {
+      const label = activeTransportMode === "webserial" ? "Web Serial" : "WebUSB";
+      appendLog(`${label} connect failed: ${msg}`, "err");
+      if (activeTransportMode === "webusb" && /claim|access|denied|protected/i.test(msg)) {
         setShowWinUsbHelp(true);
         appendLog(
-          "Hint: On Windows, use Zadig (Options -> List All Devices -> USB Serial 1A86:7523 -> WinUSB).",
+          "Hint: On Windows, use Zadig (Options -> List All Devices -> USB Serial 1A86:7523 -> WinUSB), or switch transport to Web Serial with 'Disable ModemHandShake'.",
+          "warn",
+        );
+      } else if (
+        activeTransportMode === "webserial" &&
+        hostPlatform === "windows" &&
+        !/no port selected|cancel/i.test(msg)
+      ) {
+        setShowWinUsbHelp(true);
+        appendLog(
+          "Hint: On Windows, ensure the WCH CH340 driver has 'Disable ModemHandShake' enabled and no other app holds the COM port (or switch to WebUSB).",
           "warn",
         );
       }
@@ -1018,13 +1129,23 @@ export function App() {
   const handleReconnect = async (): Promise<void> => {
     setBusy(true);
     try {
-      const known = await Ch340WebUsbTransport.getKnownDevices();
-      if (known.length === 0) {
-        appendLog("No remembered USB device. Click 'Select & Connect USB' first.", "warn");
-        return;
+      if (activeTransportMode === "webserial") {
+        const known = await WebSerialTransport.getKnownPorts();
+        if (known.length === 0) {
+          appendLog("No remembered serial port. Click 'Select & Connect Serial' first.", "warn");
+          return;
+        }
+        const first = known[0];
+        if (first) await attachSerialPort(first);
+      } else {
+        const known = await Ch340WebUsbTransport.getKnownDevices();
+        if (known.length === 0) {
+          appendLog("No remembered USB device. Click 'Select & Connect USB' first.", "warn");
+          return;
+        }
+        const first = known[0];
+        if (first) await attachUsbDevice(first);
       }
-      const first = known[0];
-      if (first) await attachDevice(first);
     } catch (err) {
       appendLog(`Reconnect failed: ${err instanceof Error ? err.message : String(err)}`, "err");
     } finally {
@@ -2248,10 +2369,30 @@ export function App() {
     });
   };
 
+  const showWindowsMhsNotice =
+    hostPlatform === "windows" &&
+    activeTransportMode === "webserial" &&
+    webSerialAvailable &&
+    !connected &&
+    !(settings.windowsMhsNoticeDismissed ?? false) &&
+    !showWinUsbHelp;
+
+  const handleTransportModeChange = (transportMode: TransportMode): void => {
+    setSettings((s) => ({ ...s, transportMode }));
+  };
+
+  const handleDismissWindowsMhsNotice = (): void => {
+    setSettings((s) => ({ ...s, windowsMhsNoticeDismissed: true }));
+  };
+
   return (
     <div className="app-shell">
       <ConnectionBar
+        hostPlatform={hostPlatform}
+        transportMode={activeTransportMode}
+        defaultTransportMode={defaultTransportMode}
         webUsbAvailable={webUsbAvailable}
+        webSerialAvailable={webSerialAvailable}
         connected={connected}
         busy={busy}
         deviceLabel={deviceLabel}
@@ -2272,6 +2413,9 @@ export function App() {
         dmmViewOpen={dmmViewOpen}
         dmmStreaming={dmmStreaming}
         showWinUsbHelp={showWinUsbHelp}
+        showWindowsMhsNotice={showWindowsMhsNotice}
+        onTransportModeChange={handleTransportModeChange}
+        onDismissWindowsMhsNotice={handleDismissWindowsMhsNotice}
         onTargetBaudChange={(targetBaud) => setSettings((s) => ({ ...s, targetBaud }))}
         onToggleAutoBaud={(autoBaudOnConnect) =>
           setSettings((s) => ({ ...s, autoBaudOnConnect }))
@@ -2389,7 +2533,8 @@ export function App() {
             rxBytes={rxBytes}
             statusText={statusText}
             capturesLoaded={capturesLoaded}
-            webUsbAvailable={webUsbAvailable}
+            transportMode={activeTransportMode}
+            transportAvailable={transportAvailable}
             connected={connected}
             busy={busy || pollMode !== null || dmmStreaming}
             tourOpen={tourOpen}
@@ -2528,6 +2673,8 @@ export function App() {
           connected={connected}
           busy={busy}
           currentBaud={currentBaud}
+          transportMode={activeTransportMode}
+          hostPlatform={hostPlatform}
           theme={effectiveTheme}
           ch1Color={ch1Color}
           ch2Color={ch2Color}

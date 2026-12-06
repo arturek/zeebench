@@ -616,7 +616,9 @@ export class ZeeTweakLink {
 
     const divisor = await this.transport.setBaud(targetBaud);
     this.onLog?.(
-      `CH340 switched in-place to ${targetBaud} (0x${divisor.val.toString(16).padStart(4, "0")}). Probing HELLO...`,
+      this.transport.transportKind === "webserial"
+        ? `Web Serial reopened at ${targetBaud} baud. Probing HELLO...`
+        : `CH340 switched in-place to ${targetBaud} (0x${divisor.val.toString(16).padStart(4, "0")}). Probing HELLO...`,
       "info",
     );
 

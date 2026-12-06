@@ -11,6 +11,7 @@
 
 import { toHex } from "../protocol/bytes.ts";
 import { calcCh340Divisor, type Ch340Divisor } from "./ch340-math.ts";
+import type { TransportMode } from "./platform.ts";
 
 export const CH340_REQ_READ_VERSION = 0x5f;
 export const CH340_REQ_WRITE_REG = 0x9a;
@@ -30,6 +31,7 @@ export const CH340_USB_FILTERS: USBDeviceFilter[] = [
 ];
 
 export interface ByteTransport {
+  readonly transportKind?: TransportMode;
   readonly baudRate: number;
   readonly deviceLabel: string;
   readonly chipVersion: string;
@@ -95,6 +97,7 @@ async function controlIn(
 }
 
 export class Ch340WebUsbTransport implements ByteTransport {
+  readonly transportKind = "webusb" as const;
   private dev: USBDevice | null;
   private readonly ifaceNum: number;
   private readonly epIn: USBEndpoint;

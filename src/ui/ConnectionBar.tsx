@@ -4,12 +4,17 @@ import {
 } from "../parsers/screenshot.ts";
 import { SUPPORTED_BAUD_RATES } from "../protocol/frame.ts";
 import type { LiveWaveformMode, ThemeMode } from "../storage/db.ts";
+import type { HostPlatform, TransportMode } from "../transport/platform.ts";
 
 export type PollMode = "lcd" | "fpga" | null;
 export type LiveActiveSubmode = "lcd" | "envelope" | "fpga" | null;
 
 export interface ConnectionBarProps {
+  hostPlatform: HostPlatform;
+  transportMode: TransportMode;
+  defaultTransportMode: TransportMode;
   webUsbAvailable: boolean;
+  webSerialAvailable: boolean;
   connected: boolean;
   busy: boolean;
   deviceLabel: string;
@@ -30,6 +35,9 @@ export interface ConnectionBarProps {
   dmmViewOpen: boolean;
   dmmStreaming: boolean;
   showWinUsbHelp: boolean;
+  showWindowsMhsNotice: boolean;
+  onTransportModeChange: (mode: TransportMode) => void;
+  onDismissWindowsMhsNotice: () => void;
   onTargetBaudChange: (baud: number) => void;
   onToggleAutoBaud: (enabled: boolean) => void;
   onLiveWaveformModeChange: (mode: LiveWaveformMode) => void;
@@ -58,7 +66,11 @@ function fmtBaud(baud: number): string {
 
 export function ConnectionBar(props: ConnectionBarProps) {
   const {
+    hostPlatform,
+    transportMode,
+    defaultTransportMode,
     webUsbAvailable,
+    webSerialAvailable,
     connected,
     busy,
     deviceLabel,
@@ -77,8 +89,12 @@ export function ConnectionBar(props: ConnectionBarProps) {
     miniDmmVisible,
     miniDmmEnabledOnScope,
     showWinUsbHelp,
+    showWindowsMhsNotice,
   } = props;
 
+  const isWebSerial = transportMode === "webserial";
+  const transportAvailable = isWebSerial ? webSerialAvailable : webUsbAvailable;
+  const transportName = isWebSerial ? "Web Serial" : "WebUSB";
   const canCmd = connected && !busy && pollMode === null && !dmmStreaming;
   const liveLabel =
     liveActiveSubmode === "envelope"
@@ -96,8 +112,8 @@ export function ConnectionBar(props: ConnectionBarProps) {
           <span className="brand">
             zee<span>bench</span>
           </span>
-          <span className={`badge ${webUsbAvailable ? "ok" : "err"}`}>
-            WebUSB: {webUsbAvailable ? "Ready" : "Unavailable"}
+          <span className={`badge ${transportAvailable ? "ok" : "err"}`}>
+            {transportName}: {transportAvailable ? "Ready" : "Unavailable"}
           </span>
           <span className={`badge ${connected ? "ok" : ""}`}>
             {connected ? `Connected · ${deviceLabel}` : "Disconnected"}
@@ -122,17 +138,37 @@ export function ConnectionBar(props: ConnectionBarProps) {
         </div>
 
         <div className="ctrl-group">
+          <select
+            aria-label="USB transport mode"
+            title="Choose browser transport: Web Serial (standard CH340 COM/tty driver) or WebUSB (direct WinUSB / Android USB-OTG)"
+            value={transportMode}
+            disabled={connected || busy || (!webUsbAvailable && !webSerialAvailable)}
+            onChange={(e) => props.onTransportModeChange(e.target.value as TransportMode)}
+          >
+            <option value="webserial" disabled={!webSerialAvailable}>
+              Web Serial{defaultTransportMode === "webserial" ? " (Default)" : ""}
+              {!webSerialAvailable ? " — N/A" : ""}
+            </option>
+            <option value="webusb" disabled={!webUsbAvailable}>
+              WebUSB{defaultTransportMode === "webusb" ? " (Default)" : ""}
+              {!webUsbAvailable ? " — N/A" : ""}
+            </option>
+          </select>
           <button
             className="primary"
-            disabled={!webUsbAvailable || connected || busy}
+            disabled={!transportAvailable || connected || busy}
             onClick={props.onConnect}
           >
-            Select &amp; Connect USB
+            {isWebSerial ? "Select & Connect Serial" : "Select & Connect USB"}
           </button>
           <button
-            disabled={!webUsbAvailable || connected || busy}
+            disabled={!transportAvailable || connected || busy}
             onClick={props.onReconnect}
-            title="Reconnect to previously authorized CH340 device without picker"
+            title={
+              isWebSerial
+                ? "Reconnect to previously authorized serial port without picker"
+                : "Reconnect to previously authorized CH340 USB device without picker"
+            }
           >
             Reconnect
           </button>
@@ -344,20 +380,109 @@ export function ConnectionBar(props: ConnectionBarProps) {
         <span className="status-mono">
           {connected
             ? "Passive push active (Gallery 2048 B & Stock ASCII auto-detected)"
-            : "Offline mode · Drop .zwcap / .bin / .txt files or connect via WebUSB"}
+            : `Offline mode · Drop .zwcap / .bin / .txt files or connect via ${transportName}`}
         </span>
       </div>
 
+      {showWindowsMhsNotice && (
+        <div className="notice-banner" role="status">
+          <span>
+            <strong>Windows Web Serial (CH340) notice:</strong> Opening a COM port can pulse
+            DTR/RTS and power off the DSO3D12 unless <strong>Disable ModemHandShake</strong> is
+            enabled in the{" "}
+            <a
+              href="https://www.wch-ic.com/downloads/CH341SER_ZIP.html"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              WCH CH340 driver
+            </a>
+            : <em>Device Manager → Ports (COM &amp; LPT) → CH340 → Properties → Port Settings →
+            Advanced →</em> <strong>Disable ModemHandShake</strong>.
+          </span>
+          <div className="notice-actions">
+            {webUsbAvailable && (
+              <button onClick={() => props.onTransportModeChange("webusb")}>
+                Switch to WebUSB
+              </button>
+            )}
+            <button onClick={props.onDismissWindowsMhsNotice}>Got it</button>
+          </div>
+        </div>
+      )}
+
       {showWinUsbHelp && (
         <div className="notice-banner">
-          <span>
-            <strong>Windows WebUSB prerequisite:</strong> Use{" "}
-            <strong>Zadig</strong> (<em>Options → List All Devices</em> →{" "}
-            <code>USB Serial (1A86:7523)</code> → <strong>WinUSB</strong> →{" "}
-            <em>Replace Driver</em>). Direct WebUSB avoids Windows COM-port DTR/RTS
-            shutdown pulses and supports in-place switching up to 2 Mbps.
-          </span>
-          <button onClick={props.onToggleWinUsbHelp}>Dismiss</button>
+          {isWebSerial ? (
+            hostPlatform === "windows" ? (
+              <span>
+                <strong>Windows Web Serial setup (CH340):</strong> Install the latest{" "}
+                <a
+                  href="https://www.wch-ic.com/downloads/CH341SER_ZIP.html"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  WCH CH341SER driver
+                </a>
+                , then open <em>Device Manager → Ports (COM &amp; LPT) → USB-SERIAL CH340 →
+                Properties → Port Settings → Advanced</em> and enable{" "}
+                <strong>Disable ModemHandShake</strong> (prevents DTR/RTS from powering off the
+                DSO3D12 while keeping the COM port usable with other tools). Prefer Zadig/WinUSB
+                instead? Switch transport to <strong>WebUSB</strong>.
+              </span>
+            ) : (
+              <span>
+                <strong>Web Serial setup ({hostPlatform === "macos" ? "macOS" : "Linux/Desktop"}):</strong>{" "}
+                Works directly with the standard CH340 serial port (<code>cu.usbserial*</code> /{" "}
+                <code>/dev/ttyUSB*</code>) with no Zadig/WinUSB needed. On Linux, ensure your user
+                is in the <code>dialout</code> (or <code>uucp</code>) group.
+              </span>
+            )
+          ) : (
+            <span>
+              <strong>WebUSB setup{hostPlatform === "windows" ? " (Windows)" : ""}:</strong>{" "}
+              {hostPlatform === "android" ? (
+                <>
+                  Connect your CH340 scope via USB-OTG in Chrome for Android — no driver install
+                  required.
+                </>
+              ) : (
+                <>
+                  On Windows, use{" "}
+                  <a
+                    href="https://zadig.akeo.ie/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Zadig
+                  </a>{" "}
+                  (<em>Options → List All Devices</em> → <code>USB Serial (1A86:7523)</code> →{" "}
+                  <strong>WinUSB</strong> → <em>Replace Driver</em>). Direct WebUSB avoids COM-port
+                  DTR/RTS shutdown pulses and supports in-place switching up to 2 Mbps.
+                  {webSerialAvailable && (
+                    <>
+                      {" "}
+                      To keep using the standard WCH COM driver instead, switch transport to{" "}
+                      <strong>Web Serial</strong> and enable <strong>Disable ModemHandShake</strong>.
+                    </>
+                  )}
+                </>
+              )}
+            </span>
+          )}
+          <div className="notice-actions">
+            {!connected && isWebSerial && webUsbAvailable && (
+              <button onClick={() => props.onTransportModeChange("webusb")}>
+                Switch to WebUSB
+              </button>
+            )}
+            {!connected && !isWebSerial && webSerialAvailable && (
+              <button onClick={() => props.onTransportModeChange("webserial")}>
+                Switch to Web Serial
+              </button>
+            )}
+            <button onClick={props.onToggleWinUsbHelp}>Dismiss</button>
+          </div>
         </div>
       )}
     </header>

@@ -47,7 +47,7 @@ export const UI_TOUR_STEPS: readonly TourStep[] = [
     targetId: "usb-bar",
     title: "USB Connection & Link",
     summary:
-      "Connect directly to a CH340 Zeeweii scope over WebUSB — no COM port needed, and DTR/RTS stay inactive so the scope will not power-cycle.",
+      "Connect to a CH340 Zeeweii scope over Web Serial (desktop default) or WebUSB (Android default / optional WinUSB on Windows).",
     bullets: [
       {
         label: "Auto-baud",
@@ -55,7 +55,7 @@ export const UI_TOUR_STEPS: readonly TourStep[] = [
       },
       {
         label: "Windows",
-        text: "Click ? USB Setup for the one-time Zadig WinUSB driver step. Device variant, ? DSO3D12 Keys, and Dark/Light/Auto theme sit on the right.",
+        text: "Click ? USB Setup for the one-time CH340 'Disable ModemHandShake' setting (Web Serial) or Zadig WinUSB driver step (WebUSB). Device variant, ? DSO3D12 Keys, and theme sit on the right.",
       },
     ],
     placement: "bottom",

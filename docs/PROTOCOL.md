@@ -8,10 +8,10 @@ This document records the hardware-verified USB findings, CH340 register sequenc
 
 Verified live on a Zeeweii **DSO3D12** (WCH CH340, `VID 0x1A86`, `PID 0x7523`, chip version `35 00`, ZeeTweak 5.x firmware):
 
-### Why WebUSB Instead of Web Serial on Windows
-1. Chromium's Windows Web Serial backend asserts `DTR_CONTROL_ENABLE` and `RTS_CONTROL_ENABLE` in Win32 `DCB` during `port.open()`, before JavaScript can clear them. On the DSO3D12, asserting DTR/RTS trips the power/reset circuit and shuts down the scope mid-open.
-2. Web Serial has no in-place `setBaudRate()` (closing and reopening re-pulses DTR/RTS).
-3. Direct **WebUSB** (`navigator.usb`) with the **WinUSB** driver (via Zadig on Windows) avoids both problems.
+### Web Serial vs. WebUSB Transport Options
+1. By default on Windows, Chromium's Web Serial backend asserts `DTR_CONTROL_ENABLE` and `RTS_CONTROL_ENABLE` in Win32 `DCB` during `port.open()` (and Web Serial has no in-place `setBaudRate()`, requiring close/reopen on rate changes). On the DSO3D12, asserting DTR/RTS trips the power/reset circuit.
+2. **Web Serial (default on desktop Windows / macOS / Linux):** Uses the standard OS VCP driver (`CH341SER` / `ch341`) with a 64 KiB read buffer (`bufferSize: 65536`) and immediate best-effort `setSignals({ dataTerminalReady: false, requestToSend: false })`. On Windows, enabling **Disable ModemHandShake** in the WCH CH340 driver (`Device Manager → Ports → CH340 → Properties → Port Settings → Advanced`) suppresses driver-level DTR/RTS assertion across `open()` and baud-change reopens while keeping the COM port available for native tools.
+3. **Direct WebUSB (default on Android USB-OTG; selectable on desktop):** Talks directly to the CH340 via `navigator.usb` (with WinUSB via Zadig on Windows), avoiding COM-driver modem handshaking altogether and supporting in-place baud switching via register `0x1312` without close/reopen.
 
 ### CH340 Control Transfer Init Sequence
 All vendor control transfers target `requestType: "vendor"`, `recipient: "device"`:

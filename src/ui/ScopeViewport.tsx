@@ -18,6 +18,7 @@ import type {
   ProtocolDecodeResult,
 } from "../dsp/protocol-decode.ts";
 import type { PlotMode, XyData } from "../dsp/xy.ts";
+import type { TransportMode } from "../transport/platform.ts";
 import { getSampleCount, type CaptureItem, type ResolvedScale } from "../model/capture.ts";
 import type { MetricKey } from "../model/metrics.ts";
 import {
@@ -83,7 +84,8 @@ export interface ScopeViewportProps {
   rxBytes: number;
   statusText: string;
   capturesLoaded: boolean;
-  webUsbAvailable: boolean;
+  transportMode: TransportMode;
+  transportAvailable: boolean;
   connected: boolean;
   busy: boolean;
   tourOpen: boolean;
@@ -857,9 +859,9 @@ export function ScopeViewport(props: ScopeViewportProps) {
               <p className="stage-welcome-sub">
                 {props.connected
                   ? "Scope connected — grab a waveform or screenshot, or take a quick tour of this UI."
-                  : props.webUsbAvailable
-                    ? "Connect a Zeeweii scope via WebUSB, take a short introduction to this UI, or load a waveform."
-                    : "WebUSB requires Chrome or Edge — take a short UI tour, try demo traces, or open a saved file."}
+                  : props.transportAvailable
+                    ? `Connect a Zeeweii scope via ${props.transportMode === "webserial" ? "Web Serial" : "WebUSB"}, take a short introduction to this UI, or load a waveform.`
+                    : "Web Serial / WebUSB requires Chrome or Edge — take a short UI tour, try demo traces, or open a saved file."}
               </p>
 
               <div className="stage-welcome-primary">
@@ -885,10 +887,12 @@ export function ScopeViewport(props: ScopeViewportProps) {
                   <button
                     type="button"
                     className="primary"
-                    disabled={!props.webUsbAvailable || props.busy}
+                    disabled={!props.transportAvailable || props.busy}
                     onClick={props.onConnect}
                   >
-                    Select &amp; Connect USB
+                    {props.transportMode === "webserial"
+                      ? "Select & Connect Serial"
+                      : "Select & Connect USB"}
                   </button>
                 )}
                 <button

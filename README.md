@@ -1,6 +1,6 @@
 # zeebench
 
-Browser-based **WebUSB** oscilloscope workbench for **Zeeweii** handheld oscilloscopes (`DSO3D12`, `DSO2512G` v1/v2) running stock firmware or **ZeeTweak 5.x**.
+Browser-based **Web Serial / WebUSB** oscilloscope workbench for **Zeeweii** handheld oscilloscopes (`DSO3D12`, `DSO2512G` v1/v2) running stock firmware or **ZeeTweak 5.x**.
 
 **Live app:** https://zeebench.oritio.com/
 
@@ -8,7 +8,7 @@ Browser-based **WebUSB** oscilloscope workbench for **Zeeweii** handheld oscillo
 
 ## Features
 
-- **Direct WebUSB CH340 driver** — talks directly to the CH340 USB interface with zero DTR/RTS power-cut glitch on Windows and supports in-place baud switching (`2400`, `115.2k` → `1M` / `1.5M` / `2M`) with no port close/reopen.
+- **Dual Web Serial & WebUSB CH340 transports** — automatically picks the best default for your OS (**Web Serial** on desktop Windows / macOS / Linux; **WebUSB** on Android USB-OTG), with manual switching anytime. Web Serial works with standard OS CH340 VCP drivers (keeping COM/`tty` ports available for `zeetweak.py` and `wm-tools`), while direct WebUSB offers in-place CH340 baud switching (`2400`, `115.2k` → `1M` / `1.5M` / `2M`) with zero DTR/RTS glitch.
 - **ZeeTweak 5.x active protocol** — `HELLO`, in-place `SET_BAUD`, auto-baud detection (defaulting to `1.5M` for peak CH340 throughput), live 320×240 LCD screenshots (`ZWSHOT` RAW/RLE), live 60k-sample dual-channel FPGA captures (`ZWDUMP` RAW/4-bit delta), continuous live polling, visibility-aware stall recovery, and persistent flash backup parsing (`ZWFLSH`).
 - **Digital Multimeter (DMM) workbench** — live fullscreen DMM view for ZeeTweak 5.x (`FS9922` @ `2400` baud) with automatic Scope ↔ DMM mode switching (`Shift + DMM`), large-digit LCD readout, annunciator badges, 60-segment analog bar graph, **Software Relative (Δ / Tare)** (one-click zeroing or manual offset entry with unit-mismatch guard, `%Δ` deviation, and dashed zero-line trend plotting), **Shunt / Load Power Calculator** (custom or preset resistance `10 mΩ`–`1 kΩ` plus one-click capture from measured `Ω`, displaying live `I = V/R` / `V = I·R`, `P = V²/R` / `I²·R`, `dBm`, Min/Max/Avg stats, and derived trend plotting), rolling HiDPI trend chart, Min/Max/Avg/Δ session stats, and enriched CSV logging.
 - **Stock & Gallery passive push capture** — automatically receives 2048-byte Gallery screenshots (`DSO3D12`, `DSO2512G v2`, `DSO2512G v1`) and stock firmware ASCII debug dumps (`--------CH1--------`).
@@ -18,17 +18,27 @@ Browser-based **WebUSB** oscilloscope workbench for **Zeeweii** handheld oscillo
 
 ## Browser Support
 
-- **Live USB capture:** Chrome / Edge (desktop & Android USB-OTG) over `https://` or `http://127.0.0.1` via WebUSB.
+- **Live USB capture:** Chrome / Edge over `https://` or `http://127.0.0.1` via **Web Serial** (desktop Windows, macOS, Linux) or **WebUSB** (desktop & Android USB-OTG).
 - **Offline viewing & export:** All modern browsers (Chrome, Edge, Firefox, Safari).
 
-## Windows Setup (WinUSB Prerequisite)
+## Windows Setup (CH340 Driver Options)
 
-On Windows, the standard WCH `CH341SER` COM driver prevents WebUSB from claiming the interface (and Chromium's Web Serial API trips the DSO3D12's DTR/RTS power/reset circuit on open).
+On Windows, opening a CH340 COM port normally pulses DTR/RTS, which triggers the DSO3D12's power/reset circuit. Choose whichever setup fits your workflow:
+
+### Option A — Web Serial (Default on Desktop, Keeps COM Port)
+
+1. Install the latest official WCH **CH341SER** driver (https://www.wch-ic.com/downloads/CH341SER_ZIP.html).
+2. Open **Device Manager → Ports (COM & LPT) → USB-SERIAL CH340 → Properties**.
+3. Go to **Port Settings → Advanced** and check **Disable ModemHandShake**.
+4. Click **OK** (replug or reboot if prompted), then connect in `zeebench` with **Web Serial**.
+
+### Option B — Direct WebUSB (Zadig WinUSB, In-Place Baud Switching)
 
 1. Download and open **Zadig** (https://zadig.akeo.ie/).
 2. Enable **Options → List All Devices**.
 3. Select **USB Serial** (`VID 1A86`, `PID 7523`).
 4. Choose **WinUSB** as the target driver and click **Replace Driver**.
+5. Switch the transport selector in `zeebench` to **WebUSB**.
 
 *(To revert back to a COM port later: Device Manager → Ports/USB devices → Update driver → Browse my computer → Let me pick → `USB-SERIAL CH340`.)*
 

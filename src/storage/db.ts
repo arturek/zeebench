@@ -36,6 +36,7 @@ import {
   type EnvelopeStyle,
   type ViewMode,
 } from "../plot/scope-canvas.ts";
+import { normalizeTransportMode, type TransportMode } from "../transport/platform.ts";
 
 const DB_NAME = "zeebench-v1";
 const STORE_CAPTURES = "captures";
@@ -45,6 +46,8 @@ export type ThemeMode = "dark" | "light" | "auto";
 export type LiveWaveformMode = "fast" | "full";
 
 export interface AppSettings {
+  transportMode: TransportMode | null;
+  windowsMhsNoticeDismissed: boolean;
   initialBaud: number;
   targetBaud: number;
   autoBaudOnConnect: boolean;
@@ -70,6 +73,8 @@ export interface AppSettings {
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
+  transportMode: null,
+  windowsMhsNoticeDismissed: false,
   initialBaud: 115200,
   targetBaud: 1500000,
   autoBaudOnConnect: true,
@@ -120,6 +125,8 @@ export function loadSettings(): AppSettings {
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
+      transportMode: normalizeTransportMode(parsed.transportMode),
+      windowsMhsNoticeDismissed: Boolean(parsed.windowsMhsNoticeDismissed),
       liveWaveformMode: parsed.liveWaveformMode === "full" ? "full" : "fast",
       canvasFontScale: normalizeCanvasFontScale(parsed.canvasFontScale),
       mathChannels,

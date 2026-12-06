@@ -11,6 +11,7 @@ import { HORIZONTAL_DIVS, VERTICAL_DIVS, formatVolts } from "../parsers/units.ts
 import type { PersistManifest, ZwFlashDump } from "../parsers/zwflsh.ts";
 import { screenByteToUnitY } from "../plot/decimate.ts";
 import { getScopePalette } from "../plot/scope-canvas.ts";
+import type { HostPlatform, TransportMode } from "../transport/platform.ts";
 import {
   W806_FLASH_BAUD_OPTIONS,
   type FlashProgress,
@@ -30,6 +31,8 @@ export interface ToolsModalProps {
   connected: boolean;
   busy: boolean;
   currentBaud: number;
+  transportMode: TransportMode;
+  hostPlatform: HostPlatform;
   theme: "dark" | "light";
   ch1Color: string | null;
   ch2Color: string | null;
@@ -873,8 +876,16 @@ export function ToolsModal(props: ToolsModalProps) {
                 <strong>Leave unchecked (recommended):</strong> Click Flash, then power on / reset
                 the scope while holding the power button until flashing completes.{" "}
                 <strong>Check</strong> only if your device is already on and uses CH340 RTS/DTR to
-                reset into ROM bootloader mode (still hold the power button on DSO3D12). The scope
-                automatically reboots into the new firmware once flashing finishes.
+                reset into ROM bootloader mode (still hold the power button on DSO3D12).
+                {props.transportMode === "webserial" && props.hostPlatform === "windows" && (
+                  <>
+                    {" "}
+                    Note: when Windows CH340 <strong>Disable ModemHandShake</strong> is enabled,
+                    automatic RTS/DTR reset is blocked — keep this unchecked and hold the power
+                    button manually.
+                  </>
+                )}{" "}
+                The scope automatically reboots into the new firmware once flashing finishes.
               </p>
 
               <label className="check-label" style={{ marginBottom: 10 }}>
