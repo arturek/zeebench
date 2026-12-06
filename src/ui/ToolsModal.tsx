@@ -302,6 +302,16 @@ export function ToolsModal(props: ToolsModalProps) {
               </span>
             </div>
 
+            <div className="notice-banner" style={{ marginBottom: 10 }}>
+              <span>
+                <strong>Power-button warning (DSO3D12 &amp; soft-power scopes):</strong> Keep the
+                oscilloscope&apos;s <strong>power button held down continuously</strong> while
+                entering boot mode and throughout the entire flash transfer until it completes. In
+                W806 ROM bootloader mode the firmware is not running to hold the soft-power latch,
+                so releasing the button early can cut power mid-flash.
+              </span>
+            </div>
+
             <div className="ctrl-group" style={{ marginBottom: 10 }}>
               <input
                 ref={flsFileRef}
@@ -469,7 +479,7 @@ export function ToolsModal(props: ToolsModalProps) {
 
                 <label
                   className="check-label"
-                  title="Pulse CH340 RTS/DTR lines to trigger reset; leave unchecked to power-cycle/hold boot manually"
+                  title="Pulse CH340 RTS/DTR at the start of flashing to reset into the W806 ROM bootloader"
                 >
                   <input
                     type="checkbox"
@@ -477,9 +487,16 @@ export function ToolsModal(props: ToolsModalProps) {
                     disabled={props.flashingActive}
                     onChange={(e) => setAutoResetPulse(e.target.checked)}
                   />
-                  Auto-reset pulse (RTS/DTR)
+                  Auto-enter bootloader via RTS/DTR
                 </label>
               </div>
+              <p className="hint-text" style={{ marginBottom: 8 }}>
+                <strong>Leave unchecked (recommended):</strong> Click Flash, then power on / reset
+                the scope while holding the power button until flashing completes.{" "}
+                <strong>Check</strong> only if your device is already on and uses CH340 RTS/DTR to
+                reset into ROM bootloader mode (still hold the power button on DSO3D12). The scope
+                automatically reboots into the new firmware once flashing finishes.
+              </p>
 
               <label className="check-label" style={{ marginBottom: 10 }}>
                 <input

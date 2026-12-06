@@ -242,7 +242,7 @@ export async function flashW806AppImage(
 
     emit(
       "syncing",
-      "Waiting for W806 bootloader sync ('C') at 115200 — power-cycle or reset scope now...",
+      "Waiting for W806 bootloader sync ('C') at 115200 — press and keep holding the scope power button until flashing completes...",
       0,
       W806_ISP_BOOT_BAUD,
     );

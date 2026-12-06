@@ -111,3 +111,5 @@ Two USB traps solved by pipelining **32 concurrent `32`-byte (`epIn.packetSize`)
 | `0x08010000..0x08095FFF` | Application firmware (`app`) | Valid `.fls` app target region (`0xA0FFFF9F` header @ `0x08010000`, body @ `0x08010400`, both JAMCRC-32 verified). |
 | `0x08096000..0x080FEFFF` | Persistent window (`430,080 B`) | Factory UUID, settings, scope & DMM calibration, screenshot index, 63 Gallery screenshots. Backed up via `0x17 PERSIST` (`ZWFLSH`); **never overlapped** by validated app flashes. |
 | `0x080FF000..0x080FFFFF` | Bootloader tail (`4 KB`) | Protected reserved tail. |
+
+> **Soft-power note (DSO3D12):** Keep the scope's power button held down continuously while syncing with the W806 ROM bootloader and throughout the XMODEM-1K transfer. While in ROM bootloader mode, the app firmware is not driving the soft-power hold latch, so releasing the button early can cut power mid-flash.
