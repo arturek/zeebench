@@ -1,0 +1,2580 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <title>DSO3D12 Interactive Button Guide — zeebench</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b0f14;
+      --surface: #131922;
+      --surface-alt: #0f141c;
+      --card-bg: #0c1118;
+      --border: #263040;
+      --border-hi: #3b4b63;
+      --text: #e6edf3;
+      --brand-text: #f0f6fc;
+      --brand-accent: #e8e800;
+      --muted: #8b949e;
+      --accent: #388bfd;
+      --accent-soft: rgba(56, 139, 253, 0.16);
+      --ok: #3fb950;
+      --ok-soft: rgba(63, 185, 80, 0.16);
+      --warn: #e3a008;
+      --warn-soft: rgba(227, 160, 8, 0.16);
+      --ch1: #e8e800;
+      --ch2: #22d3ee;
+      --pink: #f472b6;
+      --pink-soft: rgba(244, 114, 182, 0.16);
+      --zt: #a78bfa;
+      --zt-soft: rgba(167, 139, 250, 0.16);
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    }
+
+    :root[data-theme="light"] {
+      color-scheme: light;
+      --bg: #f1f5f9;
+      --surface: #ffffff;
+      --surface-alt: #f8fafc;
+      --card-bg: #ffffff;
+      --border: #cbd5e1;
+      --border-hi: #94a3b8;
+      --text: #0f172a;
+      --brand-text: #0f172a;
+      --brand-accent: #b45309;
+      --muted: #475569;
+      --accent: #2563eb;
+      --accent-soft: rgba(37, 99, 235, 0.11);
+      --ok: #15803d;
+      --ok-soft: rgba(21, 128, 61, 0.12);
+      --warn: #b45309;
+      --warn-soft: rgba(180, 83, 9, 0.12);
+      --ch1: #b45309;
+      --ch2: #0284c7;
+      --pink: #db2777;
+      --pink-soft: rgba(219, 39, 119, 0.11);
+      --zt: #6d28d9;
+      --zt-soft: rgba(109, 40, 217, 0.11);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      font-size: 13.5px;
+      line-height: 1.45;
+    }
+
+    /* Top bar */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 18px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .brand-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      font-size: 1rem;
+      font-weight: 800;
+      letter-spacing: 0.01em;
+      color: var(--brand-text);
+      text-decoration: none;
+    }
+    .brand span { color: var(--brand-accent); }
+
+    .page-title {
+      font-weight: 650;
+      color: var(--text);
+      font-size: 0.95rem;
+    }
+
+    .divider {
+      width: 1px;
+      height: 18px;
+      background: var(--border);
+    }
+
+    .top-controls {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .segmented {
+      display: inline-flex;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 2px;
+      gap: 2px;
+    }
+
+    .segmented button {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      padding: 4px 10px;
+      border-radius: 5px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.12s, color 0.12s;
+    }
+    .segmented button:hover { color: var(--text); }
+    .segmented button.active {
+      background: var(--accent);
+      color: #ffffff;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 600;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .btn:hover { border-color: var(--border-hi); }
+
+    /* Mode bar */
+    .mode-bar {
+      background: var(--surface-alt);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 18px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .mode-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .mode-tab {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.12s;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .mode-tab:hover {
+      border-color: var(--border-hi);
+      color: var(--text);
+    }
+    .mode-tab.active {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: var(--text);
+    }
+    .mode-num {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      opacity: 0.7;
+    }
+
+    .shift-toggle-btn {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      padding: 6px 13px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      transition: all 0.14s;
+    }
+    .shift-toggle-btn .led {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--muted);
+      opacity: 0.45;
+    }
+    .shift-toggle-btn.active {
+      background: var(--warn-soft);
+      border-color: var(--warn);
+      color: var(--warn);
+    }
+    .shift-toggle-btn.active .led {
+      background: #facc15;
+      opacity: 1;
+      box-shadow: 0 0 8px #facc15;
+    }
+
+    /* Main workspace */
+    .main {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 18px;
+      display: grid;
+      grid-template-columns: minmax(520px, 1.18fr) minmax(360px, 0.82fr);
+      gap: 20px;
+      align-items: start;
+    }
+
+    @media (max-width: 1040px) {
+      .main {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    /* Left side: Physical DSO3D12 Unit */
+    .device-column {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .mode-banner {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 14px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .mode-banner h2 {
+      font-size: 14.5px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .mode-banner p {
+      font-size: 12.5px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .legend-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .swatch {
+      width: 10px;
+      height: 10px;
+      border-radius: 3px;
+      display: inline-block;
+    }
+
+    /* Hardware Shell */
+    .dso-shell-wrap {
+      padding-top: 32px;
+      position: relative;
+      user-select: none;
+    }
+
+    /* Top physical connectors & Power button */
+    .top-hardware-edge {
+      display: grid;
+      grid-template-columns: 1.12fr 1fr;
+      align-items: end;
+      padding: 0 28px;
+      margin-bottom: -2px;
+      position: relative;
+      z-index: 2;
+    }
+
+    .top-ports-left {
+      display: flex;
+      align-items: flex-end;
+      gap: 26px;
+      padding-left: 18px;
+    }
+
+    .bnc-jack {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+    }
+    .bnc-barrel {
+      width: 34px;
+      height: 22px;
+      background: linear-gradient(90deg, #64748b 0%, #cbd5e1 35%, #94a3b8 65%, #475569 100%);
+      border: 1px solid #334155;
+      border-bottom: none;
+      border-radius: 4px 4px 0 0;
+      position: relative;
+    }
+    .bnc-barrel::after {
+      content: "";
+      position: absolute;
+      inset: 5px 3px 4px;
+      border-top: 2px solid rgba(15, 23, 42, 0.35);
+      border-bottom: 2px solid rgba(15, 23, 42, 0.35);
+    }
+    .port-cap-label {
+      font-family: var(--mono);
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--muted);
+    }
+
+    .gen-pins {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+      margin-left: 8px;
+    }
+    .gen-pin-pair {
+      display: flex;
+      gap: 5px;
+      height: 14px;
+      align-items: flex-end;
+    }
+    .gen-pin-pair span {
+      width: 6px;
+      height: 11px;
+      background: linear-gradient(180deg, #e2e8f0, #94a3b8);
+      border: 1px solid #475569;
+      border-bottom: none;
+      border-radius: 2px 2px 0 0;
+    }
+
+    .top-ports-right {
+      display: flex;
+      align-items: flex-end;
+      justify-content: flex-end;
+      gap: 18px;
+      padding-right: 12px;
+    }
+
+    .usbc-port {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+    }
+    .usbc-slot {
+      width: 24px;
+      height: 8px;
+      background: #1e293b;
+      border: 1.5px solid #64748b;
+      border-bottom: none;
+      border-radius: 4px 4px 0 0;
+    }
+
+    /* Power button (top right red oval) */
+    .hw-power-btn {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      padding: 6px 16px;
+      background: linear-gradient(180deg, #ef4444 0%, #b91c1c 100%);
+      color: #ffffff;
+      border: 1.5px solid #7f1d1d;
+      border-bottom: none;
+      border-radius: 10px 10px 0 0;
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 800;
+      cursor: pointer;
+      box-shadow: 0 -2px 10px rgba(239, 68, 68, 0.25);
+      transition: transform 0.1s, box-shadow 0.15s, filter 0.15s;
+    }
+    .hw-power-btn:hover { filter: brightness(1.1); }
+    .hw-power-btn.is-active { box-shadow: 0 0 0 2px #38bdf8, 0 0 12px rgba(56, 189, 248, 0.5); }
+    .hw-power-btn.is-selected { box-shadow: 0 0 0 2.5px #f472b6, 0 0 18px rgba(244, 114, 182, 0.85); }
+    .hw-power-btn.is-dim { opacity: 0.48; }
+
+    /* Main Graphite Chassis */
+    .dso-chassis {
+      background: linear-gradient(160deg, #3c424c 0%, #2d323a 55%, #242930 100%);
+      border: 2px solid #4d5663;
+      border-radius: 22px;
+      padding: 18px;
+      box-shadow:
+        0 20px 44px rgba(0, 0, 0, 0.42),
+        inset 0 1px 0 rgba(255, 255, 255, 0.14),
+        inset 0 -3px 8px rgba(0, 0, 0, 0.35);
+      display: grid;
+      grid-template-columns: 1.06fr 1fr;
+      gap: 18px;
+    }
+
+    @media (max-width: 680px) {
+      .dso-chassis {
+        grid-template-columns: 1fr;
+      }
+      .top-hardware-edge {
+        grid-template-columns: 1fr 1fr;
+        padding: 0 12px;
+      }
+    }
+
+    /* Left side of chassis: Screen + Banana Jacks */
+    .chassis-left {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 14px;
+    }
+
+    .bezel {
+      background: #14181f;
+      border: 2px solid #1d232c;
+      border-radius: 12px;
+      padding: 10px;
+      box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.7);
+    }
+
+    .bezel-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 6px;
+      font-family: var(--mono);
+      font-size: 10px;
+      color: #94a3b8;
+      letter-spacing: 0.06em;
+    }
+    .bezel-brand {
+      font-weight: 800;
+      color: #cbd5e1;
+      letter-spacing: 0.1em;
+    }
+
+    .lcd-screen {
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      background: #05080d;
+      border: 1px solid #263244;
+      border-radius: 6px;
+      overflow: hidden;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      font-family: var(--mono);
+      color: #e2e8f0;
+    }
+
+    .lcd-statusbar {
+      height: 22px;
+      padding: 0 7px;
+      background: #0c131d;
+      border-bottom: 1px solid #1e293b;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 10px;
+      gap: 4px;
+    }
+
+    .lcd-pill {
+      padding: 1px 5px;
+      border-radius: 3px;
+      font-weight: 700;
+      font-size: 9.5px;
+    }
+    .lcd-pill.run { background: #166534; color: #86efac; }
+    .lcd-pill.stop { background: #991b1b; color: #fecaca; }
+    .lcd-pill.shift { background: #ca8a04; color: #0b0f14; }
+    .lcd-pill.mode { background: #1e3a8a; color: #bfdbfe; }
+    .lcd-pill.zt { background: #5b21b6; color: #ede9fe; }
+
+    .lcd-body {
+      flex: 1;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .lcd-body svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    .lcd-toast {
+      position: absolute;
+      left: 6px;
+      right: 6px;
+      bottom: 6px;
+      background: rgba(11, 15, 20, 0.92);
+      border: 1px solid #388bfd;
+      border-radius: 5px;
+      padding: 4px 7px;
+      font-size: 10px;
+      line-height: 1.3;
+      color: #e6edf3;
+      pointer-events: none;
+    }
+    .lcd-toast strong { color: #facc15; }
+
+    .lcd-bottombar {
+      height: 20px;
+      padding: 0 7px;
+      background: #0a1018;
+      border-top: 1px solid #1e293b;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 9.5px;
+    }
+
+    /* 4 Multimeter Banana Jacks below screen */
+    .banana-row {
+      background: #22272f;
+      border: 1px solid #3c4552;
+      border-radius: 12px;
+      padding: 10px 8px 8px;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+      text-align: center;
+    }
+
+    .jack {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+    }
+    .jack-ring {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      background: #090c10;
+      border: 4px solid #b91c1c;
+      box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.9), 0 1px 0 rgba(255, 255, 255, 0.12);
+    }
+    .jack-ring.com { border-color: #111827; outline: 1.5px solid #475569; }
+    .jack-label {
+      font-family: var(--mono);
+      font-size: 9.5px;
+      font-weight: 700;
+      color: #cbd5e1;
+      line-height: 1.15;
+    }
+    .jack-label small {
+      display: block;
+      font-size: 8px;
+      color: #94a3b8;
+      font-weight: 500;
+    }
+
+    /* Right side of chassis: Exact DSO3D12 Keypad */
+    .keypad {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      justify-content: space-between;
+    }
+
+    /* Top blue section: 3 stacked buttons + 4-way teardrop D-pad */
+    .blue-section {
+      display: grid;
+      grid-template-columns: 0.92fr 1.55fr;
+      gap: 12px;
+      align-items: center;
+    }
+
+    .blue-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    /* Key cell with silkscreen Shift label printed above the physical button */
+    .key-slot {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .shift-silk {
+      height: 13px;
+      font-family: var(--mono);
+      font-size: 10px;
+      font-weight: 700;
+      color: #cbd5e1;
+      text-align: center;
+      letter-spacing: 0.02em;
+      transition: color 0.14s, text-shadow 0.14s, opacity 0.14s;
+      white-space: nowrap;
+    }
+    .shift-silk.dual {
+      display: flex;
+      justify-content: space-between;
+      padding: 0 12px;
+    }
+    .shift-silk.highlight {
+      color: #fde047;
+      text-shadow: 0 0 8px rgba(250, 204, 21, 0.7);
+    }
+    .shift-silk.dim { opacity: 0.35; }
+
+    /* Physical Button Base */
+    .hw-btn {
+      position: relative;
+      border-radius: 7px;
+      border: 1px solid rgba(0, 0, 0, 0.45);
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      font-weight: 700;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      line-height: 1.1;
+      transition: transform 0.08s, box-shadow 0.14s, opacity 0.14s, filter 0.14s;
+      padding: 6px 4px;
+    }
+    .hw-btn:active { transform: translateY(1px); }
+
+    .hw-btn.blue {
+      min-height: 36px;
+      background: linear-gradient(180deg, #35a8df 0%, #1c85ba 100%);
+      color: #0b1824;
+      box-shadow:
+        0 3px 0 #104f70,
+        0 4px 8px rgba(0, 0, 0, 0.35),
+        inset 0 1px 0 rgba(255, 255, 255, 0.38);
+      font-size: 12px;
+    }
+
+    .hw-btn.white {
+      min-height: 36px;
+      background: linear-gradient(180deg, #eef2f6 0%, #cfd7e0 100%);
+      color: #111827;
+      box-shadow:
+        0 3px 0 #7b8694,
+        0 4px 8px rgba(0, 0, 0, 0.32),
+        inset 0 1px 0 rgba(255, 255, 255, 0.75);
+      font-size: 11.5px;
+    }
+
+    .hw-btn.shift-key.shift-on {
+      background: linear-gradient(180deg, #fef08a 0%, #eab308 100%);
+      color: #1c1917;
+      box-shadow:
+        0 3px 0 #854d0e,
+        0 0 14px rgba(250, 204, 21, 0.65),
+        inset 0 1px 0 rgba(255, 255, 255, 0.8);
+    }
+
+    .hw-btn .sub-txt {
+      font-size: 9.5px;
+      font-weight: 700;
+      opacity: 0.85;
+    }
+
+    /* Interactive highlights on physical keys */
+    .hw-btn.is-active {
+      box-shadow:
+        0 3px 0 #0f172a,
+        0 0 0 2px #38bdf8,
+        0 0 12px rgba(56, 189, 248, 0.45);
+    }
+    .hw-btn.is-shift-active {
+      box-shadow:
+        0 3px 0 #713f12,
+        0 0 0 2px #facc15,
+        0 0 13px rgba(250, 204, 21, 0.55);
+    }
+    .hw-btn.is-search-match {
+      box-shadow:
+        0 3px 0 #065f46,
+        0 0 0 2.5px #4ade80,
+        0 0 16px rgba(74, 222, 128, 0.7);
+      z-index: 2;
+    }
+    .hw-btn.is-hovered {
+      box-shadow:
+        0 3px 0 #0c4a6e,
+        0 0 0 2.5px #38bdf8,
+        0 0 18px rgba(56, 189, 248, 0.8);
+      z-index: 3;
+    }
+    .hw-btn.is-selected {
+      box-shadow:
+        0 3px 0 #1e1b4b,
+        0 0 0 2.5px #f472b6,
+        0 0 18px rgba(244, 114, 182, 0.8);
+      z-index: 4;
+    }
+    .hw-btn.is-dim {
+      opacity: 0.38;
+      filter: saturate(0.45);
+    }
+    .hw-btn:hover {
+      opacity: 1;
+      filter: brightness(1.06);
+    }
+
+    /* Small indicator dot for ZeeTweak-enhanced or Long-press keys */
+    .hw-btn .dot-badge {
+      position: absolute;
+      top: 3px;
+      right: 3px;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+    }
+    .hw-btn .dot-badge.zt { background: #8b5cf6; box-shadow: 0 0 5px #a78bfa; }
+    .hw-btn .dot-badge.combo { background: #f472b6; box-shadow: 0 0 5px #f472b6; }
+
+    /* 4-way Teardrop Blue D-pad */
+    .dpad-grid {
+      display: grid;
+      grid-template-columns: 44px 44px 44px;
+      grid-template-rows: 40px 40px 40px;
+      gap: 4px;
+      justify-content: center;
+      align-items: center;
+    }
+    .dpad-btn {
+      width: 44px;
+      height: 36px;
+      border-radius: 18px;
+      font-size: 13px;
+    }
+    .dpad-up { grid-column: 2; grid-row: 1; border-radius: 18px 18px 10px 10px; }
+    .dpad-left { grid-column: 1; grid-row: 2; width: 38px; height: 42px; justify-self: end; border-radius: 18px 10px 10px 18px; }
+    .dpad-right { grid-column: 3; grid-row: 2; width: 38px; height: 42px; justify-self: start; border-radius: 10px 18px 18px 10px; }
+    .dpad-down { grid-column: 2; grid-row: 3; border-radius: 10px 10px 18px 18px; }
+    .dpad-center {
+      grid-column: 2;
+      grid-row: 2;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: radial-gradient(circle, #242930 0%, #1b1f26 100%);
+      border: 1px solid #3d4654;
+      justify-self: center;
+      align-self: center;
+    }
+
+    /* Bottom White 4-column Grid */
+    .white-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px 8px;
+    }
+
+    /* Lower mixed area (Rows 3-4): left 2 cols + 2 tall vertical rockers */
+    .lower-mixed {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr 1fr;
+      grid-template-rows: auto auto;
+      gap: 8px;
+      align-items: stretch;
+    }
+
+    /* Double-wide horizontal Time Base rocker */
+    .timebase-slot {
+      grid-column: 1 / span 2;
+      grid-row: 2;
+    }
+
+    .h-rocker {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: stretch;
+      min-height: 44px;
+      border-radius: 8px;
+      background: linear-gradient(180deg, #eef2f6 0%, #cfd7e0 100%);
+      border: 1px solid rgba(0, 0, 0, 0.45);
+      box-shadow: 0 3px 0 #7b8694, 0 4px 8px rgba(0, 0, 0, 0.32);
+      overflow: hidden;
+    }
+    .h-rocker .rocker-half {
+      border: none;
+      border-radius: 0;
+      box-shadow: none;
+      background: transparent;
+      min-height: 42px;
+      color: #111827;
+      font-size: 13px;
+      font-weight: 800;
+    }
+    .h-rocker .rocker-half:hover { background: rgba(56, 139, 253, 0.14); }
+    .h-rocker .rocker-mid {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      font-size: 9.5px;
+      font-weight: 700;
+      color: #334155;
+      line-height: 1.1;
+      padding: 0 4px;
+      pointer-events: none;
+    }
+
+    /* Tall vertical CH1 / CH2 rockers spanning Rows 3-4 */
+    .ch1-slot { grid-column: 3; grid-row: 1 / span 2; display: flex; flex-direction: column; }
+    .ch2-slot { grid-column: 4; grid-row: 1 / span 2; display: flex; flex-direction: column; }
+
+    .v-rocker {
+      flex: 1;
+      display: grid;
+      grid-template-rows: 1fr auto 1fr;
+      border-radius: 8px;
+      background: linear-gradient(180deg, #eef2f6 0%, #cfd7e0 100%);
+      border: 1px solid rgba(0, 0, 0, 0.45);
+      box-shadow: 0 3px 0 #7b8694, 0 4px 8px rgba(0, 0, 0, 0.32);
+      overflow: hidden;
+    }
+    .v-rocker .rocker-half {
+      border: none;
+      border-radius: 0;
+      box-shadow: none;
+      background: transparent;
+      min-height: 36px;
+      color: #111827;
+      font-size: 12.5px;
+      font-weight: 800;
+    }
+    .v-rocker .rocker-half:hover { background: rgba(56, 139, 253, 0.14); }
+    .v-rocker .rocker-mid {
+      text-align: center;
+      font-family: var(--mono);
+      font-size: 10.5px;
+      font-weight: 800;
+      color: #334155;
+      padding: 2px 0;
+      pointer-events: none;
+    }
+
+    .h-rocker, .v-rocker {
+      transition: opacity 0.14s, filter 0.14s;
+    }
+    .h-rocker.is-dim, .v-rocker.is-dim {
+      opacity: 0.38;
+      filter: saturate(0.45);
+    }
+    .h-rocker.is-dim:hover, .v-rocker.is-dim:hover {
+      opacity: 0.85;
+      filter: none;
+    }
+    .rocker-half.is-dim {
+      opacity: 0.4;
+      background: rgba(15, 23, 42, 0.18);
+    }
+    .rocker-half.is-active {
+      background: rgba(56, 189, 248, 0.14);
+      outline: 1.5px solid rgba(56, 189, 248, 0.7);
+      outline-offset: -1.5px;
+    }
+    .rocker-half.is-shift-active {
+      background: rgba(250, 204, 21, 0.28);
+      outline: 2px solid #eab308;
+      outline-offset: -2px;
+    }
+    .rocker-half.is-search-match {
+      background: rgba(74, 222, 128, 0.28);
+      outline: 2px solid #22c55e;
+      outline-offset: -2px;
+    }
+    .rocker-half.is-hovered {
+      background: rgba(56, 189, 248, 0.28);
+      outline: 2px solid #38bdf8;
+      outline-offset: -2px;
+    }
+    .rocker-half.is-selected {
+      background: rgba(244, 114, 182, 0.28);
+      outline: 2px solid #f472b6;
+      outline-offset: -2px;
+    }
+
+    /* Right column: Inspector + Search + Cheat Sheet */
+    .info-column {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+
+    .inspector-card {
+      transition: border-color 0.14s, box-shadow 0.14s;
+    }
+    .inspector-card.is-hovering {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px var(--accent), 0 0 20px var(--accent-soft);
+    }
+    .inspector-card.is-hovering .card-head {
+      background: var(--accent-soft);
+      border-bottom-color: rgba(56, 139, 253, 0.35);
+    }
+    .inspector-card.is-hovering .card-head h3 {
+      color: var(--accent);
+    }
+    .inspector-card.is-pinned {
+      border-color: var(--pink);
+      box-shadow: 0 0 0 1px var(--pink), 0 0 22px var(--pink-soft);
+    }
+    .inspector-card.is-pinned .card-head {
+      background: var(--pink-soft);
+      border-bottom-color: rgba(244, 114, 182, 0.38);
+    }
+    .inspector-card.is-pinned .card-head h3 {
+      color: var(--pink);
+    }
+
+    .insp-status-pill {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      color: var(--muted);
+      background: transparent;
+      border: 1px solid transparent;
+    }
+    .inspector-card.is-hovering .insp-status-pill {
+      color: var(--accent);
+      background: var(--surface);
+      border-color: var(--accent);
+    }
+    .inspector-card.is-pinned .insp-status-pill {
+      color: var(--pink);
+      background: var(--surface);
+      border-color: var(--pink);
+    }
+
+    .card-head {
+      padding: 10px 14px;
+      background: var(--surface-alt);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .card-head h3 {
+      font-size: 13px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+
+    .search-box {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 12px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+    .search-box input {
+      flex: 1;
+      border: none;
+      background: transparent;
+      color: var(--text);
+      font-size: 13px;
+      outline: none;
+    }
+    .search-box input::placeholder { color: var(--muted); }
+    .search-clear {
+      border: none;
+      background: var(--surface-alt);
+      color: var(--muted);
+      padding: 2px 7px;
+      border-radius: 5px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+
+    .inspector-body {
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      height: 228px;
+      overflow-y: auto;
+    }
+
+    .inspector-empty {
+      margin: auto 0;
+      text-align: center;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.5;
+      padding: 0 12px;
+    }
+    .inspector-empty strong {
+      color: var(--text);
+    }
+
+    .insp-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .insp-key-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .kbd {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3px 9px;
+      border-radius: 6px;
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 700;
+      background: var(--surface-alt);
+      border: 1px solid var(--border-hi);
+      color: var(--text);
+    }
+    .kbd.shift {
+      background: var(--warn-soft);
+      border-color: var(--warn);
+      color: var(--warn);
+    }
+    .kbd.zt {
+      background: var(--zt-soft);
+      border-color: var(--zt);
+      color: var(--zt);
+    }
+
+    .layer-box {
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      border-radius: 8px;
+      padding: 9px 11px;
+    }
+    .layer-box.primary-hl { border-color: var(--accent); background: var(--accent-soft); }
+    .layer-box.shift-hl { border-color: var(--warn); background: var(--warn-soft); }
+    .layer-box.zt-box { border-color: var(--zt); background: var(--zt-soft); }
+
+    .layer-tag {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      margin-bottom: 3px;
+    }
+    .layer-box.primary-hl .layer-tag { color: var(--accent); }
+    .layer-box.shift-hl .layer-tag { color: var(--warn); }
+    .layer-box.zt-box .layer-tag { color: var(--zt); }
+
+    .layer-desc {
+      font-size: 13px;
+      color: var(--text);
+    }
+
+    .tip-note {
+      font-size: 12px;
+      color: var(--muted);
+      border-left: 3px solid var(--pink);
+      padding: 5px 10px;
+      background: var(--pink-soft);
+      border-radius: 0 6px 6px 0;
+    }
+
+    /* Active mode cheat-sheet list */
+    .cheat-list {
+      max-height: 430px;
+      overflow-y: auto;
+      divide-y: 1px solid var(--border);
+    }
+
+    .cheat-row {
+      padding: 9px 14px;
+      border-bottom: 1px solid var(--border);
+      display: grid;
+      grid-template-columns: 126px 1fr;
+      gap: 10px;
+      align-items: start;
+      cursor: pointer;
+      transition: background 0.1s;
+    }
+    .cheat-row:last-child { border-bottom: none; }
+    .cheat-row:hover,
+    .cheat-row.hovered { background: var(--accent-soft); }
+    .cheat-row.selected { background: var(--pink-soft); box-shadow: inset 3px 0 0 var(--pink); }
+
+    .cheat-keys {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      align-items: center;
+    }
+    .cheat-text {
+      font-size: 12.5px;
+      color: var(--text);
+    }
+    .cheat-text small {
+      display: block;
+      font-size: 11.5px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .badge-inline {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-family: var(--mono);
+      font-size: 10px;
+      font-weight: 700;
+      margin-left: 5px;
+      vertical-align: middle;
+    }
+    .badge-inline.zt { background: var(--zt-soft); color: var(--zt); border: 1px solid var(--zt); }
+    .badge-inline.stock { background: var(--ok-soft); color: var(--ok); border: 1px solid var(--ok); }
+    .badge-inline.warn { background: var(--warn-soft); color: var(--warn); border: 1px solid var(--warn); }
+
+    /* Footer note */
+    .footer-note {
+      max-width: 1440px;
+      margin: 0 auto 24px;
+      padding: 0 18px;
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .footer-note a { color: var(--accent); text-decoration: none; }
+    .footer-note a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-left">
+      <a class="brand" href="/">zee<span>bench</span></a>
+      <div class="divider"></div>
+      <span class="page-title">DSO3D12 Interactive Button Guide</span>
+    </div>
+
+    <div class="top-controls">
+      <div class="segmented" role="group" aria-label="Firmware filter">
+        <button data-fw="both" class="active">Stock + ZeeTweak 5.x</button>
+        <button data-fw="stock">Stock 3.0.x</button>
+        <button data-fw="zeetweak">ZeeTweak 5.x</button>
+      </div>
+      <button class="btn" id="themeToggle" title="Toggle Dark / Light theme">Theme: Dark</button>
+      <a class="btn" href="/">← Back to zeebench</a>
+    </div>
+  </header>
+
+  <nav class="mode-bar" aria-label="Device operating mode">
+    <div class="mode-tabs" id="modeTabs"></div>
+    <button class="shift-toggle-btn" id="shiftToggle" title="Toggle Shift layer (or click Shift↑ on the keypad, or press S)">
+      <span class="led"></span>
+      <span>Shift↑ Layer: <strong id="shiftStateLabel">OFF</strong></span>
+    </button>
+  </nav>
+
+  <main class="main">
+    <!-- Left: Interactive DSO3D12 Physical Front Panel -->
+    <section class="device-column">
+      <div class="mode-banner">
+        <div>
+          <h2 id="modeTitle">Oscilloscope — Running</h2>
+          <p id="modeDesc"></p>
+        </div>
+        <div class="legend-row">
+          <span class="legend-item"><span class="swatch" style="background:#38bdf8"></span>Active key</span>
+          <span class="legend-item"><span class="swatch" style="background:#facc15"></span>Shift↑ active</span>
+          <span class="legend-item"><span class="swatch" style="background:#a78bfa"></span>ZeeTweak 5.x</span>
+          <span class="legend-item"><span class="swatch" style="background:#f472b6"></span>Multi-key / Long press</span>
+        </div>
+      </div>
+
+      <div class="dso-shell-wrap">
+        <!-- Top Connectors + Physical Power Button -->
+        <div class="top-hardware-edge">
+          <div class="top-ports-left">
+            <div class="bnc-jack">
+              <span class="port-cap-label" style="color:#e8e800">CH1</span>
+              <div class="bnc-barrel"></div>
+            </div>
+            <div class="bnc-jack">
+              <span class="port-cap-label" style="color:#22d3ee">CH2</span>
+              <div class="bnc-barrel"></div>
+            </div>
+            <div class="gen-pins">
+              <span class="port-cap-label">GEN</span>
+              <div class="gen-pin-pair"><span></span><span></span></div>
+            </div>
+          </div>
+
+          <div class="top-ports-right">
+            <div class="usbc-port">
+              <span class="port-cap-label">USB-C</span>
+              <div class="usbc-slot"></div>
+            </div>
+            <button class="hw-power-btn" data-key="power" title="Power button (top-right edge)">
+              ⏻ POWER
+            </button>
+          </div>
+        </div>
+
+        <!-- Main Graphite Body -->
+        <div class="dso-chassis">
+          <!-- Left: 3.2" Screen + 4 Multimeter Jacks -->
+          <div class="chassis-left">
+            <div class="bezel">
+              <div class="bezel-top">
+                <span class="bezel-brand">ZEEWEII · DSO3D12</span>
+                <span id="bezelFwLabel">120MHz · 250MSa/s</span>
+              </div>
+              <div class="lcd-screen">
+                <div class="lcd-statusbar" id="lcdStatus"></div>
+                <div class="lcd-body" id="lcdBody"></div>
+                <div class="lcd-bottombar" id="lcdBottom"></div>
+              </div>
+            </div>
+
+            <div class="banana-row" title="Isolated multimeter inputs (do not use DMM and scope simultaneously on high voltage)">
+              <div class="jack">
+                <div class="jack-ring"></div>
+                <div class="jack-label">10A<small>UNFUSED</small></div>
+              </div>
+              <div class="jack">
+                <div class="jack-ring"></div>
+                <div class="jack-label">600mA<small>FUSED</small></div>
+              </div>
+              <div class="jack">
+                <div class="jack-ring com"></div>
+                <div class="jack-label">COM<small>750V</small></div>
+              </div>
+              <div class="jack">
+                <div class="jack-ring"></div>
+                <div class="jack-label">V Ω<small>▸|+ 🔊 ⊣⊢</small></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: Exact 1:1 DSO3D12 Keypad -->
+          <div class="keypad">
+            <!-- Top Blue Section -->
+            <div class="blue-section">
+              <div class="blue-stack">
+                <div class="key-slot">
+                  <div class="shift-silk" data-silk="auto">Auto2</div>
+                  <button class="hw-btn blue" data-key="auto">
+                    <span class="sub-txt">OK</span>
+                    <span>Auto</span>
+                  </button>
+                </div>
+                <div class="key-slot">
+                  <div class="shift-silk" data-silk="stop">Zoom</div>
+                  <button class="hw-btn blue" data-key="stop">Stop</button>
+                </div>
+                <div class="key-slot">
+                  <div class="shift-silk" data-silk="single">Ref</div>
+                  <button class="hw-btn blue" data-key="single">Single</button>
+                </div>
+              </div>
+
+              <div class="dpad-grid" aria-label="Directional arrows">
+                <button class="hw-btn blue dpad-btn dpad-up" data-key="up" aria-label="Up arrow">▲</button>
+                <button class="hw-btn blue dpad-btn dpad-left" data-key="left" aria-label="Left arrow">◀</button>
+                <div class="dpad-center" aria-hidden="true"></div>
+                <button class="hw-btn blue dpad-btn dpad-right" data-key="right" aria-label="Right arrow">▶</button>
+                <button class="hw-btn blue dpad-btn dpad-down" data-key="down" aria-label="Down arrow">▼</button>
+              </div>
+            </div>
+
+            <!-- White Rows 1 & 2 (4 columns) -->
+            <div class="white-grid">
+              <!-- Row 1 -->
+              <div class="key-slot">
+                <div class="shift-silk" data-silk="acdc">AC/DC</div>
+                <button class="hw-btn white" data-key="acdc">AC/DC</button>
+              </div>
+              <div class="key-slot">
+                <div class="shift-silk" data-silk="ch1ch2">CH2</div>
+                <button class="hw-btn white" data-key="ch1ch2">CH1/CH2</button>
+              </div>
+              <div class="key-slot">
+                <div class="shift-silk" data-silk="menu">TgMode</div>
+                <button class="hw-btn white" data-key="menu">Menu</button>
+              </div>
+              <div class="key-slot">
+                <div class="shift-silk" data-silk="shift">&nbsp;</div>
+                <button class="hw-btn white shift-key" data-key="shift">Shift↑</button>
+              </div>
+
+              <!-- Row 2 -->
+              <div class="key-slot">
+                <div class="shift-silk" data-silk="x1x10">X1X10</div>
+                <button class="hw-btn white" data-key="x1x10">X1X10</button>
+              </div>
+              <div class="key-slot">
+                <div class="shift-silk" data-silk="gen">TgEdge</div>
+                <button class="hw-btn white" data-key="gen">Gen</button>
+              </div>
+              <div class="key-slot">
+                <div class="shift-silk" data-silk="save">View</div>
+                <button class="hw-btn white" data-key="save">Save</button>
+              </div>
+              <div class="key-slot">
+                <div class="shift-silk" data-silk="half">50%</div>
+                <button class="hw-btn white" data-key="half">50%</button>
+              </div>
+            </div>
+
+            <!-- White Rows 3 & 4 (DMM, Select, Time base rocker, CH1 & CH2 vertical rockers) -->
+            <div class="lower-mixed">
+              <div class="key-slot" style="grid-column:1; grid-row:1;">
+                <div class="shift-silk" data-silk="dmm">Full</div>
+                <button class="hw-btn white" data-key="dmm">DMM</button>
+              </div>
+              <div class="key-slot" style="grid-column:2; grid-row:1;">
+                <div class="shift-silk" data-silk="select">Tg1/2</div>
+                <button class="hw-btn white" data-key="select">Select</button>
+              </div>
+
+              <!-- Horizontal Time Base Rocker -->
+              <div class="key-slot timebase-slot">
+                <div class="shift-silk dual">
+                  <span data-silk="tb_s">CurX</span>
+                  <span data-silk="tb_ns">CurY</span>
+                </div>
+                <div class="h-rocker">
+                  <button class="hw-btn rocker-half" data-key="tb_s" title="Time base slower (s) / Shift: CurX">s</button>
+                  <div class="rocker-mid">Time<br/>base</div>
+                  <button class="hw-btn rocker-half" data-key="tb_ns" title="Time base faster (ns) / Shift: CurY">ns</button>
+                </div>
+              </div>
+
+              <!-- Vertical CH1 Rocker -->
+              <div class="key-slot ch1-slot">
+                <div class="shift-silk" data-silk="ch1_mv">XY</div>
+                <div class="v-rocker">
+                  <button class="hw-btn rocker-half" data-key="ch1_mv" title="CH1 mV (zoom in vertically) / Shift: XY">mV</button>
+                  <div class="rocker-mid">ch1</div>
+                  <button class="hw-btn rocker-half" data-key="ch1_v" title="CH1 V (zoom out vertically) / Shift: XY">V</button>
+                </div>
+              </div>
+
+              <!-- Vertical CH2 Rocker -->
+              <div class="key-slot ch2-slot">
+                <div class="shift-silk" data-silk="ch2_mv">Manual</div>
+                <div class="v-rocker">
+                  <button class="hw-btn rocker-half" data-key="ch2_mv" title="CH2 mV (zoom in vertically)">mV</button>
+                  <div class="rocker-mid">ch2</div>
+                  <button class="hw-btn rocker-half" data-key="ch2_v" title="CH2 V (zoom out vertically)">V</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right: Search + Selected Button Inspector + Active Mode Reference -->
+    <aside class="info-column">
+      <div class="search-box">
+        <span style="color:var(--muted)">🔍</span>
+        <input
+          type="text"
+          id="searchInput"
+          placeholder="Find action (e.g. cursor, trigger, zoom, math, reset, version, flash)..."
+          aria-label="Search DSO3D12 button actions"
+        />
+        <button class="search-clear" id="searchClear" hidden>Clear</button>
+      </div>
+
+      <div class="card inspector-card" id="inspectorCard">
+        <div class="card-head">
+          <h3>Button Inspector</h3>
+          <span class="insp-status-pill" id="inspectorHint">Hover or click any key</span>
+        </div>
+        <div class="inspector-body" id="inspectorBody"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h3 id="listHeading">Active Controls in This Mode</h3>
+          <span style="font-family:var(--mono); font-size:11px; color:var(--muted)" id="listCount"></span>
+        </div>
+        <div class="cheat-list" id="cheatList"></div>
+      </div>
+    </aside>
+  </main>
+
+  <footer class="footer-note">
+    <span>Keys: <strong>1–8</strong> switch mode · <strong>S</strong> toggle Shift↑ · <strong>/</strong> search · <strong>Esc</strong> clear. Based on the official Zeeweii DSO3D12 manual &amp; ZeeTweak 5.x release notes.</span>
+    <span><a href="/">Open zeebench WebUSB Workbench →</a></span>
+  </footer>
+
+<script>
+(() => {
+  const KEYS = {
+    power:  { label: "⏻ Power",       silk: null,     group: "top" },
+    auto:   { label: "OK / Auto",     silk: "Auto2",  group: "blue" },
+    stop:   { label: "Stop",          silk: "Zoom",   group: "blue" },
+    single: { label: "Single",        silk: "Ref",    group: "blue" },
+    up:     { label: "▲ Up",          silk: null,     group: "dpad" },
+    down:   { label: "▼ Down",        silk: null,     group: "dpad" },
+    left:   { label: "◀ Left",        silk: null,     group: "dpad" },
+    right:  { label: "▶ Right",       silk: null,     group: "dpad" },
+    acdc:   { label: "AC/DC",         silk: "AC/DC",  group: "white" },
+    ch1ch2: { label: "CH1/CH2",       silk: "CH2",    group: "white" },
+    menu:   { label: "Menu",          silk: "TgMode", group: "white" },
+    shift:  { label: "Shift↑",        silk: null,     group: "white" },
+    x1x10:  { label: "X1X10",         silk: "X1X10",  group: "white" },
+    gen:    { label: "Gen",           silk: "TgEdge", group: "white" },
+    save:   { label: "Save",          silk: "View",   group: "white" },
+    half:   { label: "50%",           silk: "50%",    group: "white" },
+    dmm:    { label: "DMM",           silk: "Full",   group: "white" },
+    select: { label: "Select",        silk: "Tg1/2",  group: "white" },
+    tb_s:   { label: "s (Time base)", silk: "CurX",   group: "rocker" },
+    tb_ns:  { label: "ns (Time base)",silk: "CurY",   group: "rocker" },
+    ch1_mv: { label: "ch1 mV",        silk: "XY",     group: "rocker" },
+    ch1_v:  { label: "ch1 V",         silk: "XY",     group: "rocker" },
+    ch2_mv: { label: "ch2 mV",        silk: "Manual", group: "rocker" },
+    ch2_v:  { label: "ch2 V",         silk: "Manual", group: "rocker" },
+  };
+
+  const MODES = [
+    {
+      id: "scope",
+      num: "1",
+      name: "Oscilloscope",
+      title: "Oscilloscope — Live Running Mode",
+      desc: "Default waveform acquisition. Toggle Shift↑ to see all white silkscreen secondary functions.",
+      keys: {
+        auto: {
+          primary: "One-key Auto setup: detects signal and adjusts V/div, timebase, and trigger.",
+          shift: "Auto2 (RTAuto): continuous real-time auto-ranging for CH1 only. Press any key to exit.",
+        },
+        stop: {
+          primary: "Toggle Run (green) / Stop (red) acquisition. Also cancels an armed Single trigger.",
+          shift: "Zoom: toggle split-screen Zoom mode (overview + magnified window).",
+        },
+        single: {
+          primary: "Arm Single-shot trigger (flashes || while waiting, captures one event and stops).",
+          shift: "Ref: lock current waveform on screen as a static reference trace.",
+        },
+        up: {
+          primary: "Move active priority channel's waveform baseline up.",
+          shift: "Move manual trigger level arrow up (when Trigger Level is set to Manual).",
+        },
+        down: {
+          primary: "Move active priority channel's waveform baseline down.",
+          shift: "Move manual trigger level arrow down (when Trigger Level is set to Manual).",
+        },
+        left: {
+          primary: "Shift horizontal trigger position / pan captured waveform left (primarily when Stopped).",
+        },
+        right: {
+          primary: "Shift horizontal trigger position / pan captured waveform right (primarily when Stopped).",
+        },
+        acdc: {
+          primary: "Toggle CH1 input coupling between DC and AC.",
+          shift: "Toggle CH2 input coupling between DC and AC.",
+        },
+        ch1ch2: {
+          primary: "Switch channel priority between CH1 (yellow 1) and CH2 (green 2) for ▲/▼ movement and vertical cursors.",
+          shift: "Enable / disable CH2. Turning CH2 off restores full 120 MHz single-channel bandwidth (dual-channel = 60 MHz).",
+        },
+        menu: {
+          primary: "Open or close the 5-tab system menu (Channel, Measurement, Trigger, Display, Settings).",
+          shift: "TgMode: switch trigger mode between Auto and Normal.",
+          combo: "Long-press Menu: open Math (CH1 ± CH2) & waveform scroll direction menu. Sequence Menu → X1X10 → X1X10: open 6-digit frequency counter.",
+        },
+        shift: {
+          primary: "Activate Shift↑ modifier for the next keypress (accesses white silkscreen labels printed above keys).",
+          tip: "Click Shift↑ on this diagram (or press S) to preview the Shift layer live.",
+        },
+        x1x10: {
+          primary: "Cycle CH1 probe attenuation (1X / 10X / 100X) to match your physical probe switch.",
+          shift: "Cycle CH2 probe attenuation (1X / 10X / 100X).",
+        },
+        gen: {
+          primary: "Open / close the built-in Signal Generator overlay.",
+          shift: "TgEdge: toggle trigger slope between Rising Edge and Falling Edge.",
+          zt: "ZeeTweak 5.x raises scope-window sine output up to 10 MHz (stock limit is 5 MHz).",
+        },
+        save: {
+          primary: "Save a 2048-byte waveform screenshot to internal flash memory.",
+          shift: "View: open the saved waveform Gallery to browse, zoom, or delete captures.",
+          tip: "Opening a saved screenshot in View also pushes its 2048 B data over USB to zeebench automatically.",
+        },
+        half: {
+          primary: "Quick-center CH1 baseline, horizontal trigger position, and trigger level to 50%.",
+          shift: "Quick-center CH2 baseline to 50%.",
+          zt: "ZeeTweak 4.1+ / 5.x fixes CH2 50% centering offset and stops it from shifting in Stopped mode.",
+        },
+        dmm: {
+          primary: "Toggle windowed Digital Multimeter overlay in the upper-right corner of the scope screen.",
+          shift: "Full: switch Digital Multimeter to full-screen mode.",
+          zt: "ZeeTweak 5.x allows windowed DMM while USB is connected, and streams FS9922 @ 2400 baud in Full DMM mode (auto-detected by zeebench).",
+          tip: "Safety: DMM is isolated, but never use DMM and oscilloscope probes simultaneously on high voltage.",
+        },
+        select: {
+          primary: "Open the DMM measurement function table when windowed DMM is active.",
+          shift: "Tg1/2: switch trigger source between CH1 and CH2.",
+        },
+        tb_s: {
+          primary: "Increase horizontal time/div (slower sweep, zoom out in time; up to 10 s/div).",
+          shift: "CurX: toggle horizontal (time Δt) measurement cursors on/off.",
+        },
+        tb_ns: {
+          primary: "Decrease horizontal time/div (faster sweep, zoom in on high-frequency detail; down to 5 ns/div).",
+          shift: "CurY: toggle vertical (voltage ΔV) measurement cursors on/off.",
+        },
+        ch1_mv: {
+          primary: "Decrease CH1 V/div (more sensitive / taller trace, down to 10 mV/div at 1X).",
+          shift: "XY: enter / exit X-Y Lissajous mode (CH1 = X axis, CH2 = Y axis).",
+        },
+        ch1_v: {
+          primary: "Increase CH1 V/div (less sensitive / fit larger amplitude, up to 10 V/div at 1X).",
+          shift: "XY: enter / exit X-Y Lissajous mode.",
+        },
+        ch2_mv: {
+          primary: "Decrease CH2 V/div (more sensitive / taller trace).",
+          shift: "Manual label on casing (manual trigger level is also configured in Menu → Trigger → Manual, then adjusted with Shift + ▲/▼).",
+        },
+        ch2_v: {
+          primary: "Increase CH2 V/div (less sensitive / fit larger amplitude).",
+          shift: "Manual label on casing (manual trigger level is also configured in Menu → Trigger → Manual).",
+        },
+        power: {
+          primary: "Long-press: power off.",
+          zt: "Short-press Power once opens the v3.0.7 / ZeeTweak Home Screen launcher.",
+        },
+      },
+      extras: [
+        { keys: ["Menu (long)"], text: "Open Channel Math (CH1 + CH2 / CH1 − CH2) & scroll direction settings.", badge: "stock" },
+        { keys: ["Menu", "X1X10", "X1X10"], text: "Open built-in 6-digit frequency meter & event counter.", badge: "stock" },
+      ],
+    },
+    {
+      id: "stopped",
+      num: "2",
+      name: "Stop / Zoom",
+      title: "Stopped, Memory Pan & Zoom Mode",
+      desc: "Freeze a capture with Stop or Single, pan through captured memory, or inspect detail with Shift + Stop (Zoom).",
+      keys: {
+        stop: {
+          primary: "Resume live Run mode (or pause again).",
+          shift: "Zoom: toggle split-screen Zoom view (full overview bar on top, expanded timebase below).",
+        },
+        single: {
+          primary: "Re-arm Single-shot capture for the next trigger event.",
+          shift: "Ref: lock frozen trace as a reference waveform before resuming.",
+        },
+        left: {
+          primary: "Pan / scroll the frozen waveform (or Zoom window) left across captured memory.",
+        },
+        right: {
+          primary: "Pan / scroll the frozen waveform (or Zoom window) right across captured memory.",
+        },
+        up: {
+          primary: "Move active priority channel vertically while paused.",
+        },
+        down: {
+          primary: "Move active priority channel vertically while paused.",
+        },
+        tb_s: {
+          primary: "Expand / zoom out horizontal timebase on the zoomed window.",
+          shift: "CurX: toggle time cursors on the frozen capture.",
+        },
+        tb_ns: {
+          primary: "Zoom in horizontally on the frozen or zoomed waveform.",
+          shift: "CurY: toggle voltage cursors on the frozen capture.",
+        },
+        save: {
+          primary: "Save the frozen waveform screenshot to internal Gallery memory.",
+          shift: "View: open saved Gallery.",
+        },
+        ch1ch2: {
+          primary: "Switch priority between CH1 and CH2 for vertical positioning or vertical cursors.",
+        },
+        half: {
+          primary: "Re-center CH1 baseline.",
+          shift: "Re-center CH2 baseline.",
+          zt: "ZeeTweak 5.x fixes a stock bug where CH2 50% shifted level unexpectedly while Stopped.",
+        },
+        shift: {
+          primary: "Toggle Shift↑ layer (for Zoom, Ref, CurX, CurY, View).",
+        },
+      },
+      extras: [
+        { keys: ["Shift↑", "Stop"], text: "Toggle Zoom split-screen mode; use ◀ / ▶ to pan the zoomed region and ns / s to change zoom depth.", badge: "stock" },
+      ],
+    },
+    {
+      id: "cursors",
+      num: "3",
+      name: "Cursors (X/Y)",
+      title: "On-Device Measurement Cursors (CurX / CurY)",
+      desc: "Enable horizontal time cursors (Shift + s) or vertical voltage cursors (Shift + ns), then move Cursor 1 directly or Cursor 2 with Shift.",
+      keys: {
+        tb_s: {
+          shift: "CurX: turn horizontal time cursors (X1 / X2 → Δt & 1/Δt frequency) on or off.",
+          primary: "Adjust timebase when Shift is not active.",
+        },
+        tb_ns: {
+          shift: "CurY: turn vertical voltage cursors (Y1 / Y2 → ΔV for active priority channel) on or off.",
+          primary: "Adjust timebase when Shift is not active.",
+        },
+        left: {
+          primary: "Move Horizontal Cursor 1 (X1) left directly.",
+          shift: "Press Shift↑ then ◀ to move Horizontal Cursor 2 (X2) left.",
+        },
+        right: {
+          primary: "Move Horizontal Cursor 1 (X1) right directly.",
+          shift: "Press Shift↑ then ▶ to move Horizontal Cursor 2 (X2) right.",
+        },
+        up: {
+          primary: "Move Vertical Cursor 1 (Y1) up (when CurY is enabled).",
+          shift: "Press Shift↑ then ▲ to move Vertical Cursor 2 (Y2) up.",
+        },
+        down: {
+          primary: "Move Vertical Cursor 1 (Y1) down (when CurY is enabled).",
+          shift: "Press Shift↑ then ▼ to move Vertical Cursor 2 (Y2) down.",
+        },
+        ch1ch2: {
+          primary: "Switch which channel (CH1 or CH2) the vertical voltage cursors (CurY) measure.",
+        },
+        shift: {
+          primary: "Switches arrow keys from Cursor 1 to Cursor 2, or toggles CurX/CurY with s/ns.",
+        },
+        save: {
+          primary: "Save screenshot including current cursor positions.",
+          tip: "zeebench reads on-device cursors from captures as green Device Cursors, separate from zeebench's pink interactive cursors.",
+        },
+      },
+      extras: [
+        { keys: ["◀ / ▶"], text: "Move Cursor 1 (X1) directly; press Shift↑ then ◀ / ▶ to move Cursor 2 (X2).", badge: "stock" },
+        { keys: ["▲ / ▼"], text: "Move Vertical Cursor 1 (Y1) directly; press Shift↑ then ▲ / ▼ to move Vertical Cursor 2 (Y2).", badge: "stock" },
+      ],
+    },
+    {
+      id: "menu",
+      num: "4",
+      name: "Menu & Math",
+      title: "System Menu, Math & Hidden Service Combos",
+      desc: "Press Menu to open the 5-tab settings panel, or long-press Menu for CH1 ± CH2 Math. Five shortcut keys jump directly to each menu tab.",
+      keys: {
+        menu: {
+          primary: "Open or close the main 5-tab system menu.",
+          combo: "Long-press Menu (in Scope mode): open Math (CH1 ± CH2) & scroll direction menu.",
+        },
+        auto: {
+          primary: "OK: confirm / toggle the highlighted menu item.",
+          combo: "While Menu → Settings is open, long-press OK/Auto to reset all oscilloscope settings to factory defaults.",
+        },
+        up: { primary: "Move highlight up through menu items." },
+        down: { primary: "Move highlight down through menu items." },
+        left: { primary: "Change selected option value / navigate left." },
+        right: { primary: "Change selected option value / navigate right." },
+        stop: { primary: "Quick-jump to Menu Tab 1 (Channel settings) while menu is open." },
+        single: { primary: "Quick-jump to Menu Tab 2 (Measurements) while menu is open." },
+        acdc: { primary: "Quick-jump to Menu Tab 3 (Trigger: Auto/Normal, Edge, Manual level) while menu is open." },
+        x1x10: {
+          primary: "Quick-jump to Menu Tab 4 (Display: persistence, brightness, grid) while menu is open.",
+          combo: "Menu → X1X10 → X1X10 opens the 6-digit frequency meter & counter.",
+        },
+        dmm: {
+          primary: "Quick-jump to Menu Tab 5 (Settings / DMM / Personalization) while menu is open.",
+          combo: "Open Menu → DMM tab, then long-press ch1 V to display the firmware version.",
+        },
+        tb_s: {
+          combo: "While Menu → Settings is open, long-press s to change the measurement overlay background color.",
+        },
+        ch1_v: {
+          combo: "While Menu → DMM is open, long-press ch1 V to check the installed firmware version.",
+        },
+      },
+      extras: [
+        { keys: ["Menu → DMM", "Long ch1 V"], text: "Show installed firmware version.", badge: "stock" },
+        { keys: ["Menu → Settings", "Long OK"], text: "Factory reset oscilloscope settings to initial state.", badge: "warn" },
+        { keys: ["Menu → Settings", "Long s"], text: "Switch measurement box background color.", badge: "stock" },
+        { keys: ["Menu", "X1X10", "X1X10"], text: "Launch 6-digit frequency meter & counter.", badge: "stock" },
+      ],
+    },
+    {
+      id: "dmm",
+      num: "5",
+      name: "Multimeter (DMM)",
+      title: "Digital Multimeter — Windowed & Full-Screen",
+      desc: "Press DMM for the corner overlay or Shift + DMM for full-screen DMM. Plug leads into the 4 isolated bottom banana jacks.",
+      keys: {
+        dmm: {
+          primary: "Toggle Digital Multimeter overlay on/off in oscilloscope view (or exit DMM).",
+          shift: "Full: enter Full-Screen Multimeter mode.",
+          zt: "In ZeeTweak 5.x, Full-Screen DMM automatically switches USB serial to 2400 baud and streams standard FS9922 packets (live trend chart & logging in zeebench / QtDMM).",
+        },
+        select: {
+          primary: "Open the 12-mode DMM measurement selector (DC/AC V, DC/AC mV, 10A/600mA, Ω, Continuity, Diode, Capacitance).",
+        },
+        auto: {
+          primary: "OK: confirm the highlighted DMM measurement mode (or confirm & exit calibration).",
+        },
+        up: { primary: "Navigate up in the Select mode grid (or adjust calibration value up)." },
+        down: { primary: "Navigate down in the Select mode grid (or adjust calibration value down)." },
+        left: { primary: "Navigate left in the Select mode grid." },
+        right: { primary: "Navigate right in the Select mode grid." },
+        menu: {
+          primary: "Open the DMM side menu in Full-Screen DMM mode (v3.0.7 / ZeeTweak 3.2+).",
+          zt: "ZeeTweak updates the v3.0.7 full-screen DMM side menu graphics and allows windowed DMM while USB is plugged in.",
+        },
+        half: {
+          combo: "Fast Calibration (in Full-Screen DMM): press 50% → 50% → Save quickly to calibrate against a reference meter.",
+        },
+        save: {
+          combo: "3rd key in Fast Calibration combo (50% → 50% → Save in Full-Screen DMM).",
+        },
+        shift: {
+          primary: "Hold/press Shift↑ + DMM to enter Full-Screen DMM mode.",
+        },
+      },
+      extras: [
+        { keys: ["Shift↑", "DMM"], text: "Full-Screen DMM mode. On ZeeTweak 5.x this auto-starts 2400-baud FS9922 live streaming to zeebench.", badge: "zt" },
+        { keys: ["50%", "50%", "Save"], text: "Enter DMM Calibration mode (in Full-Screen DC1000V); adjust with ▲/▼, save with OK.", badge: "warn" },
+      ],
+    },
+    {
+      id: "gen",
+      num: "6",
+      name: "Signal Gen",
+      title: "Built-In Signal Generator (Gen)",
+      desc: "Output is on the two flat metal pins at the top edge (fixed 2.5 V amplitude). Press Gen to open, Stop to toggle output ON/OFF.",
+      keys: {
+        gen: {
+          primary: "Open or confirm-and-close the Signal Generator panel.",
+          zt: "ZeeTweak 5.x unlocks up to 10 MHz sine in scope-window Gen mode (stock caps at 5 MHz), and lets you flash custom arbitrary waveforms into the Sinc slot (pattern 7).",
+        },
+        stop: {
+          primary: "Toggle Signal Generator output ON (yellow indicator) / OFF (gray indicator).",
+        },
+        tb_s: {
+          primary: "Cycle waveform type (Sine, Square, Triangle, Half-wave, Full-wave, Sinc, etc.).",
+        },
+        tb_ns: {
+          primary: "Cycle waveform type (Sine, Square, Triangle, etc.).",
+        },
+        single: {
+          primary: "Reset frequency and square-wave duty cycle back to default (1.00 kHz, 50%).",
+        },
+        auto: {
+          primary: "OK: confirm current generator settings and close the Gen window.",
+        },
+        left: { primary: "Select frequency digit / parameter field to edit." },
+        right: { primary: "Select frequency digit / parameter field to edit." },
+        up: { primary: "Increase selected frequency digit or square-wave duty cycle." },
+        down: { primary: "Decrease selected frequency digit or square-wave duty cycle." },
+      },
+      extras: [
+        { keys: ["Gen", "Stop"], text: "Open Gen window, then press Stop to turn signal output ON (yellow) or OFF (gray).", badge: "stock" },
+        { keys: ["Single"], text: "Quick reset to 1.00 kHz, 50% duty cycle.", badge: "stock" },
+        { keys: ["ZeeTweak 5.x"], text: "Up to 10 MHz sine in scope window mode (vs. 5 MHz stock) + custom arbitrary waveform in Sinc slot.", badge: "zt" },
+      ],
+    },
+    {
+      id: "gallery",
+      num: "7",
+      name: "Gallery (View)",
+      title: "Saved Waveform Gallery (Shift + Save)",
+      desc: "Browse saved 2048-byte waveform captures stored in internal flash. Opening a saved capture also sends it passively over USB to zeebench!",
+      keys: {
+        save: {
+          primary: "Exit Image View and return to the oscilloscope screen.",
+          shift: "View: enter the Saved Waveform Gallery from oscilloscope mode.",
+        },
+        auto: {
+          primary: "OK: zoom in / open the currently selected waveform screenshot; press OK again to return to thumbnails.",
+          tip: "Opening a screenshot while connected over USB transmits the 2048 B capture to zeebench automatically.",
+        },
+        x1x10: {
+          primary: "Delete the currently selected saved screenshot from memory.",
+        },
+        left: { primary: "Select previous saved screenshot." },
+        right: { primary: "Select next saved screenshot." },
+        up: { primary: "Move selection up in thumbnail grid." },
+        down: { primary: "Move selection down in thumbnail grid." },
+        shift: {
+          primary: "Use Shift↑ + Save from Scope mode to open Gallery.",
+        },
+      },
+      extras: [
+        { keys: ["Shift↑", "Save"], text: "Open Saved Waveform Gallery (View).", badge: "stock" },
+        { keys: ["X1X10"], text: "Delete highlighted screenshot (careful — no undo!).", badge: "warn" },
+      ],
+    },
+    {
+      id: "power",
+      num: "8",
+      name: "Power & Flash",
+      title: "Power, Home Screen & W806 Bootloader Flashing",
+      desc: "Power button behavior, v3.0.7 / ZeeTweak Home Screen, and safe firmware flashing procedure.",
+      keys: {
+        power: {
+          primary: "Long-press (~2 s): power the DSO3D12 ON or OFF.",
+          combo: "Flashing Bootloader Mode: turn scope OFF, plug in USB-C, then PRESS & HOLD Power continuously until firmware flashing completes.",
+          zt: "Short-press Power once (while running v3.0.7 / ZeeTweak) opens the Home Screen launcher.",
+          tip: "Never release Power mid-flash! After flashing finishes, release Power and power-cycle the scope once to re-enable normal USB serial.",
+        },
+      },
+      extras: [
+        { keys: ["Hold ⏻ + USB"], text: "Enter W806 XMODEM-1K bootloader mode for flashing .fls firmware (hold Power continuously until 100% done).", badge: "warn" },
+        { keys: ["Short ⏻"], text: "Open Home Screen launcher (v3.0.7 / ZeeTweak firmware).", badge: "zt" },
+        { keys: ["Windows USB"], text: "Standard CH340 COM drivers & Web Serial assert DTR/RTS and power off the scope. Use Zadig → WinUSB with zeebench WebUSB.", badge: "stock" },
+      ],
+    },
+  ];
+
+  // State
+  let currentMode = "scope";
+  let shiftOn = false;
+  let fwFilter = "both"; // "both" | "stock" | "zeetweak"
+  let selectedKey = null;
+  let hoveredKey = null;
+  let searchQuery = "";
+
+  // DOM refs
+  const modeTabsEl = document.getElementById("modeTabs");
+  const modeTitleEl = document.getElementById("modeTitle");
+  const modeDescEl = document.getElementById("modeDesc");
+  const shiftToggleEl = document.getElementById("shiftToggle");
+  const shiftStateLabelEl = document.getElementById("shiftStateLabel");
+  const inspectorCardEl = document.getElementById("inspectorCard");
+  const inspectorBodyEl = document.getElementById("inspectorBody");
+  const inspectorHintEl = document.getElementById("inspectorHint");
+  const cheatListEl = document.getElementById("cheatList");
+  const listHeadingEl = document.getElementById("listHeading");
+  const listCountEl = document.getElementById("listCount");
+  const searchInputEl = document.getElementById("searchInput");
+  const searchClearEl = document.getElementById("searchClear");
+  const lcdStatusEl = document.getElementById("lcdStatus");
+  const lcdBodyEl = document.getElementById("lcdBody");
+  const lcdBottomEl = document.getElementById("lcdBottom");
+  const themeToggleEl = document.getElementById("themeToggle");
+  const bezelFwLabelEl = document.getElementById("bezelFwLabel");
+
+  // Sync initial theme with zeebench localStorage settings
+  function initTheme() {
+    let mode = "dark";
+    try {
+      const raw = localStorage.getItem("zeebench:settings:v1");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && (parsed.themeMode === "light" || parsed.themeMode === "dark")) {
+          mode = parsed.themeMode;
+        } else if (parsed && parsed.themeMode === "auto") {
+          mode = window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+        }
+      }
+    } catch { /* ignore */ }
+    applyTheme(mode);
+  }
+
+  function applyTheme(mode) {
+    if (mode === "light") {
+      document.documentElement.setAttribute("data-theme", "light");
+      themeToggleEl.textContent = "Theme: Light";
+    } else {
+      document.documentElement.removeAttribute("data-theme");
+      themeToggleEl.textContent = "Theme: Dark";
+    }
+  }
+
+  themeToggleEl.addEventListener("click", () => {
+    const isLight = document.documentElement.getAttribute("data-theme") === "light";
+    applyTheme(isLight ? "dark" : "light");
+  });
+
+  function getModeObj() {
+    return MODES.find((m) => m.id === currentMode) || MODES[0];
+  }
+
+  function keyEntryForMode(modeObj, keyId) {
+    return modeObj.keys[keyId] || null;
+  }
+
+  function matchesSearch(keyId, entry) {
+    if (!searchQuery) return false;
+    const q = searchQuery.toLowerCase();
+    const meta = KEYS[keyId];
+    const hay = [
+      meta ? meta.label : "",
+      meta && meta.silk ? meta.silk : "",
+      entry && entry.primary ? entry.primary : "",
+      entry && entry.shift ? entry.shift : "",
+      entry && entry.combo ? entry.combo : "",
+      entry && entry.zt && fwFilter !== "stock" ? entry.zt : "",
+      entry && entry.tip ? entry.tip : "",
+    ].join(" ").toLowerCase();
+    return hay.includes(q);
+  }
+
+  function renderTabs() {
+    modeTabsEl.innerHTML = MODES.map((m) => `
+      <button class="mode-tab ${m.id === currentMode ? "active" : ""}" data-mode="${m.id}">
+        <span class="mode-num">${m.num}</span>
+        <span>${m.name}</span>
+      </button>
+    `).join("");
+
+    modeTabsEl.querySelectorAll(".mode-tab").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        currentMode = btn.dataset.mode;
+        const m = getModeObj();
+        if (selectedKey && !m.keys[selectedKey]) {
+          selectedKey = null;
+        }
+        renderAll();
+      });
+    });
+  }
+
+  function renderLcd(activeKeyId) {
+    const m = getModeObj();
+    const entry = keyEntryForMode(m, activeKeyId);
+    const meta = KEYS[activeKeyId];
+    const showZt = fwFilter !== "stock";
+
+    const statePill =
+      currentMode === "stopped"
+        ? `<span class="lcd-pill stop">STOP</span>`
+        : currentMode === "dmm"
+        ? `<span class="lcd-pill mode">DMM</span>`
+        : currentMode === "gen"
+        ? `<span class="lcd-pill mode">GEN</span>`
+        : currentMode === "gallery"
+        ? `<span class="lcd-pill mode">VIEW</span>`
+        : currentMode === "power"
+        ? `<span class="lcd-pill stop">BOOT</span>`
+        : `<span class="lcd-pill run">RUN</span>`;
+
+    lcdStatusEl.innerHTML = `
+      <span style="display:flex;gap:4px;align-items:center">
+        ${statePill}
+        ${shiftOn ? `<span class="lcd-pill shift">SHIFT↑</span>` : ""}
+        ${showZt ? `<span class="lcd-pill zt">ZT 5.x</span>` : ""}
+      </span>
+      <span style="color:#94a3b8">${m.name.toUpperCase()}</span>
+    `;
+
+    // Mode-specific authentic mini LCD graphics
+    let svg = "";
+    if (currentMode === "dmm") {
+      svg = `
+        <svg viewBox="0 0 320 198">
+          <rect width="320" height="198" fill="#060c12"/>
+          <rect x="12" y="12" width="296" height="112" rx="6" fill="#0c1722" stroke="#1e3a5f"/>
+          <text x="26" y="34" fill="#38bdf8" font-size="12" font-weight="700">DC VOLTAGE · AUTO</text>
+          <text x="294" y="34" fill="#4ade80" font-size="11" text-anchor="end">${showZt ? "FS9922 2400bps" : "1000V MAX"}</text>
+          <text x="160" y="96" fill="#86efac" font-size="48" font-weight="800" text-anchor="middle">3.304 V</text>
+          <rect x="16" y="138" width="288" height="16" rx="3" fill="#0f172a" stroke="#1e293b"/>
+          <rect x="18" y="140" width="170" height="12" rx="2" fill="#22c55e"/>
+          <text x="16" y="175" fill="#94a3b8" font-size="10">Press [Select] for mode grid · [Shift+DMM] Full · [Menu] Side menu</text>
+        </svg>`;
+    } else if (currentMode === "gen") {
+      svg = `
+        <svg viewBox="0 0 320 198">
+          <rect width="320" height="198" fill="#060a10"/>
+          <rect x="18" y="16" width="284" height="156" rx="8" fill="#0f172a" stroke="#334155"/>
+          <text x="32" y="40" fill="#facc15" font-size="13" font-weight="800">SIGNAL GENERATOR</text>
+          <rect x="234" y="24" width="54" height="20" rx="4" fill="#eab308"/>
+          <text x="261" y="38" fill="#0b0f14" font-size="11" font-weight="800" text-anchor="middle">ON</text>
+          <path d="M 34 102 Q 54 58, 74 102 T 114 102 T 154 102" fill="none" stroke="#facc15" stroke-width="3"/>
+          <text x="174" y="84" fill="#e2e8f0" font-size="18" font-weight="800">1.000 kHz</text>
+          <text x="174" y="106" fill="#94a3b8" font-size="11">Sine · 2.5 Vpp · 50%</text>
+          <text x="174" y="124" fill="${showZt ? "#c4b5fd" : "#64748b"}" font-size="10">${showZt ? "ZeeTweak: up to 10 MHz sine" : "Stock max: 5 MHz sine"}</text>
+          <text x="32" y="156" fill="#94a3b8" font-size="10">[Stop] ON/OFF · [s/ns] Wave · [Single] 1kHz reset</text>
+        </svg>`;
+    } else if (currentMode === "menu") {
+      svg = `
+        <svg viewBox="0 0 320 198">
+          <rect width="320" height="198" fill="#060a10"/>
+          <g font-size="10" font-weight="700">
+            <rect x="10" y="12" width="56" height="22" rx="4" fill="#1d4ed8"/><text x="38" y="27" fill="#fff" text-anchor="middle">Stop:Ch</text>
+            <rect x="70" y="12" width="58" height="22" rx="4" fill="#1e293b"/><text x="99" y="27" fill="#94a3b8" text-anchor="middle">Sgl:Meas</text>
+            <rect x="132" y="12" width="56" height="22" rx="4" fill="#1e293b"/><text x="160" y="27" fill="#94a3b8" text-anchor="middle">AC:Trig</text>
+            <rect x="192" y="12" width="58" height="22" rx="4" fill="#1e293b"/><text x="221" y="27" fill="#94a3b8" text-anchor="middle">X1:Disp</text>
+            <rect x="254" y="12" width="56" height="22" rx="4" fill="#1e293b"/><text x="282" y="27" fill="#94a3b8" text-anchor="middle">DMM:Set</text>
+          </g>
+          <rect x="12" y="42" width="296" height="132" rx="6" fill="#0e1622" stroke="#243245"/>
+          <rect x="20" y="52" width="280" height="24" rx="4" fill="#1e3a8a"/>
+          <text x="30" y="68" fill="#fff" font-size="11">CH1 Coupling / Probe / BW</text>
+          <text x="30" y="96" fill="#cbd5e1" font-size="11">Trigger Mode &amp; Manual Level</text>
+          <text x="30" y="120" fill="#cbd5e1" font-size="11">Long-press [Menu] → CH1 ± CH2 Math</text>
+          <text x="30" y="144" fill="#94a3b8" font-size="10">Long [OK] in Settings = Factory Reset</text>
+        </svg>`;
+    } else if (currentMode === "gallery") {
+      svg = `
+        <svg viewBox="0 0 320 198">
+          <rect width="320" height="198" fill="#060a10"/>
+          <text x="14" y="22" fill="#e2e8f0" font-size="11" font-weight="700">SAVED WAVEFORMS (Shift + Save)</text>
+          <g>
+            <rect x="14" y="32" width="90" height="58" rx="4" fill="#0c1420" stroke="#f472b6" stroke-width="2"/>
+            <path d="M20 62 L38 42 L56 76 L74 48 L96 62" fill="none" stroke="#e8e800" stroke-width="2"/>
+            <rect x="115" y="32" width="90" height="58" rx="4" fill="#0c1420" stroke="#243245"/>
+            <path d="M122 60 Q140 40 160 60 T198 60" fill="none" stroke="#22d3ee" stroke-width="2"/>
+            <rect x="216" y="32" width="90" height="58" rx="4" fill="#0c1420" stroke="#243245"/>
+            <path d="M222 72 L236 46 L250 72 L264 46 L278 72 L298 46" fill="none" stroke="#e8e800" stroke-width="2"/>
+          </g>
+          <text x="14" y="116" fill="#94a3b8" font-size="10.5">[OK] Zoom &amp; push 2048 B over USB</text>
+          <text x="14" y="136" fill="#f87171" font-size="10.5">[X1X10] Delete selected capture</text>
+          <text x="14" y="156" fill="#94a3b8" font-size="10.5">[Save] Exit gallery back to Scope</text>
+        </svg>`;
+    } else if (currentMode === "power") {
+      svg = `
+        <svg viewBox="0 0 320 198">
+          <rect width="320" height="198" fill="#060a10"/>
+          <rect x="16" y="18" width="288" height="72" rx="8" fill="#181214" stroke="#ef4444"/>
+          <text x="30" y="42" fill="#fca5a5" font-size="12" font-weight="800">W806 BOOTLOADER FLASH MODE</text>
+          <text x="30" y="61" fill="#e2e8f0" font-size="10.5">1. Turn OFF · 2. Plug USB-C</text>
+          <text x="30" y="77" fill="#fde047" font-size="10.5">3. HOLD ⏻ Power until flash reaches 100%</text>
+          <rect x="16" y="104" width="288" height="62" rx="8" fill="#0e1622" stroke="#334155"/>
+          <text x="30" y="128" fill="#c4b5fd" font-size="11.5" font-weight="700">Short ⏻ Press: Home Screen (v3.0.7 / ZT)</text>
+          <text x="30" y="148" fill="#94a3b8" font-size="10.5">Long ⏻ Press (~2s): Normal Power ON / OFF</text>
+        </svg>`;
+    } else {
+      // Oscilloscope / Stopped+Zoom / Cursors
+      const isZoom = currentMode === "stopped";
+      const isCur = currentMode === "cursors";
+      svg = `
+        <svg viewBox="0 0 320 198">
+          <rect width="320" height="198" fill="#05080c"/>
+          <g stroke="#142030" stroke-width="1">
+            ${[1,2,3,4,5,6,7,8,9,10,11].map(i => `<line x1="${i*26.6}" y1="0" x2="${i*26.6}" y2="198"/>`).join("")}
+            ${[1,2,3,4,5,6,7].map(j => `<line x1="0" y1="${j*24.75}" x2="320" y2="${j*24.75}"/>`).join("")}
+          </g>
+          ${isZoom ? `
+            <rect x="0" y="0" width="320" height="52" fill="#09101a"/>
+            <path d="M4 26 L20 12 L36 40 L52 12 L68 40 L84 12 L100 40 L116 12 L132 40 L148 12 L164 40 L180 12 L196 40 L212 12 L228 40 L244 12 L260 40 L276 12 L292 40 L316 26" fill="none" stroke="#e8e800" stroke-width="1.3" opacity="0.7"/>
+            <rect x="112" y="4" width="84" height="44" fill="rgba(56,189,248,0.16)" stroke="#38bdf8" stroke-width="1.5"/>
+            <line x1="0" y1="52" x2="320" y2="52" stroke="#334155"/>
+          ` : ""}
+          <path d="M0 ${isZoom ? 132 : 108} Q 40 ${isZoom ? 74 : 42}, 80 ${isZoom ? 132 : 108} T 160 ${isZoom ? 132 : 108} T 240 ${isZoom ? 132 : 108} T 320 ${isZoom ? 132 : 108}" fill="none" stroke="#e8e800" stroke-width="2.6"/>
+          <path d="M0 ${isZoom ? 118 : 88} L 48 ${isZoom ? 118 : 88} L 48 ${isZoom ? 156 : 136} L 128 ${isZoom ? 156 : 136} L 128 ${isZoom ? 118 : 88} L 208 ${isZoom ? 118 : 88} L 208 ${isZoom ? 156 : 136} L 288 ${isZoom ? 156 : 136} L 288 ${isZoom ? 118 : 88} L 320 ${isZoom ? 118 : 88}" fill="none" stroke="#22d3ee" stroke-width="2" opacity="0.9"/>
+          ${isCur ? `
+            <rect x="78" y="0" width="154" height="198" fill="rgba(244,114,182,0.1)"/>
+            <line x1="78" y1="0" x2="78" y2="198" stroke="#f472b6" stroke-width="1.5" stroke-dasharray="4 3"/>
+            <line x1="232" y1="0" x2="232" y2="198" stroke="#f472b6" stroke-width="1.5" stroke-dasharray="4 3"/>
+            <line x1="0" y1="58" x2="320" y2="58" stroke="#4ade80" stroke-width="1.4" stroke-dasharray="4 3"/>
+            <line x1="0" y1="142" x2="320" y2="142" stroke="#4ade80" stroke-width="1.4" stroke-dasharray="4 3"/>
+            <rect x="64" y="6" width="28" height="14" rx="3" fill="#f472b6"/><text x="78" y="16" fill="#090d12" font-size="9" font-weight="800" text-anchor="middle">X1</text>
+            <rect x="218" y="6" width="28" height="14" rx="3" fill="#f472b6"/><text x="232" y="16" fill="#090d12" font-size="9" font-weight="800" text-anchor="middle">X2</text>
+          ` : ""}
+        </svg>`;
+    }
+
+    let toastHtml = "";
+    if (meta) {
+      const actionText =
+        shiftOn && entry && entry.shift
+          ? `<strong>Shift + ${meta.label}:</strong> ${entry.shift}`
+          : entry && entry.primary
+          ? `<strong>${meta.label}:</strong> ${entry.primary}`
+          : entry && entry.combo
+          ? `<strong>${meta.label}:</strong> ${entry.combo}`
+          : `<strong>${meta.label}:</strong> No direct action in ${m.name} mode.`;
+      toastHtml = `<div class="lcd-toast">${actionText}</div>`;
+    }
+
+    lcdBodyEl.innerHTML = svg + toastHtml;
+    lcdBottomEl.innerHTML = `
+      <span style="color:#e8e800;font-weight:700">1 500mV DC X10</span>
+      <span style="color:#60a5fa;font-weight:700">500µs</span>
+      <span style="color:#22d3ee;font-weight:700">2 1.00V DC X10</span>
+    `;
+  }
+
+  function renderKeypad() {
+    const m = getModeObj();
+    const activeKeyId = hoveredKey || selectedKey;
+
+    // Shift toggle UI
+    shiftToggleEl.classList.toggle("active", shiftOn);
+    shiftStateLabelEl.textContent = shiftOn ? "ON" : "OFF";
+
+    // Update silkscreen labels above keys
+    document.querySelectorAll("[data-silk]").forEach((el) => {
+      const k = el.dataset.silk;
+      const entry = keyEntryForMode(m, k);
+      const hasShift = Boolean(entry && entry.shift);
+      el.classList.toggle("highlight", shiftOn && hasShift);
+      el.classList.toggle("dim", !hasShift);
+    });
+
+    // Update every physical button
+    document.querySelectorAll("[data-key]").forEach((btn) => {
+      const k = btn.dataset.key;
+      const entry = keyEntryForMode(m, k);
+      const hasPrimary = Boolean(entry && entry.primary);
+      const hasShift = Boolean(entry && entry.shift);
+      const hasCombo = Boolean(entry && entry.combo);
+      const hasZt = Boolean(entry && entry.zt && fwFilter !== "stock");
+      const isSearchHit = matchesSearch(k, entry);
+
+      // Remove dynamic badges
+      btn.querySelectorAll(".dot-badge").forEach((d) => d.remove());
+
+      if (hasZt) {
+        const dot = document.createElement("span");
+        dot.className = "dot-badge zt";
+        dot.title = "ZeeTweak 5.x enhancement";
+        btn.appendChild(dot);
+      } else if (hasCombo) {
+        const dot = document.createElement("span");
+        dot.className = "dot-badge combo";
+        dot.title = "Long-press or multi-key combo";
+        btn.appendChild(dot);
+      }
+
+      if (k === "shift") {
+        btn.classList.toggle("shift-on", shiftOn);
+      }
+
+      const relevant = shiftOn ? (hasShift || k === "shift") : (hasPrimary || hasCombo || hasZt);
+
+      btn.classList.toggle("is-active", !searchQuery && !shiftOn && relevant);
+      btn.classList.toggle("is-shift-active", !searchQuery && shiftOn && hasShift);
+      btn.classList.toggle("is-search-match", isSearchHit);
+      btn.classList.toggle("is-hovered", Boolean(hoveredKey && k === hoveredKey && k !== selectedKey));
+      btn.classList.toggle("is-selected", Boolean(selectedKey && k === selectedKey));
+      btn.classList.toggle("is-dim", searchQuery ? !isSearchHit : !relevant);
+    });
+
+    // Dim whole rocker shells when all of their halves are inactive/dimmed
+    document.querySelectorAll(".h-rocker, .v-rocker").forEach((rocker) => {
+      const halves = Array.from(rocker.querySelectorAll("[data-key]"));
+      const allDim = halves.length > 0 && halves.every((h) => h.classList.contains("is-dim"));
+      rocker.classList.toggle("is-dim", allDim);
+    });
+  }
+
+  function renderInspector() {
+    const m = getModeObj();
+    const k = hoveredKey || selectedKey;
+    const meta = k ? KEYS[k] : null;
+    const entry = k ? keyEntryForMode(m, k) : null;
+
+    const isHoveringOther = Boolean(hoveredKey && hoveredKey !== selectedKey);
+    const isPinned = !isHoveringOther && Boolean(selectedKey);
+
+    inspectorCardEl.classList.toggle("is-hovering", isHoveringOther);
+    inspectorCardEl.classList.toggle("is-pinned", isPinned);
+
+    inspectorHintEl.textContent = isHoveringOther
+      ? "Hovering"
+      : isPinned
+      ? "Pinned · click again to unpin"
+      : "Hover or click any key";
+
+    if (!meta) {
+      inspectorBodyEl.innerHTML = `<div class="inspector-empty">Hover any key on the <strong>DSO3D12</strong> or in <strong>Active Controls</strong> to preview its actions.<br/>Click a key to pin it; click again (or press <strong>Esc</strong>) to clear.</div>`;
+      return;
+    }
+
+    const parts = [];
+    parts.push(`
+      <div class="insp-header">
+        <div class="insp-key-pill">
+          <span class="kbd">${meta.label}</span>
+          ${meta.silk ? `<span style="color:var(--muted);font-size:12px">Shift silkscreen:</span><span class="kbd shift">${meta.silk}</span>` : ""}
+        </div>
+        <span style="font-size:11.5px;color:var(--muted)">Mode: <strong>${m.name}</strong></span>
+      </div>
+    `);
+
+    if (!entry) {
+      parts.push(`
+        <div class="layer-box">
+          <div class="layer-tag">In ${m.name} Mode</div>
+          <div class="layer-desc" style="color:var(--muted)">No documented direct function for <strong>${meta.label}</strong> in this mode. Switch modes above to see where it is used.</div>
+        </div>
+      `);
+    } else {
+      if (entry.primary) {
+        parts.push(`
+          <div class="layer-box ${!shiftOn ? "primary-hl" : ""}">
+            <div class="layer-tag">Short Press (${meta.label})</div>
+            <div class="layer-desc">${entry.primary}</div>
+          </div>
+        `);
+      }
+      if (entry.shift) {
+        parts.push(`
+          <div class="layer-box ${shiftOn ? "shift-hl" : ""}">
+            <div class="layer-tag">Shift↑ + ${meta.label}${meta.silk ? ` (${meta.silk})` : ""}</div>
+            <div class="layer-desc">${entry.shift}</div>
+          </div>
+        `);
+      }
+      if (entry.combo) {
+        parts.push(`
+          <div class="layer-box">
+            <div class="layer-tag" style="color:var(--pink)">Long-Press / Multi-Key Combo</div>
+            <div class="layer-desc">${entry.combo}</div>
+          </div>
+        `);
+      }
+      if (entry.zt && fwFilter !== "stock") {
+        parts.push(`
+          <div class="layer-box zt-box">
+            <div class="layer-tag">ZeeTweak 5.x Behavior</div>
+            <div class="layer-desc">${entry.zt}</div>
+          </div>
+        `);
+      }
+      if (entry.tip) {
+        parts.push(`<div class="tip-note"><strong>Tip:</strong> ${entry.tip}</div>`);
+      }
+    }
+
+    inspectorBodyEl.innerHTML = parts.join("");
+  }
+
+  function syncCheatRowStates(scrollSelectedIntoView = false) {
+    cheatListEl.querySelectorAll(".cheat-row").forEach((row) => {
+      const kRef = row.dataset.keyRef;
+      const mRef = row.dataset.modeRef;
+      const isSameMode = mRef === currentMode;
+      const isSelected = Boolean(kRef && isSameMode && kRef === selectedKey);
+      const isHovered = Boolean(kRef && isSameMode && hoveredKey && kRef === hoveredKey && kRef !== selectedKey);
+      row.classList.toggle("selected", isSelected);
+      row.classList.toggle("hovered", isHovered);
+      if (scrollSelectedIntoView && isSelected) {
+        row.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      }
+    });
+  }
+
+  function togglePinKey(keyId, modeId, fromKeypad = false) {
+    const switchedMode = Boolean(modeId && modeId !== currentMode);
+    if (switchedMode) {
+      currentMode = modeId;
+    }
+    if (keyId) {
+      selectedKey = (!switchedMode && selectedKey === keyId) ? null : keyId;
+    }
+    // Clear stale hover if unpinning or switching modes, or keep hover consistent
+    if (switchedMode || selectedKey === null) {
+      hoveredKey = null;
+    }
+    if (switchedMode) {
+      renderAll();
+    } else {
+      renderKeypad();
+      renderInspector();
+      syncCheatRowStates(fromKeypad);
+      renderLcd(hoveredKey || selectedKey);
+    }
+  }
+
+  cheatListEl.addEventListener("mouseleave", () => {
+    if (hoveredKey !== null) {
+      hoveredKey = null;
+      renderKeypad();
+      renderInspector();
+      syncCheatRowStates(false);
+      renderLcd(selectedKey);
+    }
+  });
+
+  function renderCheatList() {
+    const prevScroll = cheatListEl.scrollTop;
+    const m = getModeObj();
+    const rows = [];
+
+    if (searchQuery) {
+      const q = searchQuery.toLowerCase();
+      listHeadingEl.textContent = `Search Results Across All Modes`;
+      MODES.forEach((modeObj) => {
+        Object.entries(modeObj.keys).forEach(([k, entry]) => {
+          if (matchesSearch(k, entry)) {
+            const meta = KEYS[k];
+            const text =
+              (entry.primary || "") +
+              (entry.shift ? ` — Shift (${meta.silk || ""}): ${entry.shift}` : "") +
+              (entry.combo ? ` — ${entry.combo}` : "") +
+              (entry.zt && fwFilter !== "stock" ? ` — [ZeeTweak] ${entry.zt}` : "");
+            rows.push({
+              modeId: modeObj.id,
+              keyId: k,
+              badges: [meta.label],
+              subtitle: `Mode: ${modeObj.name}`,
+              text,
+            });
+          }
+        });
+      });
+    } else {
+      listHeadingEl.textContent = shiftOn
+        ? `Shift↑ Functions — ${m.name}`
+        : `Active Controls — ${m.name}`;
+
+      Object.entries(m.keys).forEach(([k, entry]) => {
+        const meta = KEYS[k];
+        if (shiftOn) {
+          if (entry.shift) {
+            rows.push({
+              modeId: m.id,
+              keyId: k,
+              badges: ["Shift↑", meta.label],
+              shiftStyle: true,
+              text: entry.shift,
+              subtitle: meta.silk ? `Silkscreen: ${meta.silk}` : "",
+              zt: entry.zt && fwFilter !== "stock" ? entry.zt : null,
+            });
+          }
+        } else {
+          if (entry.primary || entry.combo) {
+            rows.push({
+              modeId: m.id,
+              keyId: k,
+              badges: [meta.label],
+              text: entry.primary || entry.combo,
+              subtitle: entry.shift ? `Shift↑ (${meta.silk || "2nd"}): ${entry.shift}` : (entry.primary && entry.combo ? entry.combo : ""),
+              zt: entry.zt && fwFilter !== "stock" ? entry.zt : null,
+            });
+          }
+        }
+      });
+
+      if (!shiftOn && m.extras) {
+        m.extras.forEach((ex) => {
+          if (ex.badge === "zt" && fwFilter === "stock") return;
+          rows.push({
+            modeId: m.id,
+            keyId: null,
+            badges: ex.keys,
+            text: ex.text,
+            extraBadge: ex.badge,
+          });
+        });
+      }
+    }
+
+    listCountEl.textContent = `${rows.length} item${rows.length === 1 ? "" : "s"}`;
+
+    if (rows.length === 0) {
+      cheatListEl.innerHTML = `<div style="padding:16px;color:var(--muted);text-align:center">No matching controls found. Try clearing Shift↑ or searching another term.</div>`;
+      return;
+    }
+
+    cheatListEl.innerHTML = rows.map((r, idx) => `
+      <div class="cheat-row ${r.keyId && r.keyId === selectedKey && r.modeId === currentMode ? "selected" : ""}" data-row-idx="${idx}" data-key-ref="${r.keyId || ""}" data-mode-ref="${r.modeId}">
+        <div class="cheat-keys">
+          ${r.badges.map((b, i) => `<span class="kbd ${r.shiftStyle && i === 0 ? "shift" : ""}">${b}</span>`).join("")}
+        </div>
+        <div class="cheat-text">
+          ${r.text}
+          ${r.extraBadge === "zt" ? `<span class="badge-inline zt">ZeeTweak 5.x</span>` : ""}
+          ${r.extraBadge === "warn" ? `<span class="badge-inline warn">Caution</span>` : ""}
+          ${r.subtitle ? `<small>${r.subtitle}</small>` : ""}
+          ${r.zt ? `<small style="color:var(--zt)">ZeeTweak 5.x: ${r.zt}</small>` : ""}
+        </div>
+      </div>
+    `).join("");
+
+    cheatListEl.querySelectorAll(".cheat-row").forEach((row) => {
+      const kRef = row.dataset.keyRef;
+      const mRef = row.dataset.modeRef;
+      row.addEventListener("mouseenter", () => {
+        if (kRef && mRef === currentMode) {
+          hoveredKey = kRef;
+          renderKeypad();
+          renderInspector();
+          syncCheatRowStates(false);
+          renderLcd(kRef);
+        }
+      });
+      row.addEventListener("mouseleave", () => {
+        if (hoveredKey === kRef) {
+          hoveredKey = null;
+          renderKeypad();
+          renderInspector();
+          syncCheatRowStates(false);
+          renderLcd(selectedKey);
+        }
+      });
+      row.addEventListener("click", () => {
+        if (!kRef) return;
+        togglePinKey(kRef, mRef, false);
+      });
+    });
+    cheatListEl.scrollTop = prevScroll;
+    syncCheatRowStates(false);
+  }
+
+  function renderAll() {
+    const m = getModeObj();
+    modeTitleEl.textContent = m.title;
+    modeDescEl.textContent = m.desc;
+    bezelFwLabelEl.textContent =
+      fwFilter === "zeetweak"
+        ? "ZeeTweak 5.x · 120MHz"
+        : fwFilter === "stock"
+        ? "Stock 3.0.x · 120MHz"
+        : "120MHz · 250MSa/s";
+    renderTabs();
+    renderKeypad();
+    renderInspector();
+    renderCheatList();
+    renderLcd(hoveredKey || selectedKey);
+  }
+
+  // Wire physical keypad button events
+  document.querySelectorAll("[data-key]").forEach((btn) => {
+    const k = btn.dataset.key;
+    btn.addEventListener("mouseenter", () => {
+      hoveredKey = k;
+      renderKeypad();
+      renderInspector();
+      syncCheatRowStates(false);
+      renderLcd(k);
+    });
+    btn.addEventListener("mouseleave", () => {
+      if (hoveredKey === k) {
+        hoveredKey = null;
+        renderKeypad();
+        renderInspector();
+        syncCheatRowStates(false);
+        renderLcd(selectedKey);
+      }
+    });
+    btn.addEventListener("click", () => {
+      if (k === "shift") {
+        shiftOn = !shiftOn;
+        selectedKey = selectedKey === k ? null : k;
+        hoveredKey = null;
+        renderAll();
+        return;
+      }
+      togglePinKey(k, currentMode, true);
+    });
+  });
+
+  // Shift toolbar toggle
+  shiftToggleEl.addEventListener("click", () => {
+    shiftOn = !shiftOn;
+    renderAll();
+  });
+
+  // Firmware filter buttons
+  document.querySelectorAll("[data-fw]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      fwFilter = btn.dataset.fw;
+      document.querySelectorAll("[data-fw]").forEach((b) => b.classList.toggle("active", b === btn));
+      renderAll();
+    });
+  });
+
+  // Search box
+  searchInputEl.addEventListener("input", () => {
+    searchQuery = searchInputEl.value.trim();
+    searchClearEl.hidden = !searchQuery;
+    renderKeypad();
+    renderCheatList();
+  });
+  searchClearEl.addEventListener("click", () => {
+    searchInputEl.value = "";
+    searchQuery = "";
+    searchClearEl.hidden = true;
+    renderAll();
+  });
+
+  // Keyboard shortcuts
+  window.addEventListener("keydown", (e) => {
+    if (document.activeElement === searchInputEl) {
+      if (e.key === "Escape") {
+        searchInputEl.blur();
+        if (searchQuery) {
+          searchInputEl.value = "";
+          searchQuery = "";
+          searchClearEl.hidden = true;
+          renderAll();
+        }
+      }
+      return;
+    }
+    if (e.key === "Escape") {
+      if (selectedKey !== null) {
+        selectedKey = null;
+        renderAll();
+      }
+    } else if (e.key === "/") {
+      e.preventDefault();
+      searchInputEl.focus();
+    } else if (e.key.toLowerCase() === "s" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      shiftOn = !shiftOn;
+      renderAll();
+    } else if (e.key >= "1" && e.key <= String(MODES.length)) {
+      const idx = Number(e.key) - 1;
+      currentMode = MODES[idx].id;
+      const m = getModeObj();
+      if (selectedKey && !m.keys[selectedKey]) {
+        selectedKey = null;
+      }
+      renderAll();
+    }
+  });
+
+  initTheme();
+  renderAll();
+})();
+</script>
+</body>
+</html>

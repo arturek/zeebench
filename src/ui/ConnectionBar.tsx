@@ -169,6 +169,16 @@ export function ConnectionBar(props: ConnectionBarProps) {
             ? USB Setup
           </button>
 
+          <a
+            className="repo-link"
+            href="/dso3d12-help.html"
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Interactive DSO3D12 front-panel button guide"
+          >
+            ? DSO3D12 Keys
+          </a>
+
           <button
             className="ghost theme-btn"
             onClick={props.onCycleTheme}
