@@ -682,17 +682,37 @@ export function renderScopeCanvas(
     });
   }
 
-  // Empty state hint
+  // Empty state hint card (high contrast, cleanly masking center grid ticks)
   if (!capture || getSampleCount(capture) === 0) {
-    ctx.fillStyle = "#64748b";
-    ctx.font = "13px system-ui, -apple-system, Segoe UI, sans-serif";
+    const title = "Connect a Zeeweii scope via WebUSB or drop a capture file here";
+    const sub = "Supports .zwcap · .bin · .txt · .zwshot · .zwdump · .zwflsh · .fls  —  or click Demo Traces";
+    ctx.font = "600 14px system-ui, -apple-system, Segoe UI, sans-serif";
+    const titleW = ctx.measureText(title).width;
+    ctx.font = "12px system-ui, -apple-system, Segoe UI, sans-serif";
+    const subW = ctx.measureText(sub).width;
+
+    const cardW = Math.min(rect.width - 24, Math.max(titleW, subW) + 36);
+    const cardH = 62;
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+
+    ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
+    ctx.strokeStyle = "#3b4c63";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(cx - cardW / 2, cy - cardH / 2, cardW, cardH, 8);
+    ctx.fill();
+    ctx.stroke();
+
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(
-      "Connect a Zeeweii scope via WebUSB or drop a .zwcap / .bin / .txt file here",
-      rect.left + rect.width / 2,
-      rect.top + rect.height / 2,
-    );
+    ctx.fillStyle = "#e6edf3";
+    ctx.font = "600 14px system-ui, -apple-system, Segoe UI, sans-serif";
+    ctx.fillText(title, cx, cy - 10, cardW - 20);
+
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "12px system-ui, -apple-system, Segoe UI, sans-serif";
+    ctx.fillText(sub, cx, cy + 12, cardW - 20);
   }
 
   return rect;

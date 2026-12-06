@@ -14,6 +14,7 @@ import {
   resolveCaptureScale,
   type CaptureItem,
 } from "./model/capture.ts";
+import { DEFAULT_PINNED_METRICS, type MetricKey } from "./model/metrics.ts";
 import { detectAndParse } from "./parsers/detect.ts";
 import {
   isFlsContainer,
@@ -869,6 +870,16 @@ export function App() {
     appendLog("Loaded 48-sample 50 ns/div Sinc demo trace.", "ok");
   };
 
+  const handleTogglePinnedMetric = useCallback((key: MetricKey) => {
+    setSettings((s) => {
+      const current = s.pinnedMetrics ?? [...DEFAULT_PINNED_METRICS];
+      const next = current.includes(key)
+        ? current.filter((k) => k !== key)
+        : [...current, key];
+      return { ...s, pinnedMetrics: next };
+    });
+  }, []);
+
   const handleCopyLog = async (): Promise<void> => {
     try {
       const text = logs.map((l) => `[${l.time}] ${l.message}`).join("\n");
@@ -921,6 +932,8 @@ export function App() {
           showCh1={showCh1}
           showCh2={showCh2}
           showScales={settings.showScales}
+          showBigReadouts={settings.showBigReadouts ?? true}
+          pinnedMetrics={settings.pinnedMetrics ?? DEFAULT_PINNED_METRICS}
           showDeviceX={showDeviceX}
           showDeviceY={showDeviceY}
           useVisibleSlice={settings.useVisibleSlice}
@@ -937,6 +950,10 @@ export function App() {
           onToggleDeviceY={setShowDeviceY}
           onViewModeChange={(viewMode) => setSettings((s) => ({ ...s, viewMode }))}
           onToggleScales={(showScales) => setSettings((s) => ({ ...s, showScales }))}
+          onToggleBigReadouts={(showBigReadouts) =>
+            setSettings((s) => ({ ...s, showBigReadouts }))
+          }
+          onTogglePinnedMetric={handleTogglePinnedMetric}
           onToggleVisibleSlice={(useVisibleSlice) =>
             setSettings((s) => ({ ...s, useVisibleSlice }))
           }
@@ -949,6 +966,8 @@ export function App() {
           manualScale={settings.manualScale}
           useVisibleSlice={settings.useVisibleSlice}
           cursors={cursors}
+          pinnedMetrics={settings.pinnedMetrics ?? DEFAULT_PINNED_METRICS}
+          onTogglePinnedMetric={handleTogglePinnedMetric}
           onManualScaleChange={(manualScale) => setSettings((s) => ({ ...s, manualScale }))}
           onCursorsChange={setCursors}
         />

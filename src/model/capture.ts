@@ -264,7 +264,7 @@ export function captureFromZwDump(
   if (dump.full && dump.visibleSamples > 0 && ch1Len > 0) {
     const start = Math.max(0, Math.min(dump.visibleOffset, ch1Len - 1));
     const end = Math.min(ch1Len, start + dump.visibleSamples);
-    if (end > start) {
+    if (end > start && (start > 0 || end < ch1Len)) {
       visibleRange = { start, end };
     }
   }

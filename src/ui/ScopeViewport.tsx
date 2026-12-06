@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { getSampleCount, type CaptureItem, type ResolvedScale } from "../model/capture.ts";
+import type { MetricKey } from "../model/metrics.ts";
 import {
   UNIT_VIEW,
   X_LIMITS,
@@ -20,6 +21,8 @@ import {
   type PlotRect,
   type ViewMode,
 } from "../plot/scope-canvas.ts";
+import { PinnedMetricsBar } from "./PinnedMetricsBar.tsx";
+import { ZoomMinimap } from "./ZoomMinimap.tsx";
 
 export interface ScopeViewportProps {
   capture: CaptureItem | null;
@@ -29,6 +32,8 @@ export interface ScopeViewportProps {
   showCh1: boolean;
   showCh2: boolean;
   showScales: boolean;
+  showBigReadouts: boolean;
+  pinnedMetrics: readonly MetricKey[];
   showDeviceX: boolean;
   showDeviceY: boolean;
   useVisibleSlice: boolean;
@@ -43,6 +48,8 @@ export interface ScopeViewportProps {
   onToggleDeviceY: (val: boolean) => void;
   onViewModeChange: (mode: ViewMode) => void;
   onToggleScales: (val: boolean) => void;
+  onToggleBigReadouts: (val: boolean) => void;
+  onTogglePinnedMetric: (key: MetricKey) => void;
   onToggleVisibleSlice: (val: boolean) => void;
   onFilesDropped: (files: FileList) => void;
 }
@@ -97,10 +104,40 @@ export function ScopeViewport(props: ScopeViewportProps) {
   const [hoverCursorCss, setHoverCursorCss] = useState<string>("crosshair");
   const [hoveredCursor, setHoveredCursor] = useState<HoveredCursor | null>(null);
 
+  // LCD zoom & pan state ("fit" scales cleanly to fill stage while preserving crisp pixels)
+  const [lcdZoom, setLcdZoom] = useState<"fit" | number>("fit");
+  const [lcdPan, setLcdPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const lcdZoomRef = useRef<"fit" | number>(lcdZoom);
+  lcdZoomRef.current = lcdZoom;
+  const lcdPanDragRef = useRef<{
+    startX: number;
+    startY: number;
+    origPanX: number;
+    origPanY: number;
+  } | null>(null);
+
   const isLcd = capture?.kind === "lcd-screenshot" && capture.lcd !== null;
+  const lcdWidth = capture?.lcd?.width ?? 320;
+  const lcdHeight = capture?.lcd?.height ?? 240;
+  const fitLcdScale = Math.max(
+    1,
+    Math.min((size.width - 20) / lcdWidth, (size.height - 20) / lcdHeight),
+  );
+  const fitLcdScaleRef = useRef(fitLcdScale);
+  fitLcdScaleRef.current = fitLcdScale;
+  const effLcdScale = lcdZoom === "fit" ? fitLcdScale : lcdZoom;
+
+  // Reset LCD pan when switching captures
+  useEffect(() => {
+    setLcdPan({ x: 0, y: 0 });
+  }, [capture?.id]);
   const hasDeviceX = Boolean(capture?.scopeState?.cursorsXEnable);
   const hasDeviceY = Boolean(capture?.scopeState?.cursorsYEnable);
-  const hasFullRange = Boolean(capture?.visibleRange);
+  const totalPts = capture ? getSampleCount(capture) : 0;
+  const hasFullRange = Boolean(
+    capture?.visibleRange &&
+      (capture.visibleRange.start > 0 || capture.visibleRange.end < totalPts),
+  );
 
   // Track stage size for crisp HiDPI rendering
   useEffect(() => {
@@ -190,6 +227,28 @@ export function ScopeViewport(props: ScopeViewportProps) {
     img.data.set(capture.lcd.rgba);
     ctx.putImageData(img, 0, 0);
   }, [isLcd, capture]);
+
+  // Native non-passive wheel zoom for LCD screenshots
+  useEffect(() => {
+    if (!isLcd) return;
+    const stage = stageRef.current;
+    if (!stage) return;
+
+    const handleLcdWheel = (e: WheelEvent): void => {
+      e.preventDefault();
+      const dy = normalizeWheelPx(e.deltaY, e.deltaMode);
+      if (dy === 0) return;
+      const clampedY = Math.max(-180, Math.min(180, dy));
+      const factor = Math.pow(1.22, -clampedY / 100);
+      const cur = lcdZoomRef.current === "fit" ? fitLcdScaleRef.current : lcdZoomRef.current;
+      const next = Math.max(0.5, Math.min(8, cur * factor));
+      lcdZoomRef.current = next;
+      setLcdZoom(next);
+    };
+
+    stage.addEventListener("wheel", handleLcdWheel, { passive: false });
+    return () => stage.removeEventListener("wheel", handleLcdWheel);
+  }, [isLcd]);
 
   // Render waveform canvas
   useEffect(() => {
@@ -466,6 +525,30 @@ export function ScopeViewport(props: ScopeViewportProps) {
 
   return (
     <div className="viewport-col">
+      {props.showBigReadouts && capture && !isLcd && (
+        <PinnedMetricsBar
+          capture={capture}
+          scale={scale}
+          showCh1={showCh1}
+          showCh2={showCh2}
+          cursors={cursors}
+          pinnedMetrics={props.pinnedMetrics}
+          onToggleMetric={props.onTogglePinnedMetric}
+        />
+      )}
+
+      {capture && !isLcd && !isUnitView(view) && (
+        <ZoomMinimap
+          capture={capture}
+          view={view}
+          showCh1={showCh1}
+          showCh2={showCh2}
+          useVisibleSlice={useVisibleSlice}
+          cursors={cursors}
+          onViewChange={props.onViewChange}
+        />
+      )}
+
       <div
         ref={stageRef}
         className={`canvas-stage ${dragOver ? "drag-over" : ""}`}
@@ -483,7 +566,45 @@ export function ScopeViewport(props: ScopeViewportProps) {
         }}
       >
         {isLcd ? (
-          <canvas ref={lcdCanvasRef} className="lcd-canvas" />
+          <canvas
+            ref={lcdCanvasRef}
+            className="lcd-canvas"
+            style={{
+              width: Math.round(lcdWidth * effLcdScale),
+              height: Math.round(lcdHeight * effLcdScale),
+              transform: `translate(${lcdPan.x}px, ${lcdPan.y}px)`,
+              cursor: lcdPanDragRef.current ? "grabbing" : "grab",
+            }}
+            title="Wheel to zoom · Drag to pan · Double-click to Fit"
+            onPointerDown={(e) => {
+              if (e.button !== 0) return;
+              e.currentTarget.setPointerCapture(e.pointerId);
+              lcdPanDragRef.current = {
+                startX: e.clientX,
+                startY: e.clientY,
+                origPanX: lcdPan.x,
+                origPanY: lcdPan.y,
+              };
+            }}
+            onPointerMove={(e) => {
+              const d = lcdPanDragRef.current;
+              if (!d) return;
+              setLcdPan({
+                x: d.origPanX + (e.clientX - d.startX),
+                y: d.origPanY + (e.clientY - d.startY),
+              });
+            }}
+            onPointerUp={() => {
+              lcdPanDragRef.current = null;
+            }}
+            onPointerCancel={() => {
+              lcdPanDragRef.current = null;
+            }}
+            onDoubleClick={() => {
+              setLcdZoom("fit");
+              setLcdPan({ x: 0, y: 0 });
+            }}
+          />
         ) : (
           <canvas
             ref={scopeCanvasRef}
@@ -505,6 +626,40 @@ export function ScopeViewport(props: ScopeViewportProps) {
       </div>
 
       <div className="viewport-controls">
+        {isLcd ? (
+          <div className="ctrl-group">
+            <span className="status-mono">
+              LCD {lcdWidth}×{lcdHeight} ({effLcdScale.toFixed(1)}×)
+            </span>
+            <div className="sep" />
+            <button
+              className={lcdZoom === "fit" ? "primary" : ""}
+              onClick={() => {
+                setLcdZoom("fit");
+                setLcdPan({ x: 0, y: 0 });
+              }}
+            >
+              Fit
+            </button>
+            {[1, 2, 3, 4].map((scaleVal) => (
+              <button
+                key={scaleVal}
+                className={
+                  lcdZoom !== "fit" && Math.abs(lcdZoom - scaleVal) < 0.05 ? "primary" : ""
+                }
+                onClick={() => {
+                  setLcdZoom(scaleVal);
+                  setLcdPan({ x: 0, y: 0 });
+                }}
+              >
+                {scaleVal}×
+              </button>
+            ))}
+            {(lcdPan.x !== 0 || lcdPan.y !== 0) && (
+              <button onClick={() => setLcdPan({ x: 0, y: 0 })}>Center</button>
+            )}
+          </div>
+        ) : (
         <div className="ctrl-group">
           <label className="check-label">
             <input
@@ -592,10 +747,23 @@ export function ScopeViewport(props: ScopeViewportProps) {
             Scales
           </label>
 
-          {hasFullRange && !isLcd && (
+          <label
+            className={`check-label ${isLcd ? "disabled" : ""}`}
+            title="Show large customizable measurement readouts above the waveform"
+          >
+            <input
+              type="checkbox"
+              checked={props.showBigReadouts}
+              disabled={isLcd}
+              onChange={(e) => props.onToggleBigReadouts(e.target.checked)}
+            />
+            Readouts
+          </label>
+
+          {hasFullRange && !isLcd && capture?.visibleRange && (
             <label
               className="check-label"
-              title="Toggle between scope visible window and full FPGA memory"
+              title={`Toggle between scope LCD window (${(capture.visibleRange.end - capture.visibleRange.start).toLocaleString()} pts) and full FPGA buffer (${totalPts.toLocaleString()} pts)`}
             >
               <input
                 type="checkbox"
@@ -610,6 +778,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
             <button onClick={() => props.onViewChange(UNIT_VIEW)}>Reset Zoom</button>
           )}
         </div>
+        )}
 
         <div
           className="status-mono"

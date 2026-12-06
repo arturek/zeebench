@@ -7,8 +7,12 @@ import {
   type ResolvedScale,
 } from "../model/capture.ts";
 import {
+  ALL_METRICS,
+  formatMetricValue,
+  type MetricKey,
+} from "../model/metrics.ts";
+import {
   HORIZONTAL_DIVS,
-  formatDuty,
   formatFreq,
   formatSampleRate,
   formatTime,
@@ -24,6 +28,8 @@ export interface MeasurementPanelProps {
   manualScale: ManualScale;
   useVisibleSlice: boolean;
   cursors: CursorState;
+  pinnedMetrics: readonly MetricKey[];
+  onTogglePinnedMetric: (key: MetricKey) => void;
   onManualScaleChange: (next: ManualScale) => void;
   onCursorsChange: (next: CursorState) => void;
 }
@@ -34,6 +40,8 @@ export function MeasurementPanel({
   manualScale,
   useVisibleSlice,
   cursors,
+  pinnedMetrics,
+  onTogglePinnedMetric,
   onManualScaleChange,
   onCursorsChange,
 }: MeasurementPanelProps) {
@@ -332,7 +340,10 @@ export function MeasurementPanel({
       {/* 14-row Auto-Measurements */}
       {(m1 || m2) && (
         <section className="panel-section">
-          <h3>Auto-Measurements</h3>
+          <h3>
+            <span>Auto-Measurements</span>
+            <span>Click to pin</span>
+          </h3>
           <table className="meas-table">
             <thead>
               <tr>
@@ -342,28 +353,27 @@ export function MeasurementPanel({
               </tr>
             </thead>
             <tbody>
-              {[
-                ["Freq", m1 ? formatFreq(m1.freqHz) : "—", m2 ? formatFreq(m2.freqHz) : "—"],
-                ["Period", m1 ? formatTime(m1.periodS) : "—", m2 ? formatTime(m2.periodS) : "—"],
-                ["PkPk", m1 ? formatVolts(m1.pkPkV) : "—", m2 ? formatVolts(m2.pkPkV) : "—"],
-                ["Amp", m1 ? formatVolts(m1.amplitudeV) : "—", m2 ? formatVolts(m2.amplitudeV) : "—"],
-                ["Max", m1 ? formatVolts(m1.maxV) : "—", m2 ? formatVolts(m2.maxV) : "—"],
-                ["Min", m1 ? formatVolts(m1.minV) : "—", m2 ? formatVolts(m2.minV) : "—"],
-                ["Top", m1 ? formatVolts(m1.topV) : "—", m2 ? formatVolts(m2.topV) : "—"],
-                ["Base", m1 ? formatVolts(m1.baseV) : "—", m2 ? formatVolts(m2.baseV) : "—"],
-                ["Avg", m1 ? formatVolts(m1.avgV) : "—", m2 ? formatVolts(m2.avgV) : "—"],
-                ["RMS", m1 ? formatVolts(m1.rmsV) : "—", m2 ? formatVolts(m2.rmsV) : "—"],
-                ["+Width", m1 ? formatTime(m1.posWidthS) : "—", m2 ? formatTime(m2.posWidthS) : "—"],
-                ["-Width", m1 ? formatTime(m1.negWidthS) : "—", m2 ? formatTime(m2.negWidthS) : "—"],
-                ["+Duty", m1 ? formatDuty(m1.posDutyPct) : "—", m2 ? formatDuty(m2.posDutyPct) : "—"],
-                ["-Duty", m1 ? formatDuty(m1.negDutyPct) : "—", m2 ? formatDuty(m2.negDutyPct) : "—"],
-              ].map(([label, v1, v2]) => (
-                <tr key={label}>
-                  <td>{label}</td>
-                  <td>{v1}</td>
-                  {m2 && <td>{v2}</td>}
-                </tr>
-              ))}
+              {ALL_METRICS.map((def) => {
+                const pinned = pinnedMetrics.includes(def.key);
+                return (
+                  <tr
+                    key={def.key}
+                    className={`meas-row ${pinned ? "pinned" : ""}`}
+                    onClick={() => onTogglePinnedMetric(def.key)}
+                    title={
+                      pinned
+                        ? `Unpin ${def.label} from big readouts`
+                        : `Pin ${def.label} to big readouts`
+                    }
+                  >
+                    <td>
+                      <span className="pin-star">{pinned ? "★" : "☆"}</span> {def.label}
+                    </td>
+                    <td>{formatMetricValue(def.key, m1)}</td>
+                    {m2 && <td>{formatMetricValue(def.key, m2)}</td>}
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </section>

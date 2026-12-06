@@ -7,6 +7,7 @@ import {
   type CaptureItem,
   type ManualScale,
 } from "../model/capture.ts";
+import { DEFAULT_PINNED_METRICS, type MetricKey } from "../model/metrics.ts";
 import type { DeviceVariant } from "../parsers/screenshot.ts";
 import type { ViewMode } from "../plot/scope-canvas.ts";
 
@@ -21,6 +22,8 @@ export interface AppSettings {
   deviceVariant: DeviceVariant;
   viewMode: ViewMode;
   showScales: boolean;
+  showBigReadouts: boolean;
+  pinnedMetrics: MetricKey[];
   beepOnCapture: boolean;
   useVisibleSlice: boolean;
   manualScale: ManualScale;
@@ -33,6 +36,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   deviceVariant: "dso3d12",
   viewMode: "line",
   showScales: true,
+  showBigReadouts: true,
+  pinnedMetrics: [...DEFAULT_PINNED_METRICS],
   beepOnCapture: true,
   useVisibleSlice: true,
   manualScale: DEFAULT_MANUAL_SCALE,
