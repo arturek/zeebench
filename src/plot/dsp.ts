@@ -5,6 +5,7 @@
  */
 
 import { axisToScreen, screenByteToUnitY, type PlotView } from "./decimate.ts";
+import { screenByteToXyUnitX } from "../dsp/xy.ts";
 
 /**
  * Evaluate a normalized Blackman-windowed sinc kernel at fractional sample index `pos`.
@@ -254,6 +255,66 @@ export function buildPhosphorDensityFloat(
         hit(px, py);
       } else {
         const clampedSteps = Math.min(steps, h);
+        for (let s = 1; s <= clampedSteps; s++) {
+          const t = s / clampedSteps;
+          hit(Math.round(prevX + (px - prevX) * t), Math.round(prevY + (py - prevY) * t));
+        }
+      }
+    } else {
+      hit(px, py);
+    }
+
+    prevX = px;
+    prevY = py;
+  }
+
+  return { width: w, height: h, counts, maxCount };
+}
+
+/**
+ * Build a 2D pixel hit-counter density buffer for XY (Lissajous) digital-phosphor rendering.
+ */
+export function buildXyPhosphorDensity(
+  xBytes: Uint8Array,
+  yBytes: Uint8Array,
+  view: PlotView,
+  width: number,
+  height: number,
+): PhosphorBuffer {
+  const w = Math.max(1, Math.floor(width));
+  const h = Math.max(1, Math.floor(height));
+  const counts = new Uint16Array(w * h);
+  let maxCount = 0;
+
+  const n = Math.min(xBytes.length, yBytes.length);
+  if (n === 0) return { width: w, height: h, counts, maxCount };
+
+  const hit = (px: number, py: number): void => {
+    if (px < 0 || px >= w || py < 0 || py >= h) return;
+    const idx = py * w + px;
+    const next = Math.min(65535, (counts[idx] ?? 0) + 1);
+    counts[idx] = next;
+    if (next > maxCount) maxCount = next;
+  };
+
+  let prevX = -1;
+  let prevY = -1;
+  const maxStep = Math.max(w, h);
+
+  for (let i = 0; i < n; i++) {
+    const sx = axisToScreen(view.x, screenByteToXyUnitX(xBytes[i] ?? 127));
+    const sy = axisToScreen(view.y, screenByteToUnitY(yBytes[i] ?? 127));
+    const px = Math.round(sx * (w - 1));
+    const py = Math.round(sy * (h - 1));
+
+    if (prevX >= 0) {
+      const dx = Math.abs(px - prevX);
+      const dy = Math.abs(py - prevY);
+      const steps = Math.max(dx, dy);
+      if (steps <= 1) {
+        hit(px, py);
+      } else {
+        const clampedSteps = Math.min(steps, maxStep);
         for (let s = 1; s <= clampedSteps; s++) {
           const t = s / clampedSteps;
           hit(Math.round(prevX + (px - prevX) * t), Math.round(prevY + (py - prevY) * t));

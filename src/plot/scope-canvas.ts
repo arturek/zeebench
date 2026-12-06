@@ -11,6 +11,13 @@ import {
   type ComputedMathTrace,
 } from "../dsp/math.ts";
 import {
+  extractXyData,
+  screenByteToXyUnitX,
+  xyUnitXToVolts,
+  type PlotMode,
+  type XyData,
+} from "../dsp/xy.ts";
+import {
   getSampleCount,
   sampleChannelAtUnitX,
   type CaptureItem,
@@ -42,6 +49,7 @@ import {
 import {
   buildPhosphorDensity,
   buildPhosphorDensityFloat,
+  buildXyPhosphorDensity,
   interpolateSincCurve,
   interpolateSincFloatCurve,
   shadePhosphorRgba,
@@ -284,6 +292,30 @@ export function computePlotRect(width: number, height: number, showScales: boole
     height: h,
     right: left + w,
     bottom: top + h,
+  };
+}
+
+/**
+ * Compute a centered square 8×8 PlotRect for XY (Lissajous) mode so a 90° phase shift
+ * renders as a geometrically true circle rather than a stretched ellipse.
+ */
+export function computeXyPlotRect(width: number, height: number, showScales: boolean): PlotRect {
+  const leftPad = showScales ? 68 : 16;
+  const rightPad = showScales ? 24 : 16;
+  const topPad = 16;
+  const bottomPad = showScales ? 40 : 16;
+  const availW = Math.max(40, width - leftPad - rightPad);
+  const availH = Math.max(40, height - topPad - bottomPad);
+  const side = Math.min(availW, availH);
+  const left = Math.round(leftPad + (availW - side) / 2);
+  const top = Math.round(topPad + (availH - side) / 2);
+  return {
+    left,
+    top,
+    width: side,
+    height: side,
+    right: left + side,
+    bottom: top + side,
   };
 }
 
@@ -1122,12 +1154,445 @@ export function renderScopeCanvas(
   return rect;
 }
 
+export interface XyRenderOptions {
+  capture: CaptureItem | null;
+  scale: ResolvedScale;
+  xyData?: XyData | null;
+  swapAxes?: boolean;
+  view: PlotView;
+  viewMode: ViewMode;
+  showScales: boolean;
+  useVisibleSlice: boolean;
+  cursors: CursorState;
+  hoveredCursor?: HoveredCursor | null;
+  theme?: "dark" | "light";
+  ch1Color?: string | null;
+  ch2Color?: string | null;
+}
+
 /**
- * Render an LCD screenshot or waveform capture to a crisp PNG Blob.
+ * Render XY (Lissajous) mode on a square 8×8 graticule (X = CH1, Y = CH2, or swapped).
+ */
+export function renderXyCanvas(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  opts: XyRenderOptions,
+): PlotRect {
+  const { capture, scale, view, viewMode, showScales, cursors, hoveredCursor } = opts;
+  const swapAxes = opts.swapAxes ?? false;
+  const theme = opts.theme ?? "dark";
+  const pal = getScopePalette(theme, opts.ch1Color, opts.ch2Color);
+  const rect = computeXyPlotRect(width, height, showScales);
+
+  const xy =
+    opts.xyData !== undefined
+      ? opts.xyData
+      : extractXyData(capture, scale, opts.useVisibleSlice, swapAxes);
+
+  // Outer background + square screen background
+  ctx.fillStyle = pal.outerBg;
+  ctx.fillRect(0, 0, width, height);
+  ctx.fillStyle = pal.screenBg;
+  ctx.fillRect(rect.left, rect.top, rect.width, rect.height);
+
+  // 8×8 square graticule
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = pal.grid;
+  ctx.beginPath();
+  for (let i = 0; i <= VERTICAL_DIVS; i++) {
+    const x = Math.round(rect.left + (i / VERTICAL_DIVS) * rect.width) + 0.5;
+    ctx.moveTo(x, rect.top);
+    ctx.lineTo(x, rect.bottom);
+    const y = Math.round(rect.top + (i / VERTICAL_DIVS) * rect.height) + 0.5;
+    ctx.moveTo(rect.left, y);
+    ctx.lineTo(rect.right, y);
+  }
+  ctx.stroke();
+
+  // Center axes
+  const midX = Math.round(rect.left + rect.width / 2) + 0.5;
+  const midY = Math.round(rect.top + rect.height / 2) + 0.5;
+  ctx.strokeStyle = pal.centerAxis;
+  ctx.beginPath();
+  ctx.moveTo(midX, rect.top);
+  ctx.lineTo(midX, rect.bottom);
+  ctx.moveTo(rect.left, midY);
+  ctx.lineTo(rect.right, midY);
+  ctx.stroke();
+
+  // Sub-division ticks along center axes
+  ctx.strokeStyle = pal.ticks;
+  ctx.beginPath();
+  for (let i = 1; i < VERTICAL_DIVS * 5; i++) {
+    const frac = i / (VERTICAL_DIVS * 5);
+    const x = rect.left + frac * rect.width;
+    ctx.moveTo(x, midY - 3);
+    ctx.lineTo(x, midY + 3);
+    const y = rect.top + frac * rect.height;
+    ctx.moveTo(midX - 3, y);
+    ctx.lineTo(midX + 3, y);
+  }
+  ctx.stroke();
+
+  // Clipped interior: ADC boundary box, XY trace, cursors
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(rect.left, rect.top, rect.width, rect.height);
+  ctx.clip();
+
+  // Orange dashed 200-px screen window boundary when zoomed out past [0, 1]
+  if (view.x.lo < 0 || view.x.hi > 1 || view.y.lo < 0 || view.y.hi > 1) {
+    const bx0 = rect.left + axisToScreen(view.x, 0) * rect.width;
+    const bx1 = rect.left + axisToScreen(view.x, 1) * rect.width;
+    const by0 = rect.top + axisToScreen(view.y, 0) * rect.height;
+    const by1 = rect.top + axisToScreen(view.y, 1) * rect.height;
+    ctx.strokeStyle = "#f97316";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([5, 4]);
+    ctx.strokeRect(bx0, by0, bx1 - bx0, by1 - by0);
+    ctx.setLineDash([]);
+  }
+
+  // Draw XY trace across all 5 view modes
+  if (xy && xy.count > 0) {
+    const mapXByte = (raw: number): number =>
+      rect.left + axisToScreen(view.x, screenByteToXyUnitX(raw)) * rect.width;
+    const mapYByte = (raw: number): number =>
+      rect.top + axisToScreen(view.y, screenByteToUnitY(raw)) * rect.height;
+
+    const traceColor = pal.ch1;
+    const traceRgb = pal.ch1Rgb;
+
+    if (viewMode === "phosphor") {
+      const pw = Math.max(1, Math.floor(rect.width));
+      const ph = Math.max(1, Math.floor(rect.height));
+      const density = buildXyPhosphorDensity(xy.xBytes, xy.yBytes, view, pw, ph);
+      if (density.maxCount > 0) {
+        const rgba = shadePhosphorRgba(density, traceRgb);
+        const off = document.createElement("canvas");
+        off.width = pw;
+        off.height = ph;
+        const offCtx = off.getContext("2d");
+        if (offCtx) {
+          const img = offCtx.createImageData(pw, ph);
+          img.data.set(rgba);
+          offCtx.putImageData(img, 0, 0);
+          ctx.drawImage(off, rect.left, rect.top, rect.width, rect.height);
+        }
+      }
+    } else if (viewMode === "dot") {
+      ctx.fillStyle = traceColor;
+      const dotSize = xy.count <= 500 ? 2.6 : 1.5;
+      const half = dotSize / 2;
+      for (let i = 0; i < xy.count; i++) {
+        const px = mapXByte(xy.xBytes[i] ?? 127);
+        const py = mapYByte(xy.yBytes[i] ?? 127);
+        ctx.fillRect(px - half, py - half, dotSize, dotSize);
+      }
+    } else if (viewMode === "sinc" && xy.count < 512) {
+      const pts = Math.min(2048, Math.max(xy.count * 12, 256));
+      const xs = interpolateSincCurve(xy.xBytes, 0, 1, pts, 7);
+      const ys = interpolateSincCurve(xy.yBytes, 0, 1, pts, 7);
+      ctx.strokeStyle = traceColor;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      for (let i = 0; i < pts; i++) {
+        const px = mapXByte(xs[i] ?? 127);
+        const py = mapYByte(ys[i] ?? 127);
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+      if (xy.count <= 80) {
+        ctx.fillStyle = traceColor;
+        for (let i = 0; i < xy.count; i++) {
+          const px = mapXByte(xy.xBytes[i] ?? 127);
+          const py = mapYByte(xy.yBytes[i] ?? 127);
+          ctx.beginPath();
+          ctx.arc(px, py, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    } else {
+      const xs = viewMode === "smooth" ? smoothSamples(xy.xBytes, 3) : xy.xBytes;
+      const ys = viewMode === "smooth" ? smoothSamples(xy.yBytes, 3) : xy.yBytes;
+      ctx.save();
+      ctx.strokeStyle = traceColor;
+      ctx.lineWidth = 1.4;
+      if (xy.count > 4000) ctx.globalAlpha = 0.72;
+      ctx.beginPath();
+      for (let i = 0; i < xy.count; i++) {
+        const px = mapXByte(xs[i] ?? 127);
+        const py = mapYByte(ys[i] ?? 127);
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // Pink interactive X (horizontal voltage) and Y (vertical voltage) cursors
+  const xVDiv = swapAxes ? scale.vPerDivCh2 : scale.vPerDivCh1;
+  const xVOff = swapAxes ? scale.vOffCh2 : scale.vOffCh1;
+  const yVDiv = swapAxes ? scale.vPerDivCh1 : scale.vPerDivCh2;
+  const yVOff = swapAxes ? scale.vOffCh1 : scale.vOffCh2;
+  const xAxisName = swapAxes ? "CH2" : "CH1";
+  const yAxisName = swapAxes ? "CH1" : "CH2";
+
+  if (cursors.xEnabled) {
+    const sx1 = axisToScreen(view.x, cursors.x1);
+    const sx2 = axisToScreen(view.x, cursors.x2);
+    const x1 = rect.left + sx1 * rect.width;
+    const x2 = rect.left + sx2 * rect.width;
+    ctx.fillStyle = pal.cursorFill;
+    ctx.fillRect(Math.min(x1, x2), rect.top, Math.abs(x2 - x1), rect.height);
+
+    for (const [which, label, sx, px, unitX] of [
+      ["x1", "X1", sx1, x1, cursors.x1],
+      ["x2", "X2", sx2, x2, cursors.x2],
+    ] as const) {
+      if (sx < 0 || sx > 1) continue;
+      const active = hoveredCursor?.xWhich === which;
+      ctx.strokeStyle = active ? pal.cursorActive : pal.cursor;
+      ctx.lineWidth = active ? 2 : 1.25;
+      ctx.setLineDash(active ? [] : [6, 4]);
+      const snappedX = Math.round(px) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(snappedX, rect.top);
+      ctx.lineTo(snappedX, rect.bottom);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+      const tag = `${label} ${formatVolts(xyUnitXToVolts(unitX, xVDiv, xVOff))}`;
+      const tw = ctx.measureText(tag).width + 8;
+      const hx = Math.max(rect.left + 2, Math.min(rect.right - tw - 2, px - tw / 2));
+      ctx.fillStyle = active ? pal.cursorActive : pal.cursor;
+      ctx.beginPath();
+      ctx.roundRect(hx, rect.top + 2, tw, 15, 3);
+      ctx.fill();
+      ctx.fillStyle = pal.cursorText;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(tag, hx + tw / 2, rect.top + 10);
+    }
+  }
+
+  if (cursors.yEnabled) {
+    const sy1 = axisToScreen(view.y, cursors.y1);
+    const sy2 = axisToScreen(view.y, cursors.y2);
+    const y1 = rect.top + sy1 * rect.height;
+    const y2 = rect.top + sy2 * rect.height;
+    ctx.fillStyle = pal.cursorFill;
+    ctx.fillRect(rect.left, Math.min(y1, y2), rect.width, Math.abs(y2 - y1));
+
+    for (const [which, label, sy, py, unitY] of [
+      ["y1", "Y1", sy1, y1, cursors.y1],
+      ["y2", "Y2", sy2, y2, cursors.y2],
+    ] as const) {
+      if (sy < 0 || sy > 1) continue;
+      const active = hoveredCursor?.yWhich === which;
+      ctx.strokeStyle = active ? pal.cursorActive : pal.cursor;
+      ctx.lineWidth = active ? 2 : 1.25;
+      ctx.setLineDash(active ? [] : [6, 4]);
+      const snappedY = Math.round(py) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(rect.left, snappedY);
+      ctx.lineTo(rect.right, snappedY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+      const tag = `${label} ${formatVolts(unitYToVolts(unitY, yVDiv, yVOff))}`;
+      const tw = ctx.measureText(tag).width + 8;
+      const hy = Math.max(rect.top + 2, Math.min(rect.bottom - 17, py - 7.5));
+      ctx.fillStyle = active ? pal.cursorActive : pal.cursor;
+      ctx.beginPath();
+      ctx.roundRect(rect.left + 2, hy, tw, 15, 3);
+      ctx.fill();
+      ctx.fillStyle = pal.cursorText;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(tag, rect.left + 6, hy + 8);
+    }
+  }
+
+  ctx.restore();
+
+  // Plot border
+  ctx.strokeStyle = pal.border;
+  ctx.lineWidth = 1;
+  ctx.strokeRect(rect.left + 0.5, rect.top + 0.5, rect.width - 1, rect.height - 1);
+
+  // Axis voltage labels
+  if (showScales) {
+    const xAxisColor = swapAxes ? pal.ch2 : pal.ch1;
+    const yAxisColor = swapAxes ? pal.ch1 : pal.ch2;
+    ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+
+    // Left Y-axis ticks (CH2 by default)
+    ctx.fillStyle = yAxisColor;
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    for (let j = 0; j <= VERTICAL_DIVS; j += 2) {
+      const sy = j / VERTICAL_DIVS;
+      const unitY = axisToData(view.y, sy);
+      const v = unitYToVolts(unitY, yVDiv, yVOff);
+      ctx.fillText(formatVolts(v), rect.left - 6, rect.top + sy * rect.height);
+    }
+    ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.fillText(`Y:${yAxisName}`, rect.left - 6, Math.max(8, rect.top - 2));
+
+    // Bottom X-axis ticks (CH1 by default)
+    ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.fillStyle = xAxisColor;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    for (let i = 0; i <= VERTICAL_DIVS; i += 2) {
+      const sx = i / VERTICAL_DIVS;
+      const unitX = axisToData(view.x, sx);
+      const v = xyUnitXToVolts(unitX, xVDiv, xVOff);
+      ctx.fillText(formatVolts(v), rect.left + sx * rect.width, rect.bottom + 6);
+    }
+    ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.fillText(
+      `X: ${xAxisName} (${formatVolts(xVDiv)}/div)  ·  Y: ${yAxisName} (${formatVolts(yVDiv)}/div)`,
+      rect.left + rect.width / 2,
+      rect.bottom + 21,
+    );
+  }
+
+  // Zoom badge (top-right inside plot)
+  if (!isUnitView(view)) {
+    const parts: string[] = [];
+    if (!isUnitAxis(view.x)) parts.push(`X ×${(1 / axisSpan(view.x)).toFixed(1)}`);
+    if (!isUnitAxis(view.y)) parts.push(`Y ×${(1 / axisSpan(view.y)).toFixed(1)}`);
+    const label = parts.join("  ");
+    ctx.font = "600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    const tw = ctx.measureText(label).width;
+    const bx = rect.right - tw - 18;
+    const by = rect.top + 8;
+    ctx.fillStyle = pal.pillBg;
+    ctx.strokeStyle = pal.zoomBorder;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, tw + 12, 20, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = pal.zoomText;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, bx + 6, by + 10);
+  }
+
+  // Compact XY phase/correlation badge (bottom-left inside plot)
+  if (xy) {
+    const phasePart = Number.isFinite(xy.phaseDeg)
+      ? ` · φ ≈ ${xy.phaseDeg.toFixed(1)}° · r ${xy.correlation >= 0 ? "+" : ""}${xy.correlation.toFixed(2)}`
+      : "";
+    const label = `XY ${xy.xLabel} vs ${xy.yLabel}${phasePart}`;
+    ctx.font = "600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    const tw = ctx.measureText(label).width;
+    const bx = rect.left + 8;
+    const by = rect.bottom - 28;
+    ctx.fillStyle = pal.pillBg;
+    ctx.strokeStyle = pal.ch1;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, tw + 12, 20, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = pal.ch1;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, bx + 6, by + 10);
+  }
+
+  // Cursor delta pill (bottom-right inside plot)
+  if (cursors.xEnabled || cursors.yEnabled) {
+    const dvX = Math.abs(
+      xyUnitXToVolts(cursors.x2, xVDiv, xVOff) - xyUnitXToVolts(cursors.x1, xVDiv, xVOff),
+    );
+    const dvY = Math.abs(
+      unitYToVolts(cursors.y2, yVDiv, yVOff) - unitYToVolts(cursors.y1, yVDiv, yVOff),
+    );
+    const lines: string[] = [];
+    if (cursors.xEnabled) lines.push(`ΔX (${xAxisName}) ${formatVolts(dvX)}`);
+    if (cursors.yEnabled) lines.push(`ΔY (${yAxisName}) ${formatVolts(dvY)}`);
+    if (cursors.xEnabled && cursors.yEnabled && dvX > 1e-12) {
+      lines.push(`ΔY/ΔX ${(dvY / dvX).toPrecision(3)} V/V`);
+    }
+    ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    let maxW = 0;
+    for (const l of lines) maxW = Math.max(maxW, ctx.measureText(l).width);
+    const bw = maxW + 14;
+    const bh = lines.length * 16 + 8;
+    const bx = rect.right - bw - 8;
+    const by = rect.bottom - bh - 8;
+    ctx.fillStyle = pal.pillBg;
+    ctx.strokeStyle = pal.pillBorder;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, bw, bh, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = pal.pillText;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    lines.forEach((l, idx) => {
+      ctx.fillText(l, bx + 7, by + 5 + idx * 16);
+    });
+  }
+
+  // Empty / missing CH2 hint card
+  if (!xy) {
+    const title = !capture
+      ? "Connect a Zeeweii scope or load a dual-channel capture for XY Mode"
+      : "XY (Lissajous) Mode requires both CH1 and CH2";
+    const sub = "Switch back to Y-T mode, capture 2 channels, or load Demo: XY Lissajous in Tools";
+    ctx.font = "600 13px system-ui, -apple-system, Segoe UI, sans-serif";
+    const titleW = ctx.measureText(title).width;
+    ctx.font = "11.5px system-ui, -apple-system, Segoe UI, sans-serif";
+    const subW = ctx.measureText(sub).width;
+    const cardW = Math.min(width - 24, Math.max(titleW, subW) + 32);
+    const cardH = 58;
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+
+    ctx.fillStyle = pal.emptyBg;
+    ctx.strokeStyle = pal.emptyBorder;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(cx - cardW / 2, cy - cardH / 2, cardW, cardH, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = pal.emptyTitle;
+    ctx.font = "600 13px system-ui, -apple-system, Segoe UI, sans-serif";
+    ctx.fillText(title, cx, cy - 10, cardW - 18);
+
+    ctx.fillStyle = pal.emptySub;
+    ctx.font = "11.5px system-ui, -apple-system, Segoe UI, sans-serif";
+    ctx.fillText(sub, cx, cy + 11, cardW - 18);
+  }
+
+  return rect;
+}
+
+/**
+ * Render an LCD screenshot or waveform capture (Y-T or XY) to a crisp PNG Blob.
  */
 export async function renderCapturePngBlob(
   capture: CaptureItem,
-  opts: Omit<ScopeRenderOptions, "capture" | "view"> & { view?: PlotView },
+  opts: Omit<ScopeRenderOptions, "capture" | "view"> & {
+    view?: PlotView;
+    plotMode?: PlotMode;
+    xySwapAxes?: boolean;
+    xyData?: XyData | null;
+  },
 ): Promise<Blob> {
   const canvas = document.createElement("canvas");
   if (capture.kind === "lcd-screenshot" && capture.lcd) {
@@ -1138,6 +1603,25 @@ export async function renderCapturePngBlob(
     const img = ctx.createImageData(capture.lcd.width, capture.lcd.height);
     img.data.set(capture.lcd.rgba);
     ctx.putImageData(img, 0, 0);
+  } else if (opts.plotMode === "xy") {
+    canvas.width = 860;
+    canvas.height = 760;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("2D canvas context unavailable");
+    renderXyCanvas(ctx, 860, 760, {
+      capture,
+      scale: opts.scale,
+      xyData: opts.xyData,
+      swapAxes: opts.xySwapAxes,
+      view: opts.view ?? { x: { lo: 0, hi: 1 }, y: { lo: 0, hi: 1 } },
+      viewMode: opts.viewMode,
+      showScales: opts.showScales,
+      useVisibleSlice: opts.useVisibleSlice,
+      cursors: opts.cursors,
+      theme: opts.theme,
+      ch1Color: opts.ch1Color,
+      ch2Color: opts.ch2Color,
+    });
   } else {
     canvas.width = 1200;
     canvas.height = 600;

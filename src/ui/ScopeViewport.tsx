@@ -5,6 +5,7 @@ import {
   type ComputedMathTrace,
   type MathChannelConfig,
 } from "../dsp/math.ts";
+import type { PlotMode, XyData } from "../dsp/xy.ts";
 import { getSampleCount, type CaptureItem, type ResolvedScale } from "../model/capture.ts";
 import type { MetricKey } from "../model/metrics.ts";
 import {
@@ -22,6 +23,7 @@ import {
 import {
   computePlotRect,
   renderScopeCanvas,
+  renderXyCanvas,
   type CursorState,
   type HoveredCursor,
   type PlotRect,
@@ -34,7 +36,11 @@ import { ZoomMinimap } from "./ZoomMinimap.tsx";
 export interface ScopeViewportProps {
   capture: CaptureItem | null;
   scale: ResolvedScale;
+  plotMode: PlotMode;
+  xySwapAxes: boolean;
+  xyData: XyData | null;
   view: PlotView;
+  xyView: PlotView;
   viewMode: ViewMode;
   showCh1: boolean;
   showCh2: boolean;
@@ -52,7 +58,10 @@ export interface ScopeViewportProps {
   cursors: CursorState;
   rxBytes: number;
   statusText: string;
+  onPlotModeChange: (mode: PlotMode) => void;
+  onToggleXySwapAxes: () => void;
   onViewChange: (next: PlotView) => void;
+  onXyViewChange: (next: PlotView) => void;
   onCursorsChange: (next: CursorState) => void;
   onToggleCh1: (val: boolean) => void;
   onToggleCh2: (val: boolean) => void;
@@ -84,7 +93,11 @@ export function ScopeViewport(props: ScopeViewportProps) {
   const {
     capture,
     scale,
+    plotMode,
+    xySwapAxes,
+    xyData,
     view,
+    xyView,
     viewMode,
     showCh1,
     showCh2,
@@ -97,6 +110,9 @@ export function ScopeViewport(props: ScopeViewportProps) {
     statusText,
   } = props;
 
+  const isXy = plotMode === "xy";
+  const currentPlotView = isXy ? xyView : view;
+
   const stageRef = useRef<HTMLDivElement | null>(null);
   const scopeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const lcdCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -106,14 +122,16 @@ export function ScopeViewport(props: ScopeViewportProps) {
   const lastClickRef = useRef<{ time: number; x: number; y: number } | null>(null);
 
   // Live refs so high-frequency wheel / pointer events never read stale React closures
-  const viewRef = useRef(view);
-  viewRef.current = view;
+  const isXyRef = useRef(isXy);
+  isXyRef.current = isXy;
+  const viewRef = useRef(currentPlotView);
+  viewRef.current = currentPlotView;
   const cursorsRef = useRef(cursors);
   cursorsRef.current = cursors;
   const captureRef = useRef(capture);
   captureRef.current = capture;
-  const onViewChangeRef = useRef(props.onViewChange);
-  onViewChangeRef.current = props.onViewChange;
+  const onActiveViewChangeRef = useRef(isXy ? props.onXyViewChange : props.onViewChange);
+  onActiveViewChangeRef.current = isXy ? props.onXyViewChange : props.onViewChange;
 
   const [size, setSize] = useState({ width: 800, height: 460 });
   const [dragOver, setDragOver] = useState(false);
@@ -188,13 +206,13 @@ export function ScopeViewport(props: ScopeViewportProps) {
       const dy = normalizeWheelPx(e.deltaY, e.deltaMode);
 
       // Horizontal pan via Shift+wheel or horizontal thumbwheel (e.g. Logitech MX Master)
-      if (e.shiftKey || Math.abs(dx) > Math.abs(dy)) {
+      if (!isXyRef.current && (e.shiftKey || Math.abs(dx) > Math.abs(dy))) {
         const panPx = Math.abs(dx) > Math.abs(dy) ? dx : dy;
         const clamped = Math.max(-240, Math.min(240, panPx));
         const fracDelta = (clamped / Math.max(1, rect.width)) * axisSpan(curView.x) * 0.85;
         const nextView = { ...curView, x: panAxis(curView.x, fracDelta, X_LIMITS) };
         viewRef.current = nextView;
-        onViewChangeRef.current(nextView);
+        onActiveViewChangeRef.current(nextView);
         return;
       }
 
@@ -203,27 +221,39 @@ export function ScopeViewport(props: ScopeViewportProps) {
       // Proportional exponential zoom: 100 px notch => 1.22x; high-res 6 px ticks => ~1.012x each
       const clampedY = Math.max(-180, Math.min(180, dy));
       const factor = Math.pow(1.22, clampedY / 100);
-      const onVoltageMargin = px < rect.left || px > rect.right;
 
       let nextView: PlotView;
-      if (e.altKey || onVoltageMargin) {
-        const anchor = (py - rect.top) / Math.max(1, rect.height);
+      if (isXyRef.current) {
+        const anchorX = (px - rect.left) / Math.max(1, rect.width);
+        const anchorY = (py - rect.top) / Math.max(1, rect.height);
+        // Uniform X+Y zoom preserves true circular Lissajous aspect ratio; Shift/Alt zooms one axis
+        const zoomX = !e.altKey;
+        const zoomY = !e.shiftKey;
         nextView = {
-          ...curView,
-          y: zoomAxisAt(curView.y, anchor, factor, 8 / 200, Y_LIMITS),
+          x: zoomX ? zoomAxisAt(curView.x, anchorX, factor, 8 / 200, Y_LIMITS) : curView.x,
+          y: zoomY ? zoomAxisAt(curView.y, anchorY, factor, 8 / 200, Y_LIMITS) : curView.y,
         };
       } else {
-        const anchor = (px - rect.left) / Math.max(1, rect.width);
-        const cap = captureRef.current;
-        const totalSamples = cap ? Math.max(10, getSampleCount(cap)) : 1000;
-        const minSpan = Math.min(1, 10 / totalSamples);
-        nextView = {
-          ...curView,
-          x: zoomAxisAt(curView.x, anchor, factor, minSpan, X_LIMITS),
-        };
+        const onVoltageMargin = px < rect.left || px > rect.right;
+        if (e.altKey || onVoltageMargin) {
+          const anchor = (py - rect.top) / Math.max(1, rect.height);
+          nextView = {
+            ...curView,
+            y: zoomAxisAt(curView.y, anchor, factor, 8 / 200, Y_LIMITS),
+          };
+        } else {
+          const anchor = (px - rect.left) / Math.max(1, rect.width);
+          const cap = captureRef.current;
+          const totalSamples = cap ? Math.max(10, getSampleCount(cap)) : 1000;
+          const minSpan = Math.min(1, 10 / totalSamples);
+          nextView = {
+            ...curView,
+            x: zoomAxisAt(curView.x, anchor, factor, minSpan, X_LIMITS),
+          };
+        }
       }
       viewRef.current = nextView;
-      onViewChangeRef.current(nextView);
+      onActiveViewChangeRef.current(nextView);
     };
 
     canvas.addEventListener("wheel", handleNativeWheel, { passive: false });
@@ -277,30 +307,52 @@ export function ScopeViewport(props: ScopeViewportProps) {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    plotRectRef.current = renderScopeCanvas(ctx, size.width, size.height, {
-      capture,
-      scale,
-      view,
-      viewMode,
-      showCh1,
-      showCh2,
-      showScales,
-      showDeviceX,
-      showDeviceY,
-      useVisibleSlice,
-      cursors,
-      hoveredCursor,
-      theme: props.theme,
-      ch1Color: props.ch1Color,
-      ch2Color: props.ch2Color,
-      mathTraces: props.mathTraces,
-    });
+    if (isXy) {
+      plotRectRef.current = renderXyCanvas(ctx, size.width, size.height, {
+        capture,
+        scale,
+        xyData,
+        swapAxes: xySwapAxes,
+        view: xyView,
+        viewMode,
+        showScales,
+        useVisibleSlice,
+        cursors,
+        hoveredCursor,
+        theme: props.theme,
+        ch1Color: props.ch1Color,
+        ch2Color: props.ch2Color,
+      });
+    } else {
+      plotRectRef.current = renderScopeCanvas(ctx, size.width, size.height, {
+        capture,
+        scale,
+        view,
+        viewMode,
+        showCh1,
+        showCh2,
+        showScales,
+        showDeviceX,
+        showDeviceY,
+        useVisibleSlice,
+        cursors,
+        hoveredCursor,
+        theme: props.theme,
+        ch1Color: props.ch1Color,
+        ch2Color: props.ch2Color,
+        mathTraces: props.mathTraces,
+      });
+    }
   }, [
     isLcd,
+    isXy,
     size,
     capture,
     scale,
+    xyData,
+    xySwapAxes,
     view,
+    xyView,
     viewMode,
     showCh1,
     showCh2,
@@ -404,7 +456,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
     ) {
       lastClickRef.current = null;
       viewRef.current = UNIT_VIEW;
-      props.onViewChange(UNIT_VIEW);
+      onActiveViewChangeRef.current(UNIT_VIEW);
       if (preClickCursorsRef.current) {
         cursorsRef.current = preClickCursorsRef.current;
         props.onCursorsChange(preClickCursorsRef.current);
@@ -428,7 +480,8 @@ export function ScopeViewport(props: ScopeViewportProps) {
       const next = { ...curCursors };
       if (hit.xWhich) {
         const sx = Math.max(0, Math.min(1, (pt.x - rect.left) / rect.width));
-        next[hit.xWhich] = Math.max(0, Math.min(1, axisToData(curView.x, sx)));
+        const xLim = isXyRef.current ? Y_LIMITS : X_LIMITS;
+        next[hit.xWhich] = Math.max(xLim.lo, Math.min(xLim.hi, axisToData(curView.x, sx)));
       }
       if (hit.yWhich) {
         const sy = Math.max(0, Math.min(1, (pt.y - rect.top) / rect.height));
@@ -482,7 +535,8 @@ export function ScopeViewport(props: ScopeViewportProps) {
         const next = { ...curCursors };
         if (xWhich) {
           const sx = Math.max(0, Math.min(1, (pt.x - rect.left) / rect.width));
-          next[xWhich] = Math.max(0, Math.min(1, axisToData(curView.x, sx)));
+          const xLim = isXyRef.current ? Y_LIMITS : X_LIMITS;
+          next[xWhich] = Math.max(xLim.lo, Math.min(xLim.hi, axisToData(curView.x, sx)));
         }
         if (yWhich) {
           const sy = Math.max(0, Math.min(1, (pt.y - rect.top) / rect.height));
@@ -513,12 +567,13 @@ export function ScopeViewport(props: ScopeViewportProps) {
     if (drag.kind === "pan") {
       const dx = -((pt.x - drag.startX) / Math.max(1, rect.width)) * axisSpan(drag.startView.x);
       const dy = -((pt.y - drag.startY) / Math.max(1, rect.height)) * axisSpan(drag.startView.y);
+      const xLim = isXyRef.current ? Y_LIMITS : X_LIMITS;
       const nextView: PlotView = {
-        x: panAxis(drag.startView.x, dx, X_LIMITS),
+        x: panAxis(drag.startView.x, dx, xLim),
         y: panAxis(drag.startView.y, dy, Y_LIMITS),
       };
       viewRef.current = nextView;
-      props.onViewChange(nextView);
+      onActiveViewChangeRef.current(nextView);
       return;
     }
 
@@ -526,7 +581,8 @@ export function ScopeViewport(props: ScopeViewportProps) {
     const next = { ...cursorsRef.current };
     if (drag.xWhich) {
       const sx = Math.max(0, Math.min(1, (pt.x - rect.left) / rect.width));
-      next[drag.xWhich] = Math.max(0, Math.min(1, axisToData(curView.x, sx)));
+      const xLim = isXyRef.current ? Y_LIMITS : X_LIMITS;
+      next[drag.xWhich] = Math.max(xLim.lo, Math.min(xLim.hi, axisToData(curView.x, sx)));
     }
     if (drag.yWhich) {
       const sy = Math.max(0, Math.min(1, (pt.y - rect.top) / rect.height));
@@ -553,6 +609,8 @@ export function ScopeViewport(props: ScopeViewportProps) {
         <PinnedMetricsBar
           capture={capture}
           scale={scale}
+          plotMode={plotMode}
+          xyData={xyData}
           showCh1={showCh1}
           showCh2={showCh2}
           theme={props.theme}
@@ -563,7 +621,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
         />
       )}
 
-      {capture && !isLcd && !isUnitView(view) && (
+      {capture && !isLcd && !isXy && !isUnitView(view) && (
         <ZoomMinimap
           capture={capture}
           view={view}
@@ -816,6 +874,27 @@ export function ScopeViewport(props: ScopeViewportProps) {
             <option value="smooth">View: Smooth</option>
           </select>
 
+          <button
+            type="button"
+            className={isXy ? "primary" : ""}
+            disabled={isLcd}
+            title="Toggle XY (Lissajous) Mode — plot CH1 vs CH2 for phase-shift inspection and I–V curves"
+            onClick={() => props.onPlotModeChange(isXy ? "yt" : "xy")}
+          >
+            XY
+          </button>
+
+          {isXy && (
+            <button
+              type="button"
+              disabled={isLcd}
+              title="Swap horizontal (X) and vertical (Y) channels"
+              onClick={props.onToggleXySwapAxes}
+            >
+              X↔Y ({xySwapAxes ? "CH2/CH1" : "CH1/CH2"})
+            </button>
+          )}
+
           <label className="check-label">
             <input
               type="checkbox"
@@ -853,8 +932,8 @@ export function ScopeViewport(props: ScopeViewportProps) {
             </label>
           )}
 
-          {!isLcd && !isUnitView(view) && (
-            <button onClick={() => props.onViewChange(UNIT_VIEW)}>Reset Zoom</button>
+          {!isLcd && !isUnitView(currentPlotView) && (
+            <button onClick={() => onActiveViewChangeRef.current(UNIT_VIEW)}>Reset Zoom</button>
           )}
         </div>
         )}

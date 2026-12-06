@@ -1,5 +1,11 @@
 import { useMemo, useState } from "react";
 import { formatMathValue, type ComputedMathTrace } from "../dsp/math.ts";
+import {
+  formatPhaseRelation,
+  xyUnitXToVolts,
+  type PlotMode,
+  type XyData,
+} from "../dsp/xy.ts";
 import type { CaptureItem, ResolvedScale } from "../model/capture.ts";
 import {
   ALL_METRICS,
@@ -20,6 +26,8 @@ import { resolveMathTraceColor, type CursorState } from "../plot/scope-canvas.ts
 export interface PinnedMetricsBarProps {
   capture: CaptureItem;
   scale: ResolvedScale;
+  plotMode?: PlotMode;
+  xyData?: XyData | null;
   showCh1: boolean;
   showCh2: boolean;
   theme: "dark" | "light";
@@ -32,6 +40,8 @@ export interface PinnedMetricsBarProps {
 export function PinnedMetricsBar({
   capture,
   scale,
+  plotMode = "yt",
+  xyData = null,
   showCh1,
   showCh2,
   theme,
@@ -117,8 +127,26 @@ export function PinnedMetricsBar({
           );
         })}
 
+        {/* XY (Lissajous) phase summary tile */}
+        {plotMode === "xy" && xyData && (
+          <div className="hud-card scope">
+            <div className="hud-label">
+              XY · {xyData.xLabel} vs {xyData.yLabel}
+            </div>
+            <div className="hud-val ch1 dual">
+              φ {Number.isFinite(xyData.phaseDeg) ? `${xyData.phaseDeg.toFixed(1)}°` : "—"}
+            </div>
+            <div className="hud-sub">
+              {Number.isFinite(xyData.correlation)
+                ? `r ${xyData.correlation >= 0 ? "+" : ""}${xyData.correlation.toFixed(3)} · ${formatPhaseRelation(xyData).replace(/^[0-9.]+°\s*/, "")}`
+                : `${xyData.count.toLocaleString()} pts`}
+            </div>
+          </div>
+        )}
+
         {/* Active Math channel summary tiles */}
-        {mathTraces.map((mt) => {
+        {plotMode === "yt" &&
+          mathTraces.map((mt) => {
           const color = resolveMathTraceColor(mt.color, mt.slotIndex, theme).hex;
           const prefix = mathTraces.length === 1 ? "MATH" : mt.name;
           return (
@@ -143,13 +171,60 @@ export function PinnedMetricsBar({
         {(cursors.xEnabled || cursors.yEnabled) && (
           <div className="hud-card cursor">
             <div className="hud-label pink-dot">CURSORS</div>
-            {cursors.xEnabled && (
-              <div className="hud-val pink dual">
-                Δt {formatTime(dtS)}
-                <span className="hud-inline-sub"> ({formatFreq(cursorFreqHz)})</span>
-              </div>
+            {plotMode === "xy" ? (
+              <>
+                {cursors.xEnabled && (
+                  <div className="hud-val pink dual">
+                    ΔX{" "}
+                    {formatVolts(
+                      Math.abs(
+                        xyUnitXToVolts(
+                          cursors.x2,
+                          xyData?.xVPerDiv ?? scale.vPerDivCh1,
+                          xyData?.xVOff ?? scale.vOffCh1,
+                        ) -
+                          xyUnitXToVolts(
+                            cursors.x1,
+                            xyData?.xVPerDiv ?? scale.vPerDivCh1,
+                            xyData?.xVOff ?? scale.vOffCh1,
+                          ),
+                      ),
+                    )}
+                  </div>
+                )}
+                {cursors.yEnabled && (
+                  <div className="hud-val pink dual">
+                    ΔY{" "}
+                    {formatVolts(
+                      Math.abs(
+                        unitYToVolts(
+                          cursors.y2,
+                          xyData?.yVPerDiv ?? scale.vPerDivCh2,
+                          xyData?.yVOff ?? scale.vOffCh2,
+                        ) -
+                          unitYToVolts(
+                            cursors.y1,
+                            xyData?.yVPerDiv ?? scale.vPerDivCh2,
+                            xyData?.yVOff ?? scale.vOffCh2,
+                          ),
+                      ),
+                    )}
+                  </div>
+                )}
+              </>
+            ) : (
+              <>
+                {cursors.xEnabled && (
+                  <div className="hud-val pink dual">
+                    Δt {formatTime(dtS)}
+                    <span className="hud-inline-sub"> ({formatFreq(cursorFreqHz)})</span>
+                  </div>
+                )}
+                {cursors.yEnabled && (
+                  <div className="hud-val pink dual">ΔV1 {formatVolts(dv1)}</div>
+                )}
+              </>
             )}
-            {cursors.yEnabled && <div className="hud-val pink dual">ΔV1 {formatVolts(dv1)}</div>}
           </div>
         )}
 

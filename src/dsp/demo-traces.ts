@@ -191,3 +191,73 @@ export function createSincDemoCapture(): CaptureItem {
     lcd: null,
   };
 }
+
+/**
+ * 12,000-sample dual-channel 1 kHz quadrature/60° phase-shift Lissajous capture
+ * with subtle Gaussian noise (classic RC phase-shift network look in XY Phosphor mode).
+ */
+export function createXyLissajousDemoCapture(): CaptureItem {
+  const n = 12_000;
+  const ch1 = new Uint8Array(n);
+  const ch2 = new Uint8Array(n);
+  const rand = mulberry32(9060);
+  const cycles = 12; // 1 kHz over 12 ms (1 ms/div)
+  const phaseRad = (60 * Math.PI) / 180; // CH2 leads CH1 by 60°
+
+  for (let i = 0; i < n; i++) {
+    const theta = (2 * Math.PI * cycles * i) / n;
+    const v1 = 2.6 * Math.sin(theta) + gaussian(rand) * 0.06;
+    const v2 = 2.2 * Math.sin(theta + phaseRad) + gaussian(rand) * 0.06;
+    ch1[i] = voltsToScreenByte(v1, 1.0);
+    ch2[i] = voltsToScreenByte(v2, 1.0);
+  }
+
+  return {
+    id: makeId("demo_xy"),
+    kind: "fpga-dump",
+    title: "Demo: XY Lissajous (1 kHz · 60° Phase)",
+    createdAt: new Date().toISOString(),
+    deviceModel: "zeebench Demo",
+    rawBytes: ch1.slice(),
+    ch1: { kind: "raw", samples: ch1 },
+    ch2: { kind: "raw", samples: ch2 },
+    visibleRange: null,
+    scopeState: {
+      timebaseLabel: "1ms",
+      timebaseNsPerDiv: 1_000_000,
+      sampleRateHz: 1_000_000,
+      bufferDepth: n,
+      triggerSource: "CH1",
+      triggerMode: "Auto",
+      triggerEdge: "Rise",
+      triggerLevelV: 0,
+      triggerDelayS: 0,
+      ch1: {
+        vdivV: 1.0,
+        coupling: "DC",
+        probe: "×1",
+        probeMode: 0,
+        vOffsetV: 0,
+        zeroVoltPixels: 0,
+        measurements: null,
+      },
+      ch2: {
+        vdivV: 1.0,
+        coupling: "DC",
+        probe: "×1",
+        probeMode: 0,
+        vOffsetV: 0,
+        zeroVoltPixels: 0,
+        measurements: null,
+      },
+      cursorsXEnable: false,
+      cursorsYEnable: false,
+      cursorX1Frac: 0.25,
+      cursorX2Frac: 0.75,
+      cursorY1Frac: 0.25,
+      cursorY2Frac: 0.75,
+      activeChannel: 0,
+    },
+    lcd: null,
+  };
+}

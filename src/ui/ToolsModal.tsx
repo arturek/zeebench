@@ -42,6 +42,7 @@ export interface ToolsModalProps {
   onCancelFirmwareFlash: () => void;
   onLoadPhosphorDemo: () => void;
   onLoadSincDemo: () => void;
+  onLoadXyDemo: () => void;
 }
 
 function hex32(v: number): string {
@@ -560,7 +561,7 @@ export function ToolsModal(props: ToolsModalProps) {
               </button>
             </div>
 
-            <div className="panel-section">
+            <div className="panel-section" style={{ marginBottom: 10 }}>
               <h3>2. Windowed Sinc Interpolation (View: Sinc)</h3>
               <p className="hint-text">
                 <strong>What it does:</strong> At very fast timebases (&lt; 100 ns/div) or deep
@@ -577,6 +578,23 @@ export function ToolsModal(props: ToolsModalProps) {
               </p>
               <button className="primary" onClick={props.onLoadSincDemo}>
                 Load 48-pt Sinc Demo (switches to Sinc)
+              </button>
+            </div>
+
+            <div className="panel-section">
+              <h3>3. XY (Lissajous) Mode &amp; Phase Inspection</h3>
+              <p className="hint-text">
+                <strong>What it does:</strong> Plots <strong>CH1</strong> on the horizontal axis
+                against <strong>CH2</strong> on the vertical axis using a true square 8×8 grid,
+                computing live phase shift (φ), lead/lag direction, Pearson correlation, and X/Y
+                cursor slopes for phase-shift inspection and I–V curves.
+              </p>
+              <p className="hint-text">
+                <strong>Try it:</strong> Load the 12,000-sample 1 kHz 60° phase-shifted sine pair
+                below to inspect its Lissajous ellipse in <strong>XY + Phosphor</strong> mode.
+              </p>
+              <button className="primary" onClick={props.onLoadXyDemo}>
+                Load XY Lissajous Demo (switches to XY + Phosphor)
               </button>
             </div>
           </div>

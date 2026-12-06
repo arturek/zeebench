@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   createPhosphorDemoCapture,
   createSincDemoCapture,
+  createXyLissajousDemoCapture,
 } from "./dsp/demo-traces.ts";
 import {
   DEFAULT_MATH_CHANNELS,
@@ -11,6 +12,7 @@ import {
   normalizeMathChannel,
   type MathChannelConfig,
 } from "./dsp/math.ts";
+import { extractXyData, type PlotMode } from "./dsp/xy.ts";
 import {
   captureFromAscii,
   captureFromScreenshotPacket,
@@ -207,11 +209,17 @@ export function App() {
   const initLoggedRef = useRef(false);
 
   // Display / cursor / zoom state (view tied to capture id)
+  const [plotMode, setPlotMode] = useState<PlotMode>("yt");
+  const [xySwapAxes, setXySwapAxes] = useState(false);
   const [showCh1, setShowCh1] = useState(true);
   const [showCh2, setShowCh2] = useState(true);
   const [showDeviceX, setShowDeviceX] = useState(false);
   const [showDeviceY, setShowDeviceY] = useState(false);
   const [viewState, setViewState] = useState<{ captureId: string | null; view: PlotView }>({
+    captureId: null,
+    view: UNIT_VIEW,
+  });
+  const [xyViewState, setXyViewState] = useState<{ captureId: string | null; view: PlotView }>({
     captureId: null,
     view: UNIT_VIEW,
   });
@@ -285,10 +293,20 @@ export function App() {
 
   const activeView =
     activeCapture && viewState.captureId === activeCapture.id ? viewState.view : UNIT_VIEW;
+  const activeXyView =
+    activeCapture && xyViewState.captureId === activeCapture.id ? xyViewState.view : UNIT_VIEW;
 
   const resolvedScale = useMemo(
     () => resolveCaptureScale(activeCapture, settings.manualScale),
     [activeCapture, settings.manualScale],
+  );
+
+  const xyData = useMemo(
+    () =>
+      plotMode === "xy"
+        ? extractXyData(activeCapture, resolvedScale, settings.useVisibleSlice, xySwapAxes)
+        : null,
+    [plotMode, activeCapture, resolvedScale, settings.useVisibleSlice, xySwapAxes],
   );
 
   const mathTraces = useMemo(
@@ -1043,6 +1061,10 @@ export function App() {
     if (!activeCapture) throw new Error("No active capture");
     return renderCapturePngBlob(activeCapture, {
       scale: resolvedScale,
+      plotMode,
+      xySwapAxes,
+      xyData,
+      view: plotMode === "xy" ? activeXyView : activeView,
       viewMode: settings.viewMode,
       showCh1,
       showCh2,
@@ -1235,6 +1257,7 @@ export function App() {
   const handleLoadPhosphorDemo = (): void => {
     const item = createPhosphorDemoCapture();
     addCapture(item, false);
+    setPlotMode("yt");
     setSettings((s) => ({ ...s, viewMode: "phosphor" }));
     setToolsTab(null);
     setStatusText("Loaded 60k Phosphor demo (try toggling Line vs Phosphor)");
@@ -1244,10 +1267,22 @@ export function App() {
   const handleLoadSincDemo = (): void => {
     const item = createSincDemoCapture();
     addCapture(item, false);
+    setPlotMode("yt");
     setSettings((s) => ({ ...s, viewMode: "sinc" }));
     setToolsTab(null);
     setStatusText("Loaded 48-pt Sinc demo (try toggling Line vs Sinc)");
     appendLog("Loaded 48-sample 50 ns/div Sinc demo trace.", "ok");
+  };
+
+  const handleLoadXyDemo = (): void => {
+    const item = createXyLissajousDemoCapture();
+    addCapture(item, false);
+    setPlotMode("xy");
+    setXySwapAxes(false);
+    setSettings((s) => ({ ...s, viewMode: "phosphor" }));
+    setToolsTab(null);
+    setStatusText("Loaded XY Lissajous demo (1 kHz · 60° phase shift)");
+    appendLog("Loaded 12k 60° phase-shift XY Lissajous demo trace.", "ok");
   };
 
   const handleTogglePinnedMetric = useCallback((key: MetricKey) => {
@@ -1335,7 +1370,11 @@ export function App() {
           <ScopeViewport
             capture={activeCapture}
             scale={resolvedScale}
+            plotMode={plotMode}
+            xySwapAxes={xySwapAxes}
+            xyData={xyData}
             view={activeView}
+            xyView={activeXyView}
             viewMode={settings.viewMode}
             showCh1={showCh1}
             showCh2={showCh2}
@@ -1353,8 +1392,13 @@ export function App() {
             cursors={cursors}
             rxBytes={rxBytes}
             statusText={statusText}
+            onPlotModeChange={setPlotMode}
+            onToggleXySwapAxes={() => setXySwapAxes((v) => !v)}
             onViewChange={(view) =>
               setViewState({ captureId: activeCapture?.id ?? null, view })
+            }
+            onXyViewChange={(view) =>
+              setXyViewState({ captureId: activeCapture?.id ?? null, view })
             }
             onCursorsChange={setCursors}
             onToggleCh1={setShowCh1}
@@ -1387,6 +1431,9 @@ export function App() {
             capture={activeCapture}
             scale={resolvedScale}
             manualScale={settings.manualScale}
+            plotMode={plotMode}
+            xySwapAxes={xySwapAxes}
+            xyData={xyData}
             useVisibleSlice={settings.useVisibleSlice}
             theme={effectiveTheme}
             mathChannels={mathChannels}
@@ -1395,6 +1442,7 @@ export function App() {
             pinnedMetrics={settings.pinnedMetrics ?? DEFAULT_PINNED_METRICS}
             onTogglePinnedMetric={handleTogglePinnedMetric}
             onManualScaleChange={(manualScale) => setSettings((s) => ({ ...s, manualScale }))}
+            onToggleXySwapAxes={() => setXySwapAxes((v) => !v)}
             onUpdateMathChannel={handleUpdateMathChannel}
             onAddMathChannel={handleAddMathChannel}
             onRemoveMathChannel={handleRemoveMathChannel}
@@ -1490,6 +1538,7 @@ export function App() {
           onCancelFirmwareFlash={handleCancelFirmwareFlash}
           onLoadPhosphorDemo={handleLoadPhosphorDemo}
           onLoadSincDemo={handleLoadSincDemo}
+          onLoadXyDemo={handleLoadXyDemo}
         />
       )}
     </div>

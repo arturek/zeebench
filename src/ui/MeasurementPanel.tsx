@@ -15,6 +15,12 @@ import {
   type MathScaleMode,
 } from "../dsp/math.ts";
 import {
+  formatPhaseRelation,
+  xyUnitXToVolts,
+  type PlotMode,
+  type XyData,
+} from "../dsp/xy.ts";
+import {
   computeChannelStats,
   getSampleCount,
   sampleChannelAtUnitX,
@@ -42,6 +48,9 @@ export interface MeasurementPanelProps {
   capture: CaptureItem | null;
   scale: ResolvedScale;
   manualScale: ManualScale;
+  plotMode: PlotMode;
+  xySwapAxes: boolean;
+  xyData: XyData | null;
   useVisibleSlice: boolean;
   theme: "dark" | "light";
   mathChannels: readonly MathChannelConfig[];
@@ -50,6 +59,7 @@ export interface MeasurementPanelProps {
   pinnedMetrics: readonly MetricKey[];
   onTogglePinnedMetric: (key: MetricKey) => void;
   onManualScaleChange: (next: ManualScale) => void;
+  onToggleXySwapAxes: () => void;
   onUpdateMathChannel: (id: string, next: MathChannelConfig) => void;
   onAddMathChannel: () => void;
   onRemoveMathChannel: (id: string) => void;
@@ -60,6 +70,9 @@ export function MeasurementPanel({
   capture,
   scale,
   manualScale,
+  plotMode,
+  xySwapAxes,
+  xyData,
   useVisibleSlice,
   theme,
   mathChannels,
@@ -68,6 +81,7 @@ export function MeasurementPanel({
   pinnedMetrics,
   onTogglePinnedMetric,
   onManualScaleChange,
+  onToggleXySwapAxes,
   onUpdateMathChannel,
   onAddMathChannel,
   onRemoveMathChannel,
@@ -132,6 +146,20 @@ export function MeasurementPanel({
   const y1Ch2 = unitYToVolts(cursors.y1, scale.vPerDivCh2, scale.vOffCh2);
   const y2Ch2 = unitYToVolts(cursors.y2, scale.vPerDivCh2, scale.vOffCh2);
   const dvCh2 = Math.abs(y2Ch2 - y1Ch2);
+
+  const isXy = plotMode === "xy";
+  const xyXVDiv = xySwapAxes ? scale.vPerDivCh2 : scale.vPerDivCh1;
+  const xyXVOff = xySwapAxes ? scale.vOffCh2 : scale.vOffCh1;
+  const xyYVDiv = xySwapAxes ? scale.vPerDivCh1 : scale.vPerDivCh2;
+  const xyYVOff = xySwapAxes ? scale.vOffCh1 : scale.vOffCh2;
+  const xyX1V = xyUnitXToVolts(cursors.x1, xyXVDiv, xyXVOff);
+  const xyX2V = xyUnitXToVolts(cursors.x2, xyXVDiv, xyXVOff);
+  const xyDvX = Math.abs(xyX2V - xyX1V);
+  const xyY1V = unitYToVolts(cursors.y1, xyYVDiv, xyYVOff);
+  const xyY2V = unitYToVolts(cursors.y2, xyYVDiv, xyYVOff);
+  const xyDvY = Math.abs(xyY2V - xyY1V);
+  const xyXName = xySwapAxes ? "CH2" : "CH1";
+  const xyYName = xySwapAxes ? "CH1" : "CH2";
 
   const traceById = new Map<string, ComputedMathTrace>(mathTraces.map((t) => [t.id, t]));
 
@@ -221,7 +249,62 @@ export function MeasurementPanel({
         </div>
       </section>
 
+      {/* XY (Lissajous) Analysis */}
+      {isXy && (
+        <section className="panel-section">
+          <h3>
+            <span className="ch1-dot">XY (Lissajous)</span>
+            <button type="button" className="math-add-btn" onClick={onToggleXySwapAxes}>
+              Swap X↔Y
+            </button>
+          </h3>
+          {xyData ? (
+            <div className="readout-list">
+              <div className="readout-row">
+                <span className="k">Axes (X / Y)</span>
+                <span>
+                  <span className={xySwapAxes ? "ch2-dot" : "ch1-dot"}>{xyData.xLabel}</span>
+                  {" vs "}
+                  <span className={xySwapAxes ? "ch1-dot" : "ch2-dot"}>{xyData.yLabel}</span>
+                </span>
+              </div>
+              <div className="readout-row">
+                <span className="k">Phase shift</span>
+                <span>{formatPhaseRelation(xyData)}</span>
+              </div>
+              <div className="readout-row">
+                <span className="k">Correlation r</span>
+                <span>
+                  {Number.isFinite(xyData.correlation)
+                    ? `${xyData.correlation >= 0 ? "+" : ""}${xyData.correlation.toFixed(4)}`
+                    : "—"}
+                </span>
+              </div>
+              <div className="readout-row">
+                <span className="k">X ({xyData.xLabel}) span</span>
+                <span>
+                  {formatVolts(xyData.xMinV)}..{formatVolts(xyData.xMaxV)}
+                </span>
+              </div>
+              <div className="readout-row">
+                <span className="k">Y ({xyData.yLabel}) span</span>
+                <span>
+                  {formatVolts(xyData.yMinV)}..{formatVolts(xyData.yMaxV)}
+                </span>
+              </div>
+              <div className="readout-row">
+                <span className="k">Samples</span>
+                <span>{xyData.count.toLocaleString()} pts</span>
+              </div>
+            </div>
+          ) : (
+            <div className="meta-note">Requires both CH1 and CH2 to plot an XY Lissajous figure.</div>
+          )}
+        </section>
+      )}
+
       {/* Software Math Channels */}
+      {!isXy && (
       <section className="panel-section">
         <h3>
           <span className="math-dot">
@@ -486,6 +569,7 @@ export function MeasurementPanel({
           })}
         </div>
       </section>
+      )}
 
       {/* Interactive Measurement Cursors */}
       <section className="panel-section">
@@ -500,7 +584,7 @@ export function MeasurementPanel({
             checked={cursors.xEnabled}
             onChange={(e) => onCursorsChange({ ...cursors, xEnabled: e.target.checked })}
           />
-          Cursor X (Time)
+          {isXy ? `Cursor X (${xyXName} Voltage)` : "Cursor X (Time)"}
         </label>
         <DualRangeSlider
           lo={Math.min(cursors.x1, cursors.x2)}
@@ -510,53 +594,70 @@ export function MeasurementPanel({
         />
         {cursors.xEnabled && (
           <div className="readout-list" style={{ marginBottom: 8 }}>
-            <div className="readout-row">
-              <span className="k">X1 / X2</span>
-              <span>
-                {formatTime(t1S)} / {formatTime(t2S)}
-              </span>
-            </div>
-            <div className="readout-row">
-              <span className="k">Δt</span>
-              <span>
-                {formatTime(dtS)} ({formatFreq(cursorFreqHz)})
-              </span>
-            </div>
-            {ch1AtX1 && ch1AtX2 && (
-              <div className="readout-row">
-                <span className="ch1-dot">CH1 @ X</span>
-                <span>
-                  {formatVolts(ch1AtX1.volts)} → {formatVolts(ch1AtX2.volts)} (Δ{" "}
-                  {formatVolts(ch1AtX2.volts - ch1AtX1.volts)})
-                </span>
-              </div>
-            )}
-            {ch2AtX1 && ch2AtX2 && (
-              <div className="readout-row">
-                <span className="ch2-dot">CH2 @ X</span>
-                <span>
-                  {formatVolts(ch2AtX1.volts)} → {formatVolts(ch2AtX2.volts)} (Δ{" "}
-                  {formatVolts(ch2AtX2.volts - ch2AtX1.volts)})
-                </span>
-              </div>
-            )}
-            {mathTraces.map((mt) => {
-              const p1 = sampleMathAtUnitX(mt, cursors.x1);
-              const p2 = sampleMathAtUnitX(mt, cursors.x2);
-              if (!p1 || !p2) return null;
-              const color = resolveMathTraceColor(mt.color, mt.slotIndex, theme).hex;
-              return (
-                <div key={mt.id} className="readout-row">
-                  <span className="math-dot" style={{ color }}>
-                    {mt.name} @ X
-                  </span>
+            {isXy ? (
+              <>
+                <div className="readout-row">
+                  <span className={xySwapAxes ? "ch2-dot" : "ch1-dot"}>X1 / X2</span>
                   <span>
-                    {formatMathValue(p1.value, mt.unit)} → {formatMathValue(p2.value, mt.unit)} (Δ{" "}
-                    {formatMathValue(p2.value - p1.value, mt.unit)})
+                    {formatVolts(xyX1V)} / {formatVolts(xyX2V)}
                   </span>
                 </div>
-              );
-            })}
+                <div className="readout-row">
+                  <span className="k">ΔX ({xyXName})</span>
+                  <span>{formatVolts(xyDvX)}</span>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="readout-row">
+                  <span className="k">X1 / X2</span>
+                  <span>
+                    {formatTime(t1S)} / {formatTime(t2S)}
+                  </span>
+                </div>
+                <div className="readout-row">
+                  <span className="k">Δt</span>
+                  <span>
+                    {formatTime(dtS)} ({formatFreq(cursorFreqHz)})
+                  </span>
+                </div>
+                {ch1AtX1 && ch1AtX2 && (
+                  <div className="readout-row">
+                    <span className="ch1-dot">CH1 @ X</span>
+                    <span>
+                      {formatVolts(ch1AtX1.volts)} → {formatVolts(ch1AtX2.volts)} (Δ{" "}
+                      {formatVolts(ch1AtX2.volts - ch1AtX1.volts)})
+                    </span>
+                  </div>
+                )}
+                {ch2AtX1 && ch2AtX2 && (
+                  <div className="readout-row">
+                    <span className="ch2-dot">CH2 @ X</span>
+                    <span>
+                      {formatVolts(ch2AtX1.volts)} → {formatVolts(ch2AtX2.volts)} (Δ{" "}
+                      {formatVolts(ch2AtX2.volts - ch2AtX1.volts)})
+                    </span>
+                  </div>
+                )}
+                {mathTraces.map((mt) => {
+                  const p1 = sampleMathAtUnitX(mt, cursors.x1);
+                  const p2 = sampleMathAtUnitX(mt, cursors.x2);
+                  if (!p1 || !p2) return null;
+                  const color = resolveMathTraceColor(mt.color, mt.slotIndex, theme).hex;
+                  return (
+                    <div key={mt.id} className="readout-row">
+                      <span className="math-dot" style={{ color }}>
+                        {mt.name} @ X
+                      </span>
+                      <span>
+                        {formatMathValue(p1.value, mt.unit)} → {formatMathValue(p2.value, mt.unit)}{" "}
+                        (Δ {formatMathValue(p2.value - p1.value, mt.unit)})
+                      </span>
+                    </div>
+                  );
+                })}
+              </>
+            )}
           </div>
         )}
 
@@ -566,7 +667,7 @@ export function MeasurementPanel({
             checked={cursors.yEnabled}
             onChange={(e) => onCursorsChange({ ...cursors, yEnabled: e.target.checked })}
           />
-          Cursor Y (Voltage)
+          {isXy ? `Cursor Y (${xyYName} Voltage)` : "Cursor Y (Voltage)"}
         </label>
         <DualRangeSlider
           lo={Math.min(cursors.y1, cursors.y2)}
@@ -576,37 +677,60 @@ export function MeasurementPanel({
         />
         {cursors.yEnabled && (
           <div className="readout-list">
-            <div className="readout-row">
-              <span className="ch1-dot">CH1 ΔV</span>
-              <span>
-                {formatVolts(dvCh1)} ({formatVolts(y1Ch1)} / {formatVolts(y2Ch1)})
-              </span>
-            </div>
-            {capture?.ch2 && (
-              <div className="readout-row">
-                <span className="ch2-dot">CH2 ΔV</span>
-                <span>
-                  {formatVolts(dvCh2)} ({formatVolts(y1Ch2)} / {formatVolts(y2Ch2)})
-                </span>
-              </div>
-            )}
-            {mathTraces.map((mt) => {
-              const y1M = unitYToMathValue(cursors.y1, mt.scalePerDiv, mt.offset);
-              const y2M = unitYToMathValue(cursors.y2, mt.scalePerDiv, mt.offset);
-              const dvM = Math.abs(y2M - y1M);
-              const color = resolveMathTraceColor(mt.color, mt.slotIndex, theme).hex;
-              return (
-                <div key={mt.id} className="readout-row">
-                  <span className="math-dot" style={{ color }}>
-                    {mt.name} Δ
-                  </span>
+            {isXy ? (
+              <>
+                <div className="readout-row">
+                  <span className={xySwapAxes ? "ch1-dot" : "ch2-dot"}>Y1 / Y2</span>
                   <span>
-                    {formatMathValue(dvM, mt.unit)} ({formatMathValue(y1M, mt.unit)} /{" "}
-                    {formatMathValue(y2M, mt.unit)})
+                    {formatVolts(xyY1V)} / {formatVolts(xyY2V)}
                   </span>
                 </div>
-              );
-            })}
+                <div className="readout-row">
+                  <span className="k">ΔY ({xyYName})</span>
+                  <span>{formatVolts(xyDvY)}</span>
+                </div>
+                {cursors.xEnabled && xyDvX > 1e-12 && (
+                  <div className="readout-row">
+                    <span className="k">Slope ΔY/ΔX</span>
+                    <span>{(xyDvY / xyDvX).toPrecision(4)} V/V</span>
+                  </div>
+                )}
+              </>
+            ) : (
+              <>
+                <div className="readout-row">
+                  <span className="ch1-dot">CH1 ΔV</span>
+                  <span>
+                    {formatVolts(dvCh1)} ({formatVolts(y1Ch1)} / {formatVolts(y2Ch1)})
+                  </span>
+                </div>
+                {capture?.ch2 && (
+                  <div className="readout-row">
+                    <span className="ch2-dot">CH2 ΔV</span>
+                    <span>
+                      {formatVolts(dvCh2)} ({formatVolts(y1Ch2)} / {formatVolts(y2Ch2)})
+                    </span>
+                  </div>
+                )}
+                {mathTraces.map((mt) => {
+                  const y1M = unitYToMathValue(cursors.y1, mt.scalePerDiv, mt.offset);
+                  const y2M = unitYToMathValue(cursors.y2, mt.scalePerDiv, mt.offset);
+                  const dvM = Math.abs(y2M - y1M);
+                  const color = resolveMathTraceColor(mt.color, mt.slotIndex, theme).hex;
+                  return (
+                    <div key={mt.id} className="readout-row">
+                      <span className="math-dot" style={{ color }}>
+                        {mt.name} Δ
+                      </span>
+                      <span>
+                        {formatMathValue(dvM, mt.unit)} ({formatMathValue(y1M, mt.unit)} /{" "}
+                        {formatMathValue(y2M, mt.unit)})
+                      </span>
+                    </div>
+                  );
+                })}
+              </>
+            )}
           </div>
         )}
       </section>
