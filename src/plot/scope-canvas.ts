@@ -75,6 +75,28 @@ import {
 export type ViewMode = "line" | "dot" | "smooth" | "sinc" | "phosphor";
 export type EnvelopeStyle = "band" | "outline" | "mid" | "bars";
 
+export const CANVAS_FONT_SCALE_MIN = 0.85;
+export const CANVAS_FONT_SCALE_MAX = 1.6;
+export const CANVAS_FONT_SCALE_OPTIONS = [0.85, 1.0, 1.15, 1.3, 1.5] as const;
+
+export function normalizeCanvasFontScale(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return 1;
+  return Math.max(CANVAS_FONT_SCALE_MIN, Math.min(CANVAS_FONT_SCALE_MAX, value));
+}
+
+const MONO_FONT_FAMILY = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+const SANS_FONT_FAMILY = "system-ui, -apple-system, Segoe UI, sans-serif";
+
+function monoFont(basePx: number, scale: number, weight?: number): string {
+  const px = +(basePx * scale).toFixed(1);
+  return weight ? `${weight} ${px}px ${MONO_FONT_FAMILY}` : `${px}px ${MONO_FONT_FAMILY}`;
+}
+
+function sansFont(basePx: number, scale: number, weight?: number): string {
+  const px = +(basePx * scale).toFixed(1);
+  return weight ? `${weight} ${px}px ${SANS_FONT_FAMILY}` : `${px}px ${SANS_FONT_FAMILY}`;
+}
+
 export interface CursorState {
   xEnabled: boolean;
   yEnabled: boolean;
@@ -118,6 +140,7 @@ export interface ScopeRenderOptions {
   mathColor?: string | null;
   mathTraces?: readonly ComputedMathTrace[];
   protocolResult?: ProtocolDecodeResult | null;
+  fontScale?: number;
   suppressEmptyHint?: boolean;
 }
 
@@ -299,11 +322,17 @@ export function resolveMathTraceColor(
   return { hex: defHex, rgb: defRgb };
 }
 
-export function computePlotRect(width: number, height: number, showScales: boolean): PlotRect {
-  const left = showScales ? 64 : 16;
-  const rightPad = showScales ? 58 : 16;
-  const top = 16;
-  const bottomPad = showScales ? 28 : 16;
+export function computePlotRect(
+  width: number,
+  height: number,
+  showScales: boolean,
+  fontScale = 1,
+): PlotRect {
+  const s = normalizeCanvasFontScale(fontScale);
+  const left = showScales ? Math.round(64 * s) : 16;
+  const rightPad = showScales ? Math.round(58 * s) : 16;
+  const top = Math.max(16, Math.round(14 * s));
+  const bottomPad = showScales ? Math.round(28 * s) : 16;
   const w = Math.max(40, width - left - rightPad);
   const h = Math.max(40, height - top - bottomPad);
   return {
@@ -320,11 +349,17 @@ export function computePlotRect(width: number, height: number, showScales: boole
  * Compute a centered square 8×8 PlotRect for XY (Lissajous) mode so a 90° phase shift
  * renders as a geometrically true circle rather than a stretched ellipse.
  */
-export function computeXyPlotRect(width: number, height: number, showScales: boolean): PlotRect {
-  const leftPad = showScales ? 68 : 16;
-  const rightPad = showScales ? 24 : 16;
-  const topPad = 16;
-  const bottomPad = showScales ? 40 : 16;
+export function computeXyPlotRect(
+  width: number,
+  height: number,
+  showScales: boolean,
+  fontScale = 1,
+): PlotRect {
+  const s = normalizeCanvasFontScale(fontScale);
+  const leftPad = showScales ? Math.round(68 * s) : 16;
+  const rightPad = showScales ? Math.round(24 * s) : 16;
+  const topPad = Math.max(16, Math.round(16 * s));
+  const bottomPad = showScales ? Math.round(40 * s) : 16;
   const availW = Math.max(40, width - leftPad - rightPad);
   const availH = Math.max(40, height - topPad - bottomPad);
   const side = Math.min(availW, availH);
@@ -344,11 +379,17 @@ export function computeXyPlotRect(width: number, height: number, showScales: boo
  * Compute a wide PlotRect for FFT Spectrum Analyzer mode (left margin for dBV/dBm/Vrms labels,
  * bottom margin for frequency ticks and axis summary).
  */
-export function computeFftPlotRect(width: number, height: number, showScales: boolean): PlotRect {
-  const left = showScales ? 68 : 16;
-  const rightPad = showScales ? 20 : 16;
-  const top = 16;
-  const bottomPad = showScales ? 36 : 16;
+export function computeFftPlotRect(
+  width: number,
+  height: number,
+  showScales: boolean,
+  fontScale = 1,
+): PlotRect {
+  const s = normalizeCanvasFontScale(fontScale);
+  const left = showScales ? Math.round(68 * s) : 16;
+  const rightPad = showScales ? Math.round(20 * s) : 16;
+  const top = Math.max(16, Math.round(16 * s));
+  const bottomPad = showScales ? Math.round(36 * s) : 16;
   const w = Math.max(40, width - left - rightPad);
   const h = Math.max(40, height - top - bottomPad);
   return {
@@ -779,6 +820,7 @@ function drawProtocolOverlay(
   theme: "dark" | "light",
   ch1Color: string,
   ch2Color: string,
+  fontScale: number,
 ): void {
   // Subtle dotted threshold reference line(s)
   const drawThresholdLine = (thrV: number | null, visible: boolean, vDiv: number, vOff: number, color: string) => {
@@ -805,12 +847,12 @@ function drawProtocolOverlay(
   if (result.items.length === 0) return;
 
   // Hexagonal logic-analyzer packet bubble lane near top of plot (below X1/X2 cursor pills)
-  const laneTop = rect.top + 22;
-  const laneH = 20;
+  const laneTop = rect.top + Math.round(22 * fontScale);
+  const laneH = Math.round(20 * fontScale);
   const laneMidY = laneTop + laneH / 2;
 
   ctx.save();
-  ctx.font = "600 10.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+  ctx.font = monoFont(10.5, fontScale, 600);
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
 
@@ -881,9 +923,10 @@ export function renderScopeCanvas(
   const { capture, scale, view, viewMode, showCh1, showCh2, showScales } = opts;
   const envelopeStyle = opts.envelopeStyle ?? "band";
   const theme = opts.theme ?? "dark";
+  const fs = normalizeCanvasFontScale(opts.fontScale);
   const mathTraces = opts.mathTraces ?? [];
   const pal = getScopePalette(theme, opts.ch1Color, opts.ch2Color, opts.mathColor);
-  const rect = computePlotRect(width, height, showScales);
+  const rect = computePlotRect(width, height, showScales, fs);
 
   // Outer background
   ctx.fillStyle = pal.outerBg;
@@ -1001,6 +1044,7 @@ export function renderScopeCanvas(
       theme,
       pal.ch1,
       pal.ch2,
+      fs,
     );
   }
 
@@ -1010,7 +1054,7 @@ export function renderScopeCanvas(
     ctx.strokeStyle = pal.deviceCursor;
     ctx.fillStyle = pal.deviceCursor;
     ctx.lineWidth = 1;
-    ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.font = monoFont(11, fs);
 
     if (opts.showDeviceX && st.cursorsXEnable) {
       ctx.setLineDash([3, 3]);
@@ -1072,18 +1116,19 @@ export function renderScopeCanvas(
       ctx.setLineDash([]);
 
       // Top grab handle pill
-      ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+      ctx.font = monoFont(10, fs, 600);
       const tag = `${label} ${formatTime(unitX * totalTimeS)}`;
-      const tw = ctx.measureText(tag).width + 8;
+      const pillH = Math.round(15 * fs);
+      const tw = ctx.measureText(tag).width + Math.round(8 * fs);
       const hx = Math.max(rect.left + 2, Math.min(rect.right - tw - 2, px - tw / 2));
       ctx.fillStyle = active ? pal.cursorActive : pal.cursor;
       ctx.beginPath();
-      ctx.roundRect(hx, rect.top + 2, tw, 15, 3);
+      ctx.roundRect(hx, rect.top + 2, tw, pillH, 3);
       ctx.fill();
       ctx.fillStyle = pal.cursorText;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(tag, hx + tw / 2, rect.top + 10);
+      ctx.fillText(tag, hx + tw / 2, rect.top + 2 + pillH / 2 + 0.5);
 
       // Trace intersection markers on CH1 / CH2
       if (capture) {
@@ -1154,19 +1199,20 @@ export function renderScopeCanvas(
       ctx.setLineDash([]);
 
       // Left grab handle pill
-      ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+      ctx.font = monoFont(10, fs, 600);
       const v1 = unitYToVolts(unitY, scale.vPerDivCh1, scale.vOffCh1);
       const tag = `${label} ${formatVolts(v1)}`;
-      const tw = ctx.measureText(tag).width + 8;
-      const hy = Math.max(rect.top + 2, Math.min(rect.bottom - 17, py - 7.5));
+      const pillH = Math.round(15 * fs);
+      const tw = ctx.measureText(tag).width + Math.round(8 * fs);
+      const hy = Math.max(rect.top + 2, Math.min(rect.bottom - pillH - 2, py - pillH / 2));
       ctx.fillStyle = active ? pal.cursorActive : pal.cursor;
       ctx.beginPath();
-      ctx.roundRect(rect.left + 2, hy, tw, 15, 3);
+      ctx.roundRect(rect.left + 2, hy, tw, pillH, 3);
       ctx.fill();
       ctx.fillStyle = pal.cursorText;
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
-      ctx.fillText(tag, rect.left + 6, hy + 8);
+      ctx.fillText(tag, rect.left + 6, hy + pillH / 2 + 0.5);
     }
   }
 
@@ -1199,7 +1245,7 @@ export function renderScopeCanvas(
 
   // Optional axis scales
   if (showScales) {
-    ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.font = monoFont(11, fs);
     ctx.textBaseline = "middle";
 
     // CH1 Voltage labels (left)
@@ -1255,7 +1301,8 @@ export function renderScopeCanvas(
     if (!isUnitAxis(view.x)) parts.push(`X ×${(1 / axisSpan(view.x)).toFixed(1)}`);
     if (!isUnitAxis(view.y)) parts.push(`Y ×${(1 / axisSpan(view.y)).toFixed(1)}`);
     const label = parts.join("  ");
-    ctx.font = "600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.font = monoFont(11, fs, 600);
+    const badgeH = Math.round(20 * fs);
     const tw = ctx.measureText(label).width;
     const bx = rect.right - tw - 18;
     const by = rect.top + 8;
@@ -1263,21 +1310,22 @@ export function renderScopeCanvas(
     ctx.strokeStyle = pal.zoomBorder;
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.roundRect(bx, by, tw + 12, 20, 4);
+    ctx.roundRect(bx, by, tw + 12, badgeH, 4);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = pal.zoomText;
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    ctx.fillText(label, bx + 6, by + 10);
+    ctx.fillText(label, bx + 6, by + badgeH / 2);
   }
 
   // Math channel legend & vertical scale badges (stacked bottom-left inside plot)
   if (mathTraces.length > 0) {
-    ctx.font = "600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.font = monoFont(11, fs, 600);
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    const rowStep = 23;
+    const badgeH = Math.round(20 * fs);
+    const rowStep = badgeH + 3;
     for (let idx = 0; idx < mathTraces.length; idx++) {
       const mt = mathTraces[idx]!;
       const mc = resolveMathTraceColor(mt.color, mt.slotIndex, theme);
@@ -1291,16 +1339,16 @@ export function renderScopeCanvas(
       const label = `${prefix} ${mt.label} · ${scaleTag}${syncTag}${offTag}`;
       const tw = ctx.measureText(label).width;
       const bx = rect.left + 8;
-      const by = rect.bottom - 28 - (mathTraces.length - 1 - idx) * rowStep;
+      const by = rect.bottom - (badgeH + 8) - (mathTraces.length - 1 - idx) * rowStep;
       ctx.fillStyle = pal.pillBg;
       ctx.strokeStyle = mc.hex;
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.roundRect(bx, by, tw + 12, 20, 4);
+      ctx.roundRect(bx, by, tw + 12, badgeH, 4);
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = mc.hex;
-      ctx.fillText(label, bx + 6, by + 10);
+      ctx.fillText(label, bx + 6, by + badgeH / 2);
     }
   }
 
@@ -1363,11 +1411,12 @@ export function renderScopeCanvas(
       }
       lines.push(yText);
     }
-    ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.font = monoFont(11, fs);
+    const lineH = Math.round(16 * fs);
     let maxW = 0;
     for (const l of lines) maxW = Math.max(maxW, ctx.measureText(l).width);
     const bw = maxW + 14;
-    const bh = lines.length * 16 + 8;
+    const bh = lines.length * lineH + 8;
     const bx = rect.right - bw - 8;
     const by = rect.bottom - bh - 8;
     ctx.fillStyle = pal.pillBg;
@@ -1380,7 +1429,7 @@ export function renderScopeCanvas(
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
     lines.forEach((l, idx) => {
-      ctx.fillText(l, bx + 7, by + 5 + idx * 16);
+      ctx.fillText(l, bx + 7, by + 5 + idx * lineH);
     });
   }
 
@@ -1388,13 +1437,13 @@ export function renderScopeCanvas(
   if (!opts.suppressEmptyHint && (!capture || getSampleCount(capture) === 0)) {
     const title = "Connect a Zeeweii scope via WebUSB or drop a capture file here";
     const sub = "Supports .zwcap · .bin · .txt · .zwshot · .zwdump · .zwflsh · .fls  —  try Demo Traces or ? UI Tour";
-    ctx.font = "600 14px system-ui, -apple-system, Segoe UI, sans-serif";
+    ctx.font = sansFont(14, fs, 600);
     const titleW = ctx.measureText(title).width;
-    ctx.font = "12px system-ui, -apple-system, Segoe UI, sans-serif";
+    ctx.font = sansFont(12, fs);
     const subW = ctx.measureText(sub).width;
 
     const cardW = Math.min(rect.width - 24, Math.max(titleW, subW) + 36);
-    const cardH = 62;
+    const cardH = Math.round(62 * fs);
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
 
@@ -1409,12 +1458,12 @@ export function renderScopeCanvas(
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillStyle = pal.emptyTitle;
-    ctx.font = "600 14px system-ui, -apple-system, Segoe UI, sans-serif";
-    ctx.fillText(title, cx, cy - 10, cardW - 20);
+    ctx.font = sansFont(14, fs, 600);
+    ctx.fillText(title, cx, cy - Math.round(10 * fs), cardW - 20);
 
     ctx.fillStyle = pal.emptySub;
-    ctx.font = "12px system-ui, -apple-system, Segoe UI, sans-serif";
-    ctx.fillText(sub, cx, cy + 12, cardW - 20);
+    ctx.font = sansFont(12, fs);
+    ctx.fillText(sub, cx, cy + Math.round(12 * fs), cardW - 20);
   }
 
   return rect;
@@ -1434,6 +1483,7 @@ export interface XyRenderOptions {
   theme?: "dark" | "light";
   ch1Color?: string | null;
   ch2Color?: string | null;
+  fontScale?: number;
 }
 
 /**
@@ -1448,8 +1498,9 @@ export function renderXyCanvas(
   const { capture, scale, view, viewMode, showScales, cursors, hoveredCursor } = opts;
   const swapAxes = opts.swapAxes ?? false;
   const theme = opts.theme ?? "dark";
+  const fs = normalizeCanvasFontScale(opts.fontScale);
   const pal = getScopePalette(theme, opts.ch1Color, opts.ch2Color);
-  const rect = computeXyPlotRect(width, height, showScales);
+  const rect = computeXyPlotRect(width, height, showScales, fs);
 
   const xy =
     opts.xyData !== undefined
@@ -1631,18 +1682,19 @@ export function renderXyCanvas(
       ctx.stroke();
       ctx.setLineDash([]);
 
-      ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+      ctx.font = monoFont(10, fs, 600);
       const tag = `${label} ${formatVolts(xyUnitXToVolts(unitX, xVDiv, xVOff))}`;
-      const tw = ctx.measureText(tag).width + 8;
+      const pillH = Math.round(15 * fs);
+      const tw = ctx.measureText(tag).width + Math.round(8 * fs);
       const hx = Math.max(rect.left + 2, Math.min(rect.right - tw - 2, px - tw / 2));
       ctx.fillStyle = active ? pal.cursorActive : pal.cursor;
       ctx.beginPath();
-      ctx.roundRect(hx, rect.top + 2, tw, 15, 3);
+      ctx.roundRect(hx, rect.top + 2, tw, pillH, 3);
       ctx.fill();
       ctx.fillStyle = pal.cursorText;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(tag, hx + tw / 2, rect.top + 10);
+      ctx.fillText(tag, hx + tw / 2, rect.top + 2 + pillH / 2 + 0.5);
     }
   }
 
@@ -1670,18 +1722,19 @@ export function renderXyCanvas(
       ctx.stroke();
       ctx.setLineDash([]);
 
-      ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+      ctx.font = monoFont(10, fs, 600);
       const tag = `${label} ${formatVolts(unitYToVolts(unitY, yVDiv, yVOff))}`;
-      const tw = ctx.measureText(tag).width + 8;
-      const hy = Math.max(rect.top + 2, Math.min(rect.bottom - 17, py - 7.5));
+      const pillH = Math.round(15 * fs);
+      const tw = ctx.measureText(tag).width + Math.round(8 * fs);
+      const hy = Math.max(rect.top + 2, Math.min(rect.bottom - pillH - 2, py - pillH / 2));
       ctx.fillStyle = active ? pal.cursorActive : pal.cursor;
       ctx.beginPath();
-      ctx.roundRect(rect.left + 2, hy, tw, 15, 3);
+      ctx.roundRect(rect.left + 2, hy, tw, pillH, 3);
       ctx.fill();
       ctx.fillStyle = pal.cursorText;
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
-      ctx.fillText(tag, rect.left + 6, hy + 8);
+      ctx.fillText(tag, rect.left + 6, hy + pillH / 2 + 0.5);
     }
   }
 
@@ -1696,7 +1749,7 @@ export function renderXyCanvas(
   if (showScales) {
     const xAxisColor = swapAxes ? pal.ch2 : pal.ch1;
     const yAxisColor = swapAxes ? pal.ch1 : pal.ch2;
-    ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.font = monoFont(11, fs);
 
     // Left Y-axis ticks (CH2 by default)
     ctx.fillStyle = yAxisColor;
@@ -1708,11 +1761,11 @@ export function renderXyCanvas(
       const v = unitYToVolts(unitY, yVDiv, yVOff);
       ctx.fillText(formatVolts(v), rect.left - 6, rect.top + sy * rect.height);
     }
-    ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.font = monoFont(10, fs, 600);
     ctx.fillText(`Y:${yAxisName}`, rect.left - 6, Math.max(8, rect.top - 2));
 
     // Bottom X-axis ticks (CH1 by default)
-    ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.font = monoFont(11, fs);
     ctx.fillStyle = xAxisColor;
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
@@ -1722,11 +1775,11 @@ export function renderXyCanvas(
       const v = xyUnitXToVolts(unitX, xVDiv, xVOff);
       ctx.fillText(formatVolts(v), rect.left + sx * rect.width, rect.bottom + 6);
     }
-    ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.font = monoFont(10, fs, 600);
     ctx.fillText(
       `X: ${xAxisName} (${formatVolts(xVDiv)}/div)  ·  Y: ${yAxisName} (${formatVolts(yVDiv)}/div)`,
       rect.left + rect.width / 2,
-      rect.bottom + 21,
+      rect.bottom + Math.round(21 * fs),
     );
   }
 
@@ -1736,7 +1789,8 @@ export function renderXyCanvas(
     if (!isUnitAxis(view.x)) parts.push(`X ×${(1 / axisSpan(view.x)).toFixed(1)}`);
     if (!isUnitAxis(view.y)) parts.push(`Y ×${(1 / axisSpan(view.y)).toFixed(1)}`);
     const label = parts.join("  ");
-    ctx.font = "600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.font = monoFont(11, fs, 600);
+    const badgeH = Math.round(20 * fs);
     const tw = ctx.measureText(label).width;
     const bx = rect.right - tw - 18;
     const by = rect.top + 8;
@@ -1744,13 +1798,13 @@ export function renderXyCanvas(
     ctx.strokeStyle = pal.zoomBorder;
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.roundRect(bx, by, tw + 12, 20, 4);
+    ctx.roundRect(bx, by, tw + 12, badgeH, 4);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = pal.zoomText;
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    ctx.fillText(label, bx + 6, by + 10);
+    ctx.fillText(label, bx + 6, by + badgeH / 2);
   }
 
   // Compact XY phase/correlation badge (bottom-left inside plot)
@@ -1759,21 +1813,22 @@ export function renderXyCanvas(
       ? ` · φ ≈ ${xy.phaseDeg.toFixed(1)}° · r ${xy.correlation >= 0 ? "+" : ""}${xy.correlation.toFixed(2)}`
       : "";
     const label = `XY ${xy.xLabel} vs ${xy.yLabel}${phasePart}`;
-    ctx.font = "600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.font = monoFont(11, fs, 600);
+    const badgeH = Math.round(20 * fs);
     const tw = ctx.measureText(label).width;
     const bx = rect.left + 8;
-    const by = rect.bottom - 28;
+    const by = rect.bottom - (badgeH + 8);
     ctx.fillStyle = pal.pillBg;
     ctx.strokeStyle = pal.ch1;
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.roundRect(bx, by, tw + 12, 20, 4);
+    ctx.roundRect(bx, by, tw + 12, badgeH, 4);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = pal.ch1;
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    ctx.fillText(label, bx + 6, by + 10);
+    ctx.fillText(label, bx + 6, by + badgeH / 2);
   }
 
   // Cursor delta pill (bottom-right inside plot)
@@ -1790,11 +1845,12 @@ export function renderXyCanvas(
     if (cursors.xEnabled && cursors.yEnabled && dvX > 1e-12) {
       lines.push(`ΔY/ΔX ${(dvY / dvX).toPrecision(3)} V/V`);
     }
-    ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.font = monoFont(11, fs);
+    const lineH = Math.round(16 * fs);
     let maxW = 0;
     for (const l of lines) maxW = Math.max(maxW, ctx.measureText(l).width);
     const bw = maxW + 14;
-    const bh = lines.length * 16 + 8;
+    const bh = lines.length * lineH + 8;
     const bx = rect.right - bw - 8;
     const by = rect.bottom - bh - 8;
     ctx.fillStyle = pal.pillBg;
@@ -1807,7 +1863,7 @@ export function renderXyCanvas(
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
     lines.forEach((l, idx) => {
-      ctx.fillText(l, bx + 7, by + 5 + idx * 16);
+      ctx.fillText(l, bx + 7, by + 5 + idx * lineH);
     });
   }
 
@@ -1863,6 +1919,7 @@ export interface FftRenderOptions {
   theme?: "dark" | "light";
   ch1Color?: string | null;
   ch2Color?: string | null;
+  fontScale?: number;
 }
 
 const FFT_LINEAR_DIVS = 10;
@@ -1985,8 +2042,9 @@ export function renderFftCanvas(
   const { capture, scale, fftConfig, view, showCh1, showCh2, showScales, cursors, hoveredCursor } =
     opts;
   const theme = opts.theme ?? "dark";
+  const fs = normalizeCanvasFontScale(opts.fontScale);
   const pal = getScopePalette(theme, opts.ch1Color, opts.ch2Color);
-  const rect = computeFftPlotRect(width, height, showScales);
+  const rect = computeFftPlotRect(width, height, showScales, fs);
 
   const fft =
     opts.fftResult !== undefined
@@ -2076,7 +2134,7 @@ export function renderFftCanvas(
         ctx.lineTo(rect.right, ny);
         ctx.stroke();
         ctx.setLineDash([]);
-        ctx.font = "10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+        ctx.font = monoFont(10, fs);
         ctx.fillStyle = pal.timeLabel;
         ctx.textAlign = "right";
         ctx.textBaseline = "bottom";
@@ -2162,9 +2220,9 @@ export function renderFftCanvas(
 
     markers.sort((a, b) => b.priority - a.priority);
     const placedBoxes: { x0: number; y0: number; x1: number; y1: number }[] = [];
-    const cursorTopGuard = cursors.xEnabled ? rect.top + 22 : rect.top + 4;
+    const cursorTopGuard = cursors.xEnabled ? rect.top + Math.round(22 * fs) : rect.top + 4;
 
-    ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.font = monoFont(10, fs, 600);
     for (const m of markers) {
       const sx = axisToScreen(view.x, fftFreqToUnitX(m.freqHz, fft));
       const sy = axisToScreen(view.y, fftValueToUnitY(m.value, fft));
@@ -2205,11 +2263,11 @@ export function renderFftCanvas(
 
       // Try placing full callout pill above pin, falling back to compact tag if crowded
       const tryLabels = [m.detail, m.tag];
+      const th = Math.round(15 * fs);
       for (const text of tryLabels) {
-        const tw = ctx.measureText(text).width + 8;
-        const th = 15;
+        const tw = ctx.measureText(text).width + Math.round(8 * fs);
         const bx = Math.max(rect.left + 4, Math.min(rect.right - tw - 4, px - tw / 2));
-        const by = Math.max(cursorTopGuard, py - 26);
+        const by = Math.max(cursorTopGuard, py - th - 11);
         const box = { x0: bx - 2, y0: by - 2, x1: bx + tw + 2, y1: by + th + 2 };
         const overlaps = placedBoxes.some(
           (p) => !(box.x1 < p.x0 || box.x0 > p.x1 || box.y1 < p.y0 || box.y0 > p.y1),
@@ -2258,19 +2316,20 @@ export function renderFftCanvas(
       ctx.stroke();
       ctx.setLineDash([]);
 
-      ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+      ctx.font = monoFont(10, fs, 600);
       const fHz = fftUnitXToFreq(unitX, fft);
       const tag = `${label} ${formatFreq(fHz)}`;
-      const tw = ctx.measureText(tag).width + 8;
+      const pillH = Math.round(15 * fs);
+      const tw = ctx.measureText(tag).width + Math.round(8 * fs);
       const hx = Math.max(rect.left + 2, Math.min(rect.right - tw - 2, px - tw / 2));
       ctx.fillStyle = active ? pal.cursorActive : pal.cursor;
       ctx.beginPath();
-      ctx.roundRect(hx, rect.top + 2, tw, 15, 3);
+      ctx.roundRect(hx, rect.top + 2, tw, pillH, 3);
       ctx.fill();
       ctx.fillStyle = pal.cursorText;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(tag, hx + tw / 2, rect.top + 10);
+      ctx.fillText(tag, hx + tw / 2, rect.top + 2 + pillH / 2 + 0.5);
 
       // Intersection dots on CH1 / CH2 spectrum traces
       const drawDot = (spec: FftChannelSpectrum | null, vis: boolean, fill: string): void => {
@@ -2317,19 +2376,20 @@ export function renderFftCanvas(
       ctx.stroke();
       ctx.setLineDash([]);
 
-      ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+      ctx.font = monoFont(10, fs, 600);
       const val = fftUnitYToValue(unitY, fft);
       const tag = `${label} ${formatFftValue(val, fftConfig.unit)}`;
-      const tw = ctx.measureText(tag).width + 8;
-      const hy = Math.max(rect.top + 2, Math.min(rect.bottom - 17, py - 7.5));
+      const pillH = Math.round(15 * fs);
+      const tw = ctx.measureText(tag).width + Math.round(8 * fs);
+      const hy = Math.max(rect.top + 2, Math.min(rect.bottom - pillH - 2, py - pillH / 2));
       ctx.fillStyle = active ? pal.cursorActive : pal.cursor;
       ctx.beginPath();
-      ctx.roundRect(rect.left + 2, hy, tw, 15, 3);
+      ctx.roundRect(rect.left + 2, hy, tw, pillH, 3);
       ctx.fill();
       ctx.fillStyle = pal.cursorText;
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
-      ctx.fillText(tag, rect.left + 6, hy + 8);
+      ctx.fillText(tag, rect.left + 6, hy + pillH / 2 + 0.5);
     }
   }
 
@@ -2342,7 +2402,7 @@ export function renderFftCanvas(
 
   // Axis scales
   if (showScales && fft) {
-    ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.font = monoFont(11, fs);
 
     // Left amplitude ticks (dBV / dBm / Vrms)
     const primaryColor = fft.primary?.channel === "ch2" ? pal.ch2 : pal.ch1;
@@ -2355,21 +2415,22 @@ export function renderFftCanvas(
       const val = fftUnitYToValue(unitY, fft);
       ctx.fillText(formatFftAxisTick(val, fftConfig.unit), rect.left - 6, rect.top + sy * rect.height);
     }
-    ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.font = monoFont(10, fs, 600);
     const unitCap =
       fftConfig.unit === "dbm" ? `dBm(${fftConfig.impedanceOhm}Ω)` : fft.unitLabel;
     ctx.fillText(unitCap, rect.left - 6, Math.max(8, rect.top - 2));
 
     // Bottom frequency ticks
-    ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.font = monoFont(11, fs);
     ctx.fillStyle = pal.timeLabel;
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
     if (fftConfig.freqScale === "log") {
       let lastTickPx = -100;
+      const minTickGap = Math.round(52 * fs);
       for (const tick of logMajorTicks) {
         const px = rect.left + tick.sx * rect.width;
-        if (px - lastTickPx < 52) continue;
+        if (px - lastTickPx < minTickGap) continue;
         lastTickPx = px;
         ctx.fillText(formatFreq(tick.freqHz), px, rect.bottom + 6);
       }
@@ -2387,11 +2448,11 @@ export function renderFftCanvas(
     const fHi = fftUnitXToFreq(view.x.hi, fft);
     const rbw = fft.primary ? formatFreq(fft.primary.rbwHz) : "—";
     const winMeta = FFT_WINDOWS.find((w) => w.kind === fftConfig.window);
-    ctx.font = "10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.font = monoFont(10, fs);
     ctx.fillText(
       `Span ${formatFreq(fLo)}..${formatFreq(fHi)} (${fftConfig.freqScale === "log" ? "Log" : "Lin"})  ·  ${winMeta?.shortLabel ?? fftConfig.window}  ·  RBW ${rbw}`,
       rect.left + rect.width / 2,
-      rect.bottom + 21,
+      rect.bottom + Math.round(21 * fs),
     );
   }
 
@@ -2401,7 +2462,8 @@ export function renderFftCanvas(
     if (!isUnitAxis(view.x)) parts.push(`F ×${(1 / axisSpan(view.x)).toFixed(1)}`);
     if (!isUnitAxis(view.y)) parts.push(`Y ×${(1 / axisSpan(view.y)).toFixed(1)}`);
     const label = parts.join("  ");
-    ctx.font = "600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.font = monoFont(11, fs, 600);
+    const badgeH = Math.round(20 * fs);
     const tw = ctx.measureText(label).width;
     const bx = rect.right - tw - 18;
     const by = rect.top + 8;
@@ -2409,13 +2471,13 @@ export function renderFftCanvas(
     ctx.strokeStyle = pal.zoomBorder;
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.roundRect(bx, by, tw + 12, 20, 4);
+    ctx.roundRect(bx, by, tw + 12, badgeH, 4);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = pal.zoomText;
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    ctx.fillText(label, bx + 6, by + 10);
+    ctx.fillText(label, bx + 6, by + badgeH / 2);
   }
 
   // Compact FFT summary badge (bottom-left inside plot)
@@ -2430,21 +2492,22 @@ export function renderFftCanvas(
           ? ` · Peak ${formatFreq(p.peaks[0].freqHz)}`
           : "";
     const label = `FFT ${p.channel.toUpperCase()} · ${winMeta?.shortLabel ?? fftConfig.window} · ${p.fftSize}pt${thdPart}`;
-    ctx.font = "600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.font = monoFont(11, fs, 600);
+    const badgeH = Math.round(20 * fs);
     const tw = ctx.measureText(label).width;
     const bx = rect.left + 8;
-    const by = rect.bottom - 28;
+    const by = rect.bottom - (badgeH + 8);
     ctx.fillStyle = pal.pillBg;
     ctx.strokeStyle = primaryColor;
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.roundRect(bx, by, tw + 12, 20, 4);
+    ctx.roundRect(bx, by, tw + 12, badgeH, 4);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = primaryColor;
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    ctx.fillText(label, bx + 6, by + 10);
+    ctx.fillText(label, bx + 6, by + badgeH / 2);
   }
 
   // Cursor delta pill (bottom-right inside plot)
@@ -2476,11 +2539,12 @@ export function renderFftCanvas(
       const v2 = fftUnitYToValue(cursors.y2, fft);
       lines.push(`Y Δ ${formatFftDelta(Math.abs(v2 - v1), fftConfig.unit)}`);
     }
-    ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.font = monoFont(11, fs);
+    const lineH = Math.round(16 * fs);
     let maxW = 0;
     for (const l of lines) maxW = Math.max(maxW, ctx.measureText(l).width);
     const bw = maxW + 14;
-    const bh = lines.length * 16 + 8;
+    const bh = lines.length * lineH + 8;
     const bx = rect.right - bw - 8;
     const by = rect.bottom - bh - 8;
     ctx.fillStyle = pal.pillBg;
@@ -2493,7 +2557,7 @@ export function renderFftCanvas(
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
     lines.forEach((l, idx) => {
-      ctx.fillText(l, bx + 7, by + 5 + idx * 16);
+      ctx.fillText(l, bx + 7, by + 5 + idx * lineH);
     });
   }
 
@@ -2573,6 +2637,7 @@ export async function renderCapturePngBlob(
       theme: opts.theme,
       ch1Color: opts.ch1Color,
       ch2Color: opts.ch2Color,
+      fontScale: opts.fontScale,
     });
   } else if (opts.plotMode === "fft") {
     canvas.width = 1200;
@@ -2593,6 +2658,7 @@ export async function renderCapturePngBlob(
       theme: opts.theme,
       ch1Color: opts.ch1Color,
       ch2Color: opts.ch2Color,
+      fontScale: opts.fontScale,
     });
   } else {
     canvas.width = 1200;

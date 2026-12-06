@@ -24,6 +24,7 @@ import {
   type DmmPrefix,
   type DmmReading,
 } from "../parsers/fs9922.ts";
+import { normalizeCanvasFontScale } from "../plot/scope-canvas.ts";
 
 export type DmmWindowSec = 60 | 300 | 0; // 0 = All
 
@@ -40,6 +41,7 @@ export interface DmmViewProps {
   shunt: DmmShuntConfig;
   theme: "dark" | "light";
   ch1Color?: string | null;
+  canvasFontScale?: number;
   onToggleUiHold: () => void;
   onTareChange: (next: DmmTareState) => void;
   onShuntChange: (next: DmmShuntConfig) => void;
@@ -98,6 +100,7 @@ export function DmmView({
   shunt,
   theme,
   ch1Color,
+  canvasFontScale = 1,
   onToggleUiHold,
   onTareChange,
   onShuntChange,
@@ -330,10 +333,11 @@ export function DmmView({
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, width, height);
 
-    const padL = 78;
+    const fs = normalizeCanvasFontScale(canvasFontScale);
+    const padL = Math.round(78 * fs);
     const padR = 16;
     const padT = 14;
-    const padB = 26;
+    const padB = Math.round(26 * fs);
     const plotW = Math.max(40, width - padL - padR);
     const plotH = Math.max(40, height - padT - padB);
 
@@ -401,7 +405,7 @@ export function DmmView({
 
     // Y labels
     ctx.fillStyle = textMuted;
-    ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.font = `${+(11 * fs).toFixed(1)}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
     for (let i = 0; i <= 4; i++) {
@@ -480,7 +484,17 @@ export function DmmView({
     ctx.fill();
 
     ctx.restore();
-  }, [chartSize, chartSeries, chartUnit, theme, ch1Color, connected, windowSec, effectivePlotMetric]);
+  }, [
+    chartSize,
+    chartSeries,
+    chartUnit,
+    theme,
+    ch1Color,
+    canvasFontScale,
+    connected,
+    windowSec,
+    effectivePlotMetric,
+  ]);
 
   // Handlers for Software Relative (Δ / Tare)
   const canZeroLatest = Boolean(

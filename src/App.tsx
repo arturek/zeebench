@@ -1700,6 +1700,7 @@ export function App() {
             : activeView,
       viewMode: settings.viewMode,
       envelopeStyle: settings.envelopeStyle ?? "band",
+      fontScale: settings.canvasFontScale ?? 1,
       showCh1,
       showCh2,
       showScales: settings.showScales,
@@ -2312,6 +2313,7 @@ export function App() {
             shunt={dmmShunt}
             theme={effectiveTheme}
             ch1Color={ch1Color}
+            canvasFontScale={settings.canvasFontScale ?? 1}
             onToggleUiHold={() => setDmmUiHold((v) => !v)}
             onTareChange={setDmmTare}
             onShuntChange={(next: DmmShuntConfig) =>
@@ -2367,6 +2369,7 @@ export function App() {
             fftView={activeFftView}
             viewMode={settings.viewMode}
             envelopeStyle={settings.envelopeStyle ?? "band"}
+            canvasFontScale={settings.canvasFontScale ?? 1}
             showCh1={showCh1}
             showCh2={showCh2}
             showScales={settings.showScales}
@@ -2432,6 +2435,9 @@ export function App() {
             onToggleDeviceY={setShowDeviceY}
             onViewModeChange={(viewMode) => setSettings((s) => ({ ...s, viewMode }))}
             onEnvelopeStyleChange={(envelopeStyle) => setSettings((s) => ({ ...s, envelopeStyle }))}
+            onCanvasFontScaleChange={(canvasFontScale) =>
+              setSettings((s) => ({ ...s, canvasFontScale }))
+            }
             onToggleScales={(showScales) => setSettings((s) => ({ ...s, showScales }))}
             onToggleBigReadouts={(showBigReadouts) =>
               setSettings((s) => ({ ...s, showBigReadouts }))

@@ -31,7 +31,11 @@ import {
 } from "../model/capture.ts";
 import { DEFAULT_PINNED_METRICS, type MetricKey } from "../model/metrics.ts";
 import type { DeviceVariant } from "../parsers/screenshot.ts";
-import type { EnvelopeStyle, ViewMode } from "../plot/scope-canvas.ts";
+import {
+  normalizeCanvasFontScale,
+  type EnvelopeStyle,
+  type ViewMode,
+} from "../plot/scope-canvas.ts";
 
 const DB_NAME = "zeebench-v1";
 const STORE_CAPTURES = "captures";
@@ -54,6 +58,7 @@ export interface AppSettings {
   deviceVariant: DeviceVariant;
   viewMode: ViewMode;
   envelopeStyle: EnvelopeStyle;
+  canvasFontScale: number;
   showScales: boolean;
   showBigReadouts: boolean;
   pinnedMetrics: MetricKey[];
@@ -78,6 +83,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   deviceVariant: "dso3d12",
   viewMode: "line",
   envelopeStyle: "band",
+  canvasFontScale: 1,
   showScales: true,
   showBigReadouts: true,
   pinnedMetrics: [...DEFAULT_PINNED_METRICS],
@@ -115,6 +121,7 @@ export function loadSettings(): AppSettings {
       ...DEFAULT_SETTINGS,
       ...parsed,
       liveWaveformMode: parsed.liveWaveformMode === "full" ? "full" : "fast",
+      canvasFontScale: normalizeCanvasFontScale(parsed.canvasFontScale),
       mathChannels,
       protocol: normalizeProtocolConfig(parsed.protocol),
       fft: normalizeFftConfig(parsed.fft),

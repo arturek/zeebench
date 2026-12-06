@@ -33,7 +33,9 @@ import {
   type PlotView,
 } from "../plot/decimate.ts";
 import {
+  CANVAS_FONT_SCALE_OPTIONS,
   computePlotRect,
+  normalizeCanvasFontScale,
   renderFftCanvas,
   renderScopeCanvas,
   renderXyCanvas,
@@ -61,6 +63,7 @@ export interface ScopeViewportProps {
   fftView: PlotView;
   viewMode: ViewMode;
   envelopeStyle: EnvelopeStyle;
+  canvasFontScale: number;
   showCh1: boolean;
   showCh2: boolean;
   showScales: boolean;
@@ -110,6 +113,7 @@ export interface ScopeViewportProps {
   onToggleDeviceY: (val: boolean) => void;
   onViewModeChange: (mode: ViewMode) => void;
   onEnvelopeStyleChange: (style: EnvelopeStyle) => void;
+  onCanvasFontScaleChange: (scale: number) => void;
   onToggleScales: (val: boolean) => void;
   onToggleBigReadouts: (val: boolean) => void;
   onTogglePinnedMetric: (key: MetricKey) => void;
@@ -141,6 +145,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
     fftView,
     viewMode,
     envelopeStyle,
+    canvasFontScale,
     showCh1,
     showCh2,
     showScales,
@@ -152,6 +157,8 @@ export function ScopeViewport(props: ScopeViewportProps) {
     statusText,
   } = props;
 
+  const fontScale = normalizeCanvasFontScale(canvasFontScale);
+
   const isXy = plotMode === "xy";
   const isFft = plotMode === "fft";
   const currentPlotView = isXy ? xyView : isFft ? fftView : view;
@@ -160,7 +167,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
   const emptyFileInputRef = useRef<HTMLInputElement | null>(null);
   const scopeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const lcdCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const plotRectRef = useRef<PlotRect>(computePlotRect(600, 400, showScales));
+  const plotRectRef = useRef<PlotRect>(computePlotRect(600, 400, showScales, fontScale));
   const dragRef = useRef<DragTarget | null>(null);
   const preClickCursorsRef = useRef<CursorState | null>(null);
   const lastClickRef = useRef<{ time: number; x: number; y: number } | null>(null);
@@ -410,6 +417,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
         theme: props.theme,
         ch1Color: props.ch1Color,
         ch2Color: props.ch2Color,
+        fontScale,
       });
     } else if (isFft) {
       plotRectRef.current = renderFftCanvas(ctx, cssW, cssH, {
@@ -427,6 +435,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
         theme: props.theme,
         ch1Color: props.ch1Color,
         ch2Color: props.ch2Color,
+        fontScale,
       });
     } else {
       plotRectRef.current = renderScopeCanvas(ctx, cssW, cssH, {
@@ -448,6 +457,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
         ch2Color: props.ch2Color,
         mathTraces: props.mathTraces,
         protocolResult: props.protocolResult,
+        fontScale,
         suppressEmptyHint: !capture || getSampleCount(capture) === 0,
       });
     }
@@ -467,6 +477,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
     fftView,
     viewMode,
     envelopeStyle,
+    fontScale,
     showCh1,
     showCh2,
     showScales,
@@ -1236,6 +1247,20 @@ export function ScopeViewport(props: ScopeViewportProps) {
             />
             Scales
           </label>
+
+          <select
+            aria-label="Canvas label font size"
+            value={fontScale}
+            disabled={isLcd}
+            title="Scale axis labels, cursor tags, and badges drawn on the canvas"
+            onChange={(e) => props.onCanvasFontScaleChange(Number(e.target.value))}
+          >
+            {CANVAS_FONT_SCALE_OPTIONS.map((opt) => (
+              <option key={opt} value={opt}>
+                Font: {Math.round(opt * 100)}%
+              </option>
+            ))}
+          </select>
 
           <label
             className={`check-label ${isLcd ? "disabled" : ""}`}
