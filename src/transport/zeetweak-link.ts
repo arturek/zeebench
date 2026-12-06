@@ -5,6 +5,12 @@
  * deterministic mock in Vitest unit tests).
  */
 
+import {
+  FS9922_BAUD_RATE,
+  Fs9922StreamParser,
+  looksLikeLowBaudDmmBurst,
+  type DmmReading,
+} from "../parsers/fs9922.ts";
 import { concatBytes } from "../protocol/bytes.ts";
 import {
   AUTO_BAUD_PROBE_ORDER,
@@ -70,6 +76,8 @@ export interface FetchOptions {
 export interface LinkOptions {
   pushIdleMs?: number;
   onPassiveData?: (payload: Uint8Array) => void;
+  onDmmReading?: (reading: DmmReading) => void;
+  onSuspectedDmmStream?: () => void;
   onRxBytes?: (deltaBytes: number) => void;
   onLog?: (message: string, level: "info" | "ok" | "warn" | "err") => void;
   /** Override tab visibility check (defaults to `document.visibilityState === "hidden"`). */
@@ -145,17 +153,23 @@ export function midFrameIdleTimeoutMs(
 export class ZeeTweakLink {
   private readonly transport: ByteTransport;
   private readonly parser: FrameParser;
+  private readonly dmmParser = new Fs9922StreamParser();
   private readonly pushIdleMs: number;
   private readonly onPassiveData?: (payload: Uint8Array) => void;
+  private readonly onDmmReading?: (reading: DmmReading) => void;
+  private readonly onSuspectedDmmStream?: () => void;
   private readonly onRxBytes?: (deltaBytes: number) => void;
   private readonly onLog?: (message: string, level: "info" | "ok" | "warn" | "err") => void;
   private readonly isPageHidden: () => boolean;
   private readonly unsubData: () => void;
 
-  private activeMode: "passive" | "framed" = "passive";
+  private activeMode: "passive" | "framed" | "dmm" = "passive";
   private frameWaiter: (() => void) | null = null;
   private chunkActivityListener: (() => void) | null = null;
+  private dmmProbeWaiter: ((reading: DmmReading) => void) | null = null;
   private pushChunks: Uint8Array[] = [];
+  private pushBytes = 0;
+  private pushStartMs = 0;
   private pushTimer: ReturnType<typeof setTimeout> | null = null;
   private seqCounter = 0;
 
@@ -163,6 +177,8 @@ export class ZeeTweakLink {
     this.transport = transport;
     this.pushIdleMs = options.pushIdleMs ?? PUSH_IDLE_MS;
     this.onPassiveData = options.onPassiveData;
+    this.onDmmReading = options.onDmmReading;
+    this.onSuspectedDmmStream = options.onSuspectedDmmStream;
     this.onRxBytes = options.onRxBytes;
     this.onLog = options.onLog;
     this.isPageHidden = options.isPageHidden ?? defaultIsPageHidden;
@@ -177,12 +193,102 @@ export class ZeeTweakLink {
     return this.transport.baudRate;
   }
 
+  get isDmmMode(): boolean {
+    return this.activeMode === "dmm";
+  }
+
   dispose(): void {
     this.unsubData();
     this.clearPushBuffer();
     this.frameWaiter = null;
     this.chunkActivityListener = null;
+    this.dmmProbeWaiter = null;
     this.parser.reset();
+    this.dmmParser.reset();
+  }
+
+  /**
+   * Enter live 2400-baud FS9922 multimeter streaming mode in-place.
+   */
+  async enterDmmMode(): Promise<void> {
+    this.clearPushBuffer();
+    this.parser.reset();
+    this.dmmParser.reset();
+    if (this.transport.baudRate !== FS9922_BAUD_RATE) {
+      await this.transport.setBaud(FS9922_BAUD_RATE);
+    }
+    this.activeMode = "dmm";
+  }
+
+  /**
+   * Leave DMM streaming mode and return to passive oscilloscope listening.
+   */
+  exitDmmMode(): void {
+    this.dmmProbeWaiter = null;
+    this.dmmParser.reset();
+    this.clearPushBuffer();
+    if (this.activeMode === "dmm") {
+      this.activeMode = "passive";
+    }
+  }
+
+  /**
+   * Temporarily switch CH340 in-place to 2400 baud and listen for a valid
+   * 14-byte FS9922 multimeter packet. If detected, stays in DMM mode at 2400
+   * baud and returns the first reading; otherwise restores the previous baud.
+   */
+  async probeDmmStream(
+    timeoutMs = 950,
+  ): Promise<{ detected: boolean; firstReading?: DmmReading }> {
+    const prevBaud = this.transport.baudRate;
+    const prevMode = this.activeMode;
+    this.clearPushBuffer();
+    this.parser.reset();
+    this.dmmParser.reset();
+    this.activeMode = "dmm";
+
+    try {
+      if (this.transport.baudRate !== FS9922_BAUD_RATE) {
+        await this.transport.setBaud(FS9922_BAUD_RATE);
+      }
+
+      const firstReading = await new Promise<DmmReading | null>((resolve) => {
+        let done = false;
+        const timer = setTimeout(() => {
+          if (done) return;
+          done = true;
+          this.dmmProbeWaiter = null;
+          resolve(null);
+        }, timeoutMs);
+
+        this.dmmProbeWaiter = (reading) => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          this.dmmProbeWaiter = null;
+          resolve(reading);
+        };
+      });
+
+      if (firstReading) {
+        return { detected: true, firstReading };
+      }
+
+      this.activeMode = prevMode === "dmm" ? "passive" : prevMode;
+      this.dmmParser.reset();
+      if (this.transport.baudRate !== prevBaud) {
+        await this.transport.setBaud(prevBaud);
+      }
+      return { detected: false };
+    } catch {
+      this.dmmProbeWaiter = null;
+      this.activeMode = prevMode === "dmm" ? "passive" : prevMode;
+      this.dmmParser.reset();
+      if (this.transport.baudRate !== prevBaud) {
+        await this.transport.setBaud(prevBaud).catch(() => undefined);
+      }
+      return { detected: false };
+    }
   }
 
   private nextSeq(): number {
@@ -196,6 +302,8 @@ export class ZeeTweakLink {
       this.pushTimer = null;
     }
     this.pushChunks = [];
+    this.pushBytes = 0;
+    this.pushStartMs = 0;
   }
 
   private handleRxChunk(chunk: Uint8Array): void {
@@ -209,10 +317,40 @@ export class ZeeTweakLink {
       } else if (this.chunkActivityListener) {
         this.chunkActivityListener();
       }
+    } else if (this.activeMode === "dmm") {
+      const readings = this.dmmParser.feed(chunk, Date.now());
+      for (const reading of readings) {
+        if (this.dmmProbeWaiter) {
+          const waiter = this.dmmProbeWaiter;
+          this.dmmProbeWaiter = null;
+          waiter(reading);
+        } else {
+          this.onDmmReading?.(reading);
+        }
+      }
     } else {
+      if (this.pushChunks.length === 0) {
+        this.pushStartMs = performance.now();
+      }
       this.pushChunks.push(chunk.slice());
+      this.pushBytes += chunk.length;
       if (this.pushTimer !== null) {
         clearTimeout(this.pushTimer);
+      }
+      // If a continuous low-baud 2400 bps DMM stream arrives at high baud,
+      // chunks arrive faster than pushIdleMs (500 ms), so check periodically
+      // after >= 700 ms (or > 2200 B, past the 2048 B Gallery packet size).
+      const elapsed = performance.now() - this.pushStartMs;
+      if (
+        this.onSuspectedDmmStream &&
+        (elapsed >= 700 || this.pushBytes > 2200)
+      ) {
+        const snapshot = concatBytes(this.pushChunks);
+        if (looksLikeLowBaudDmmBurst(snapshot)) {
+          this.clearPushBuffer();
+          this.onSuspectedDmmStream();
+          return;
+        }
       }
       this.pushTimer = setTimeout(() => this.flushPushBuffer(), this.pushIdleMs);
     }
@@ -223,6 +361,8 @@ export class ZeeTweakLink {
     if (this.pushChunks.length === 0) return;
     const payload = concatBytes(this.pushChunks);
     this.pushChunks = [];
+    this.pushBytes = 0;
+    this.pushStartMs = 0;
     this.onPassiveData?.(payload);
   }
 

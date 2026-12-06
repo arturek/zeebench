@@ -1173,3 +1173,258 @@ button.ghost:hover:not(:disabled) {
 .wavegen-grid select {
   width: 100%;
 }
+
+/* Digital Multimeter (FS9922) workbench view */
+.dmm-workspace {
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  overflow: auto;
+}
+
+.dmm-workbench {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 12px;
+  max-width: 1120px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+.dmm-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.dmm-toolbar-left,
+.dmm-toolbar-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.dmm-title {
+  font-weight: 700;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  color: var(--brand-text);
+}
+
+.dmm-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 12px;
+}
+
+.dmm-readout-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 20px;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.dmm-mode-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dmm-mode-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--info);
+}
+
+.dmm-lcd {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 14px;
+  padding: 14px 12px;
+  background: var(--stage-bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.dmm-lcd.overload .dmm-value {
+  color: var(--warn);
+}
+
+.dmm-value {
+  font-size: clamp(2.6rem, 6vw, 4.5rem);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  color: var(--ch1);
+}
+
+.dmm-unit {
+  font-size: clamp(1.3rem, 2.8vw, 2.2rem);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.dmm-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dmm-flag {
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--muted);
+  opacity: 0.42;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.dmm-flag.on {
+  opacity: 1;
+  border-color: var(--accent);
+  background: rgba(56, 139, 253, 0.14);
+  color: var(--text);
+}
+
+.dmm-flag.warn {
+  opacity: 1;
+  border-color: var(--err);
+  background: var(--err-bg);
+  color: var(--err-text);
+}
+
+.dmm-bar-wrap {
+  display: grid;
+  grid-template-columns: 18px 1fr 48px;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.dmm-bar-sign {
+  text-align: center;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.dmm-bar-track {
+  height: 10px;
+  border-radius: 999px;
+  background: var(--slider-track);
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+
+.dmm-bar-fill {
+  height: 100%;
+  background: var(--ch1);
+  transition: width 80ms linear;
+}
+
+.dmm-bar-count {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.dmm-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 720px) {
+  .dmm-stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.dmm-stat-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.dmm-stat-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.dmm-stat-value {
+  font-family: var(--mono);
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.dmm-chart-card {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 190px;
+  padding: 10px 12px;
+  gap: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.dmm-chart-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dmm-window-group {
+  display: flex;
+  gap: 4px;
+}
+
+.dmm-window-group button {
+  padding: 2px 8px;
+  font-size: 11px;
+}
+
+.dmm-chart-stage {
+  position: relative;
+  flex: 1;
+  min-height: 150px;
+}
+
+.dmm-chart-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}

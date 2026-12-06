@@ -20,6 +20,8 @@ export interface ConnectionBarProps {
   pollMode: PollMode;
   liveFps: number | null;
   hasLivePreview: boolean;
+  dmmViewOpen: boolean;
+  dmmStreaming: boolean;
   showWinUsbHelp: boolean;
   onTargetBaudChange: (baud: number) => void;
   onToggleAutoBaud: (enabled: boolean) => void;
@@ -35,6 +37,7 @@ export interface ConnectionBarProps {
   onCaptureFpga: () => void;
   onTogglePoll: (mode: "lcd" | "fpga") => void;
   onFreezeLive: () => void;
+  onToggleDmm: () => void;
   onOpenTools: (tab: "flash" | "firmware" | "demos") => void;
   onToggleWinUsbHelp: () => void;
 }
@@ -55,10 +58,12 @@ export function ConnectionBar(props: ConnectionBarProps) {
     pollMode,
     liveFps,
     hasLivePreview,
+    dmmViewOpen,
+    dmmStreaming,
     showWinUsbHelp,
   } = props;
 
-  const canCmd = connected && !busy && pollMode === null;
+  const canCmd = connected && !busy && pollMode === null && !dmmStreaming;
 
   return (
     <header className="top-bar">
@@ -81,6 +86,9 @@ export function ConnectionBar(props: ConnectionBarProps) {
               LIVE {pollMode.toUpperCase()}
               {liveFps !== null ? ` · ${liveFps.toFixed(1)} FPS` : ""}
             </span>
+          )}
+          {dmmStreaming && !pollMode && (
+            <span className="badge live">LIVE DMM · 2400</span>
           )}
         </div>
 
@@ -226,11 +234,20 @@ export function ConnectionBar(props: ConnectionBarProps) {
           >
             {pollMode === "fpga" ? "Stop Live Waveform" : "Live Waveform"}
           </button>
-          {hasLivePreview && (
+          {hasLivePreview && !dmmViewOpen && (
             <button className="primary" onClick={props.onFreezeLive}>
               Freeze to Gallery
             </button>
           )}
+          <div className="sep" />
+          <button
+            className={dmmViewOpen ? "active" : ""}
+            disabled={busy && !dmmViewOpen}
+            onClick={props.onToggleDmm}
+            title="Switch to Digital Multimeter view (FS9922 @ 2400 baud; auto-detects ZeeTweak fullscreen DMM)"
+          >
+            {dmmViewOpen ? "Scope View" : "Multimeter (DMM)"}
+          </button>
           <div className="sep" />
           <button onClick={() => props.onOpenTools("flash")}>Flash Backup</button>
           <button onClick={() => props.onOpenTools("firmware")}>Firmware (.fls)</button>

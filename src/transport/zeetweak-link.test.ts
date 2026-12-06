@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { FS9922_BAUD_RATE, type DmmReading } from "../parsers/fs9922.ts";
 import {
   CAP_FLASH,
   FRAME_BAUD_STATUS,
@@ -365,6 +366,85 @@ describe("ZeeTweakLink", () => {
     expect(res.detected).toBe(false);
     expect(res.baud).toBe(115200);
     expect(transport.baudRate).toBe(115200);
+    link.dispose();
+  });
+
+  it("probeDmmStream detects FS9922 at 2400 baud, stays in DMM mode, and streams readings", async () => {
+    const transport = new MockTransport();
+    transport.baudRate = 1500000;
+    const received: DmmReading[] = [];
+    const link = new ZeeTweakLink(transport, {
+      onDmmReading: (r) => received.push(r),
+    });
+
+    // Build two valid 14-byte FS9922 packets (+5.000 V and +5.001 V)
+    const makePkt = (digits: string): Uint8Array =>
+      Uint8Array.from([
+        0x2b,
+        digits.charCodeAt(0),
+        digits.charCodeAt(1),
+        digits.charCodeAt(2),
+        digits.charCodeAt(3),
+        0x20,
+        0x31,
+        0x30,
+        0x00,
+        0x00,
+        0x80,
+        0x10,
+        0x0d,
+        0x0a,
+      ]);
+
+    setTimeout(() => {
+      if (transport.baudRate === FS9922_BAUD_RATE) {
+        transport.emitRx(makePkt("5000"));
+      }
+    }, 20);
+
+    const probe = await link.probeDmmStream(200);
+    expect(probe.detected).toBe(true);
+    expect(probe.firstReading?.displayDigits).toBe("5.000");
+    expect(transport.baudRate).toBe(FS9922_BAUD_RATE);
+    expect(link.isDmmMode).toBe(true);
+
+    // Subsequent readings flow straight to onDmmReading with zero idle delay
+    transport.emitRx(makePkt("5001"));
+    expect(received.length).toBe(1);
+    expect(received[0]?.displayDigits).toBe("5.001");
+
+    link.exitDmmMode();
+    expect(link.isDmmMode).toBe(false);
+    link.dispose();
+  });
+
+  it("probeDmmStream restores previous baud when no FS9922 stream is present", async () => {
+    const transport = new MockTransport();
+    transport.baudRate = 1500000;
+    const link = new ZeeTweakLink(transport);
+    const probe = await link.probeDmmStream(40);
+    expect(probe.detected).toBe(false);
+    expect(transport.baudRate).toBe(1500000);
+    expect(link.isDmmMode).toBe(false);
+    link.dispose();
+  });
+
+  it("fires onSuspectedDmmStream on sustained zero-heavy low-baud bursts at high baud", () => {
+    const transport = new MockTransport();
+    transport.baudRate = 1500000;
+    let suspected = 0;
+    const link = new ZeeTweakLink(transport, {
+      onSuspectedDmmStream: () => {
+        suspected++;
+      },
+    });
+
+    // Simulate > 2200 B of framing-error 0x00 bytes from 2400-baud traffic at 1.5M
+    const burst = new Uint8Array(2400);
+    burst[100] = 0x80;
+    burst[500] = 0xf8;
+    transport.emitRx(burst);
+    expect(suspected).toBe(1);
     link.dispose();
   });
 });

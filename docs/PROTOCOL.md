@@ -104,6 +104,11 @@ When a USB bus hiccup still drops bytes mid-frame, `ZeeTweakLink` uses visibilit
 ### `.zwcap` CBOR Container
 - 8-byte magic `ZWCAP\x00\x01\x00` + CBOR-encoded array of `CaptureRecord` objects, interoperable with `wm-tools`.
 
+### Fullscreen DMM Stream (`FS9922-DMM4` @ `2400` baud 8N1)
+- In ZeeTweak 5.x fullscreen DMM mode (`Shift + DMM`), the scope automatically switches UART to `2400` baud and streams standard 14-byte Fortune Semiconductor **FS9922-DMM4** packets:
+  `[sign ('+'/'-')] [4 ASCII digits / '?0:?'] [0x20] [point '0'/'1'/'2'/'4'] [SB1] [SB2] [SB3] [SB4] [BAR] [0x0D] [0x0A]`.
+- `zeebench` detects fullscreen DMM automatically on connect, during idle scope sessions (when zero-heavy 2400-baud bursts arrive at high baud), and auto-returns to oscilloscope mode after `2.5 s` of FS9922 silence if the scope answers `HELLO` — plus provides a manual **Multimeter (DMM)** toggle.
+
 ---
 
 ## 4. W806 1 MB Flash Memory Map & `.fls` Validation

@@ -17,6 +17,12 @@ import {
 import { DEFAULT_PINNED_METRICS, type MetricKey } from "./model/metrics.ts";
 import { detectAndParse } from "./parsers/detect.ts";
 import {
+  FS9922_BAUD_RATE,
+  exportDmmCsv,
+  looksLikeLowBaudDmmBurst,
+  type DmmReading,
+} from "./parsers/fs9922.ts";
+import {
   isFlsContainer,
   validateFlsFirmware,
   type FlsValidationReport,
@@ -46,6 +52,7 @@ import {
 import { ZeeTweakLink } from "./transport/zeetweak-link.ts";
 import { ConnectionBar, type PollMode } from "./ui/ConnectionBar.tsx";
 import { DiagnosticDrawer, type LogEntry } from "./ui/DiagnosticDrawer.tsx";
+import { DmmView } from "./ui/DmmView.tsx";
 import { GalleryStrip } from "./ui/GalleryStrip.tsx";
 import { MeasurementPanel } from "./ui/MeasurementPanel.tsx";
 import { ScopeViewport } from "./ui/ScopeViewport.tsx";
@@ -63,6 +70,10 @@ function downloadBlob(blob: Blob, filename: string): void {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+const DMM_MAX_HISTORY = 20_000;
+const DMM_SILENCE_PROBE_MS = 2500;
+const DMM_PROBE_COOLDOWN_MS = 3000;
 
 function timestampSlug(): string {
   return new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
@@ -85,10 +96,28 @@ export function App() {
 
   const [connected, setConnected] = useState(false);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  busyRef.current = busy;
   const [deviceLabel, setDeviceLabel] = useState("—");
   const [currentBaud, setCurrentBaud] = useState(115200);
   const [pollMode, setPollMode] = useState<PollMode>(null);
   const [liveFps, setLiveFps] = useState<number | null>(null);
+
+  // Multimeter (FS9922 @ 2400 baud) state
+  const [dmmViewOpen, setDmmViewOpen] = useState(false);
+  const [dmmStreaming, setDmmStreaming] = useState(false);
+  const [dmmProbing, setDmmProbing] = useState(false);
+  const [dmmLatest, setDmmLatest] = useState<DmmReading | null>(null);
+  const [dmmHistory, setDmmHistory] = useState<DmmReading[]>([]);
+  const [dmmUiHold, setDmmUiHold] = useState(false);
+  const dmmStreamingRef = useRef(false);
+  dmmStreamingRef.current = dmmStreaming;
+  const dmmUiHoldRef = useRef(false);
+  dmmUiHoldRef.current = dmmUiHold;
+  const dmmProbeInFlightRef = useRef(false);
+  const dmmLastProbeAtRef = useRef(0);
+  const dmmHasPacketInSessionRef = useRef(false);
+  const dmmSilenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [rxBytes, setRxBytes] = useState(0);
   const rxBytesRef = useRef(0);
   const rxFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -221,6 +250,10 @@ export function App() {
         clearTimeout(rxFlushTimerRef.current);
         rxFlushTimerRef.current = null;
       }
+      if (dmmSilenceTimerRef.current !== null) {
+        clearTimeout(dmmSilenceTimerRef.current);
+        dmmSilenceTimerRef.current = null;
+      }
       pollActiveRef.current = null;
       linkRef.current?.dispose();
       void transportRef.current?.close();
@@ -253,12 +286,132 @@ export function App() {
     [],
   );
 
+  const clearDmmSilenceTimer = useCallback(() => {
+    if (dmmSilenceTimerRef.current !== null) {
+      clearTimeout(dmmSilenceTimerRef.current);
+      dmmSilenceTimerRef.current = null;
+    }
+  }, []);
+
+  const checkScopeReturnAfterDmmSilence = useCallback(async () => {
+    const link = linkRef.current;
+    if (
+      !link ||
+      !dmmStreamingRef.current ||
+      !dmmHasPacketInSessionRef.current ||
+      dmmProbeInFlightRef.current ||
+      busyRef.current
+    ) {
+      return;
+    }
+    dmmProbeInFlightRef.current = true;
+    setDmmProbing(true);
+    try {
+      link.exitDmmMode();
+      const target = settingsRef.current.targetBaud;
+      const sync = await link.syncAndUpgradeBaud(target, undefined, 160);
+      if (sync.detected && sync.info) {
+        dmmHasPacketInSessionRef.current = false;
+        setDmmStreaming(false);
+        setDmmViewOpen(false);
+        setCurrentBaud(sync.baud);
+        setSupportsFlashBackup(sync.info.supportsFlashBackup);
+        const baudStr = sync.baud >= 1_000_000 ? `${sync.baud / 1_000_000}M` : `${sync.baud}`;
+        setStatusText(`Scope mode detected · ZeeTweak v${sync.info.version} @ ${baudStr}`);
+        appendLog(
+          `DMM stream stopped and oscilloscope responded — restored ${baudStr} baud (DMM log preserved).`,
+          "ok",
+        );
+      } else if (linkRef.current === link) {
+        // Still silent (e.g. meter paused/off); resume listening at 2400 baud
+        await link.enterDmmMode();
+        setCurrentBaud(FS9922_BAUD_RATE);
+      }
+    } catch {
+      if (linkRef.current === link) {
+        await link.enterDmmMode().catch(() => undefined);
+        setCurrentBaud(FS9922_BAUD_RATE);
+      }
+    } finally {
+      dmmProbeInFlightRef.current = false;
+      setDmmProbing(false);
+    }
+  }, [appendLog]);
+
+  const armDmmSilenceWatchdog = useCallback(() => {
+    clearDmmSilenceTimer();
+    dmmSilenceTimerRef.current = setTimeout(() => {
+      dmmSilenceTimerRef.current = null;
+      void checkScopeReturnAfterDmmSilence();
+    }, DMM_SILENCE_PROBE_MS);
+  }, [checkScopeReturnAfterDmmSilence, clearDmmSilenceTimer]);
+
+  const handleDmmReading = useCallback(
+    (reading: DmmReading) => {
+      dmmHasPacketInSessionRef.current = true;
+      armDmmSilenceWatchdog();
+      if (dmmUiHoldRef.current) return;
+      setDmmLatest(reading);
+      setDmmHistory((prev) =>
+        prev.length >= DMM_MAX_HISTORY
+          ? [...prev.slice(prev.length - DMM_MAX_HISTORY + 1), reading]
+          : [...prev, reading],
+      );
+      setStatusText(
+        `DMM ${reading.displayDigits} ${reading.unitLabel} (${reading.modeLabel}) @ 2400`,
+      );
+    },
+    [armDmmSilenceWatchdog],
+  );
+
+  const probeForAutoDmm = useCallback(async () => {
+    const link = linkRef.current;
+    if (
+      !link ||
+      dmmStreamingRef.current ||
+      dmmProbeInFlightRef.current ||
+      busyRef.current ||
+      pollActiveRef.current !== null
+    ) {
+      return;
+    }
+    const now = performance.now();
+    if (now - dmmLastProbeAtRef.current < DMM_PROBE_COOLDOWN_MS) {
+      return;
+    }
+    dmmLastProbeAtRef.current = now;
+    dmmProbeInFlightRef.current = true;
+    setDmmProbing(true);
+    try {
+      const probe = await link.probeDmmStream(900);
+      if (probe.detected && probe.firstReading) {
+        setDmmStreaming(true);
+        setDmmViewOpen(true);
+        setCurrentBaud(FS9922_BAUD_RATE);
+        handleDmmReading(probe.firstReading);
+        appendLog(
+          "Auto-detected fullscreen DMM (FS9922 @ 2400 baud) — switched to Multimeter view.",
+          "ok",
+        );
+      } else {
+        setCurrentBaud(link.baudRate);
+      }
+    } finally {
+      dmmProbeInFlightRef.current = false;
+      setDmmProbing(false);
+    }
+  }, [appendLog, handleDmmReading]);
+
   // Passive push handler (2048 B Gallery screenshot or stock ASCII dump)
   const handlePassivePayload = useCallback(
     (payload: Uint8Array) => {
       try {
         const parsed = detectAndParse(payload, settingsRef.current.deviceVariant);
         if (!parsed) {
+          if (looksLikeLowBaudDmmBurst(payload)) {
+            void probeForAutoDmm();
+            return;
+          }
           appendLog(`Pushed data (${payload.length} B): ${toHex(payload)}`, "dim");
           return;
         }
@@ -288,13 +441,17 @@ export function App() {
         );
       }
     },
-    [addCapture, appendLog],
+    [addCapture, appendLog, probeForAutoDmm],
   );
 
   const disconnect = useCallback(async () => {
+    clearDmmSilenceTimer();
     pollActiveRef.current = null;
+    dmmHasPacketInSessionRef.current = false;
     setPollMode(null);
     setLiveFps(null);
+    setDmmStreaming(false);
+    setDmmProbing(false);
     linkRef.current?.dispose();
     linkRef.current = null;
     const t = transportRef.current;
@@ -307,7 +464,7 @@ export function App() {
     setSupportsFlashBackup(null);
     setStatusText("Disconnected");
     appendLog("Disconnected.", "dim");
-  }, [appendLog]);
+  }, [appendLog, clearDmmSilenceTimer]);
 
   const attachDevice = useCallback(
     async (dev: USBDevice) => {
@@ -320,9 +477,13 @@ export function App() {
 
       transport.onDisconnect((reason) => {
         if (reason) appendLog(reason, "warn");
+        clearDmmSilenceTimer();
         pollActiveRef.current = null;
+        dmmHasPacketInSessionRef.current = false;
         setPollMode(null);
         setLiveFps(null);
+        setDmmStreaming(false);
+        setDmmProbing(false);
         linkRef.current?.dispose();
         linkRef.current = null;
         transportRef.current = null;
@@ -333,6 +494,8 @@ export function App() {
 
       const link = new ZeeTweakLink(transport, {
         onPassiveData: handlePassivePayload,
+        onDmmReading: handleDmmReading,
+        onSuspectedDmmStream: () => void probeForAutoDmm(),
         onRxBytes: handleRxBytes,
         onLog: (msg, level) => appendLog(msg, level),
       });
@@ -371,15 +534,38 @@ export function App() {
           "ok",
         );
       } else {
+        // Check if the scope is already in fullscreen DMM mode (FS9922 @ 2400 baud)
+        setStatusText("Checking for fullscreen DMM @ 2400 baud...");
+        const dmmProbe = await link.probeDmmStream(850);
+        if (dmmProbe.detected && dmmProbe.firstReading) {
+          setSupportsFlashBackup(null);
+          setDmmStreaming(true);
+          setDmmViewOpen(true);
+          setCurrentBaud(FS9922_BAUD_RATE);
+          handleDmmReading(dmmProbe.firstReading);
+          appendLog(
+            "Detected fullscreen DMM mode on connect (FS9922 @ 2400 baud).",
+            "ok",
+          );
+          return;
+        }
+        setCurrentBaud(link.baudRate);
         setSupportsFlashBackup(null);
         setStatusText(`Connected @ 115200 (passive / stock mode)`);
         appendLog(
-          "No ZeeTweak 5.x HELLO reply — staying at 115200 baud for stock/Gallery passive capture.",
+          "No ZeeTweak 5.x HELLO or FS9922 DMM stream — staying at 115200 baud for stock/Gallery passive capture.",
           "info",
         );
       }
     },
-    [appendLog, handlePassivePayload],
+    [
+      appendLog,
+      clearDmmSilenceTimer,
+      handleDmmReading,
+      handlePassivePayload,
+      handleRxBytes,
+      probeForAutoDmm,
+    ],
   );
 
   const handleConnect = async (): Promise<void> => {
@@ -587,6 +773,89 @@ export function App() {
       setLiveFps(null);
       setBusy(false);
     }
+  };
+
+  const handleEnterDmm = async (): Promise<void> => {
+    pollActiveRef.current = null;
+    setPollMode(null);
+    setLiveFps(null);
+    setDmmViewOpen(true);
+    const link = linkRef.current;
+    if (!link) return;
+    clearDmmSilenceTimer();
+    dmmHasPacketInSessionRef.current = false;
+    setBusy(true);
+    try {
+      await link.enterDmmMode();
+      setCurrentBaud(FS9922_BAUD_RATE);
+      setDmmStreaming(true);
+      setStatusText("DMM mode listening @ 2400 baud (FS9922)");
+      appendLog("Switched CH340 in-place to 2400 baud for FS9922 multimeter streaming.", "info");
+    } catch (err) {
+      appendLog(
+        `Failed entering DMM mode: ${err instanceof Error ? err.message : String(err)}`,
+        "err",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleBackToScope = async (): Promise<void> => {
+    clearDmmSilenceTimer();
+    dmmHasPacketInSessionRef.current = false;
+    setDmmViewOpen(false);
+    const wasStreaming = dmmStreamingRef.current;
+    setDmmStreaming(false);
+    const link = linkRef.current;
+    if (!link || !wasStreaming) return;
+    link.exitDmmMode();
+    setBusy(true);
+    try {
+      const target = settingsRef.current.targetBaud;
+      const sync = await link.syncAndUpgradeBaud(target, (rate) => {
+        setCurrentBaud(rate);
+        setStatusText(`Re-syncing scope @ ${rate >= 1_000_000 ? `${rate / 1_000_000}M` : rate}...`);
+      });
+      setCurrentBaud(sync.baud);
+      if (sync.detected && sync.info) {
+        setSupportsFlashBackup(sync.info.supportsFlashBackup);
+        const baudStr = sync.baud >= 1_000_000 ? `${sync.baud / 1_000_000}M` : `${sync.baud}`;
+        setStatusText(`Ready · ZeeTweak v${sync.info.version} @ ${baudStr}`);
+        appendLog(`Returned to Oscilloscope mode @ ${baudStr} baud.`, "ok");
+      } else {
+        setStatusText("Oscilloscope mode @ 115200 (passive / stock)");
+        appendLog(
+          "Returned to Oscilloscope view (115200 baud; exit fullscreen DMM on scope if still streaming).",
+          "info",
+        );
+      }
+    } catch (err) {
+      appendLog(
+        `Scope re-sync failed: ${err instanceof Error ? err.message : String(err)}`,
+        "err",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleDmm = (): void => {
+    if (dmmViewOpen) {
+      void handleBackToScope();
+    } else {
+      void handleEnterDmm();
+    }
+  };
+
+  const handleExportDmmCsv = (): void => {
+    if (dmmHistory.length === 0) return;
+    const csv = exportDmmCsv(dmmHistory);
+    downloadBlob(
+      new Blob([csv], { type: "text/csv;charset=utf-8" }),
+      `zeebench_dmm_${timestampSlug()}.csv`,
+    );
+    appendLog(`Exported ${dmmHistory.length} DMM reading(s) to CSV.`, "ok");
   };
 
   const handleFreezeLive = (): void => {
@@ -884,6 +1153,8 @@ export function App() {
       if (transport.isConnected) {
         linkRef.current = new ZeeTweakLink(transport, {
           onPassiveData: handlePassivePayload,
+          onDmmReading: handleDmmReading,
+          onSuspectedDmmStream: () => void probeForAutoDmm(),
           onRxBytes: handleRxBytes,
           onLog: (msg, level) => appendLog(msg, level),
         });
@@ -947,6 +1218,8 @@ export function App() {
         pollMode={pollMode}
         liveFps={liveFps}
         hasLivePreview={livePreview !== null}
+        dmmViewOpen={dmmViewOpen}
+        dmmStreaming={dmmStreaming}
         showWinUsbHelp={showWinUsbHelp}
         onTargetBaudChange={(targetBaud) => setSettings((s) => ({ ...s, targetBaud }))}
         onToggleAutoBaud={(autoBaudOnConnect) =>
@@ -964,64 +1237,89 @@ export function App() {
         onCaptureFpga={() => void handleCaptureFpga()}
         onTogglePoll={(mode) => void handleTogglePoll(mode)}
         onFreezeLive={handleFreezeLive}
+        onToggleDmm={handleToggleDmm}
         onOpenTools={(tab) => setToolsTab(tab)}
         onToggleWinUsbHelp={() => setShowWinUsbHelp((v) => !v)}
       />
 
-      <main className="workspace">
-        <ScopeViewport
-          capture={activeCapture}
-          scale={resolvedScale}
-          view={activeView}
-          viewMode={settings.viewMode}
-          showCh1={showCh1}
-          showCh2={showCh2}
-          showScales={settings.showScales}
-          showBigReadouts={settings.showBigReadouts ?? true}
-          pinnedMetrics={settings.pinnedMetrics ?? DEFAULT_PINNED_METRICS}
-          showDeviceX={showDeviceX}
-          showDeviceY={showDeviceY}
-          useVisibleSlice={settings.useVisibleSlice}
-          theme={effectiveTheme}
-          ch1Color={ch1Color}
-          ch2Color={ch2Color}
-          cursors={cursors}
-          rxBytes={rxBytes}
-          statusText={statusText}
-          onViewChange={(view) =>
-            setViewState({ captureId: activeCapture?.id ?? null, view })
-          }
-          onCursorsChange={setCursors}
-          onToggleCh1={setShowCh1}
-          onToggleCh2={setShowCh2}
-          onCh1ColorChange={(next) => setSettings((s) => ({ ...s, ch1Color: next }))}
-          onCh2ColorChange={(next) => setSettings((s) => ({ ...s, ch2Color: next }))}
-          onToggleDeviceX={setShowDeviceX}
-          onToggleDeviceY={setShowDeviceY}
-          onViewModeChange={(viewMode) => setSettings((s) => ({ ...s, viewMode }))}
-          onToggleScales={(showScales) => setSettings((s) => ({ ...s, showScales }))}
-          onToggleBigReadouts={(showBigReadouts) =>
-            setSettings((s) => ({ ...s, showBigReadouts }))
-          }
-          onTogglePinnedMetric={handleTogglePinnedMetric}
-          onToggleVisibleSlice={(useVisibleSlice) =>
-            setSettings((s) => ({ ...s, useVisibleSlice }))
-          }
-          onFilesDropped={(files) => void handleOpenFiles(files)}
-        />
+      {dmmViewOpen ? (
+        <main className="workspace dmm-workspace">
+          <DmmView
+            connected={connected}
+            streaming={dmmStreaming}
+            probing={dmmProbing}
+            currentBaud={currentBaud}
+            latest={dmmLatest}
+            history={dmmHistory}
+            uiHold={dmmUiHold}
+            theme={effectiveTheme}
+            ch1Color={ch1Color}
+            onToggleUiHold={() => setDmmUiHold((v) => !v)}
+            onClearHistory={() => {
+              setDmmHistory([]);
+              setDmmLatest(null);
+            }}
+            onExportCsv={handleExportDmmCsv}
+            onStartLiveDmm={() => void handleEnterDmm()}
+            onBackToScope={() => void handleBackToScope()}
+          />
+        </main>
+      ) : (
+        <main className="workspace">
+          <ScopeViewport
+            capture={activeCapture}
+            scale={resolvedScale}
+            view={activeView}
+            viewMode={settings.viewMode}
+            showCh1={showCh1}
+            showCh2={showCh2}
+            showScales={settings.showScales}
+            showBigReadouts={settings.showBigReadouts ?? true}
+            pinnedMetrics={settings.pinnedMetrics ?? DEFAULT_PINNED_METRICS}
+            showDeviceX={showDeviceX}
+            showDeviceY={showDeviceY}
+            useVisibleSlice={settings.useVisibleSlice}
+            theme={effectiveTheme}
+            ch1Color={ch1Color}
+            ch2Color={ch2Color}
+            cursors={cursors}
+            rxBytes={rxBytes}
+            statusText={statusText}
+            onViewChange={(view) =>
+              setViewState({ captureId: activeCapture?.id ?? null, view })
+            }
+            onCursorsChange={setCursors}
+            onToggleCh1={setShowCh1}
+            onToggleCh2={setShowCh2}
+            onCh1ColorChange={(next) => setSettings((s) => ({ ...s, ch1Color: next }))}
+            onCh2ColorChange={(next) => setSettings((s) => ({ ...s, ch2Color: next }))}
+            onToggleDeviceX={setShowDeviceX}
+            onToggleDeviceY={setShowDeviceY}
+            onViewModeChange={(viewMode) => setSettings((s) => ({ ...s, viewMode }))}
+            onToggleScales={(showScales) => setSettings((s) => ({ ...s, showScales }))}
+            onToggleBigReadouts={(showBigReadouts) =>
+              setSettings((s) => ({ ...s, showBigReadouts }))
+            }
+            onTogglePinnedMetric={handleTogglePinnedMetric}
+            onToggleVisibleSlice={(useVisibleSlice) =>
+              setSettings((s) => ({ ...s, useVisibleSlice }))
+            }
+            onFilesDropped={(files) => void handleOpenFiles(files)}
+          />
 
-        <MeasurementPanel
-          capture={activeCapture}
-          scale={resolvedScale}
-          manualScale={settings.manualScale}
-          useVisibleSlice={settings.useVisibleSlice}
-          cursors={cursors}
-          pinnedMetrics={settings.pinnedMetrics ?? DEFAULT_PINNED_METRICS}
-          onTogglePinnedMetric={handleTogglePinnedMetric}
-          onManualScaleChange={(manualScale) => setSettings((s) => ({ ...s, manualScale }))}
-          onCursorsChange={setCursors}
-        />
-      </main>
+          <MeasurementPanel
+            capture={activeCapture}
+            scale={resolvedScale}
+            manualScale={settings.manualScale}
+            useVisibleSlice={settings.useVisibleSlice}
+            cursors={cursors}
+            pinnedMetrics={settings.pinnedMetrics ?? DEFAULT_PINNED_METRICS}
+            onTogglePinnedMetric={handleTogglePinnedMetric}
+            onManualScaleChange={(manualScale) => setSettings((s) => ({ ...s, manualScale }))}
+            onCursorsChange={setCursors}
+          />
+        </main>
+      )}
 
       <GalleryStrip
         captures={captures}
