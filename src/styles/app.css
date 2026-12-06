@@ -304,6 +304,7 @@ button.ghost:hover:not(:disabled) {
   min-height: 0;
   display: grid;
   grid-template-columns: 1fr 278px;
+  grid-template-rows: minmax(0, 1fr);
   gap: 0;
   overflow: hidden;
 }
@@ -311,6 +312,7 @@ button.ghost:hover:not(:disabled) {
 @media (max-width: 960px) {
   .workspace {
     grid-template-columns: 1fr;
+    grid-template-rows: auto;
     overflow-y: auto;
   }
 }
@@ -342,6 +344,8 @@ button.ghost:hover:not(:disabled) {
 }
 
 .scope-canvas {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   display: block;
@@ -358,6 +362,7 @@ button.ghost:hover:not(:disabled) {
 .drop-overlay {
   position: absolute;
   inset: 0;
+  z-index: 10;
   background: rgba(13, 17, 23, 0.82);
   display: flex;
   align-items: center;
@@ -536,6 +541,7 @@ button.ghost:hover:not(:disabled) {
 /* Measurement right sidebar */
 .inspector {
   background: var(--surface);
+  min-height: 0;
   overflow-y: auto;
   padding: 10px;
   display: flex;
@@ -947,7 +953,6 @@ button.ghost:hover:not(:disabled) {
 }
 
 .hud-edit-btn {
-  margin-left: auto;
   align-self: center;
   padding: 4px 9px;
   font-size: 11px;
@@ -1828,6 +1833,8 @@ button.ghost:hover:not(:disabled) {
 }
 
 .dmm-chart-canvas {
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
   height: 100%;
@@ -2573,4 +2580,201 @@ button.ghost:hover:not(:disabled) {
   align-items: center;
   gap: 8px;
   margin-top: 10px;
+}
+
+/* Simultaneous Oscilloscope + Mini-DMM overlay card (0x13) */
+.mini-dmm-strip {
+  margin-left: auto;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
+  padding: 5px 10px 6px 9px;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--ok);
+  border-radius: 6px;
+}
+
+.mini-dmm-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.mini-dmm-bottom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding-top: 3px;
+  border-top: 1px solid var(--row-border);
+}
+
+.mini-dmm-primary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.mini-dmm-lcd {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 2px 9px;
+  background: var(--stage-bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.mini-dmm-lcd.overload .mini-dmm-digits {
+  color: var(--warn);
+}
+
+.mini-dmm-delta {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--pink);
+}
+
+.mini-dmm-digits {
+  font-size: 21px;
+  font-weight: 700;
+  line-height: 1.08;
+  color: var(--ch1);
+  letter-spacing: 0.01em;
+}
+
+.mini-dmm-unit {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.mini-dmm-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.mini-dmm-mode {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--info);
+}
+
+.mini-dmm-flags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.mini-dmm-sub {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.mini-dmm-sub strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.mini-dmm-sub.warn {
+  color: var(--warn);
+}
+
+.mini-dmm-shunt-readout,
+.mini-dmm-stats {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.mini-dmm-stat {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.mini-dmm-stat-lbl {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+.mini-dmm-stats strong {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.mini-dmm-shunt-readout strong {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.mini-dmm-shunt-r,
+.mini-dmm-count {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.mini-dmm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.mini-dmm-actions button {
+  padding: 2px 7px;
+  font-size: 11px;
+}
+
+.mini-dmm-close {
+  font-size: 14px !important;
+  line-height: 1;
+  padding: 2px 6px !important;
+}
+
+.mini-dmm-shunt-drawer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 5px;
+  border-top: 1px solid var(--row-border);
+}
+
+.mini-dmm-shunt-input {
+  width: 78px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  padding: 3px 6px;
+}
+
+.mini-dmm-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.mini-dmm-presets button {
+  padding: 2px 6px;
+  font-size: 11px;
 }

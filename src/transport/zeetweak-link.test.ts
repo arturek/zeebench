@@ -1,12 +1,31 @@
 import { describe, expect, it } from "vitest";
 import { FS9922_BAUD_RATE, type DmmReading } from "../parsers/fs9922.ts";
 import {
+  ZWENV_COLUMNS,
+  ZWENV_FLAG_CH2,
+  ZWENV_HEADER_LEN,
+  ZWENV_STATE_LEN,
+  ZWENV_VERSION,
+  parseZwEnv,
+} from "../parsers/zwenv.ts";
+import { crc32 } from "../protocol/crc.ts";
+import {
+  CAP_DMM,
+  CAP_ENVELOPE,
   CAP_FLASH,
+  DMM_FLAG_ENABLED,
+  DMM_FLAG_FULLSCREEN,
+  DMM_FLAG_VALID,
   FRAME_BAUD_STATUS,
   FRAME_BUSY,
+  FRAME_CONTAINER_ENVELOPE,
   FRAME_CONTAINER_LCD_SCREENSHOT,
   FRAME_DATA,
   FRAME_DATA_ACK,
+  FRAME_DMM_DATA,
+  FRAME_DMM_READ,
+  FRAME_ENVELOPE,
+  FRAME_ENVELOPE_BEGIN,
   FRAME_ERROR,
   FRAME_HELLO,
   FRAME_INFO,
@@ -14,6 +33,7 @@ import {
   FRAME_LCD_SHOT_BEGIN,
   FRAME_OK,
   FRAME_SET_BAUD,
+  FRAME_UNKNOWN_TYPE,
   FrameParser,
   packFrame,
   type ParsedFrame,
@@ -21,10 +41,29 @@ import {
 import { calcCh340Divisor, type Ch340Divisor } from "./ch340-math.ts";
 import type { ByteTransport } from "./ch340.ts";
 import {
+  ScopeProtocolError,
   ZeeTweakLink,
   ackTimeoutMs,
   midFrameIdleTimeoutMs,
 } from "./zeetweak-link.ts";
+
+function buildTestZwEnv(opts: { ch2: boolean; tickMs: number }): Uint8Array {
+  const waveBytes = ZWENV_COLUMNS * (opts.ch2 ? 4 : 2);
+  const payload = new Uint8Array(waveBytes + ZWENV_STATE_LEN);
+  payload.fill(100, 0, waveBytes);
+  payload[waveBytes + 2] = opts.ch2 ? 1 : 0;
+  const out = new Uint8Array(ZWENV_HEADER_LEN + payload.length);
+  out.set(new TextEncoder().encode("ZWENV\0\0\0"), 0);
+  const dv = new DataView(out.buffer);
+  dv.setUint32(8, ZWENV_VERSION, true);
+  dv.setUint32(12, opts.ch2 ? ZWENV_FLAG_CH2 : 0, true);
+  dv.setUint32(16, ZWENV_COLUMNS, true);
+  dv.setUint32(20, ZWENV_STATE_LEN, true);
+  dv.setUint32(24, opts.tickMs, true);
+  dv.setUint32(28, crc32(payload), true);
+  out.set(payload, ZWENV_HEADER_LEN);
+  return out;
+}
 
 class MockTransport implements ByteTransport {
   baudRate = 115200;
@@ -91,6 +130,31 @@ describe("ZeeTweakLink", () => {
     expect(info.version).toBe(1);
     expect(info.maxControl).toBe(64);
     expect(info.maxData).toBe(1024);
+    expect(info.supportsFlashBackup).toBe(true);
+    expect(info.supportsEnvelope).toBe(false);
+    expect(info.supportsDmm).toBe(false);
+    link.dispose();
+  });
+
+  it("decodes CAP_ENVELOPE and CAP_DMM capability flags from HELLO INFO", async () => {
+    const transport = new MockTransport();
+    transport.onHostFrame = (frame) => {
+      if (frame.type === FRAME_HELLO) {
+        const p = new Uint8Array(9);
+        const dv = new DataView(p.buffer);
+        dv.setUint8(0, 1);
+        dv.setUint16(1, 64, true);
+        dv.setUint16(3, 1024, true);
+        dv.setUint32(5, 0x8f | CAP_ENVELOPE | CAP_DMM, true);
+        queueMicrotask(() => transport.emitRx(packFrame(FRAME_INFO, frame.seq, p)));
+      }
+    };
+
+    const link = new ZeeTweakLink(transport);
+    const info = await link.hello(1, 300);
+    expect(info.caps).toBe(0xbf);
+    expect(info.supportsEnvelope).toBe(true);
+    expect(info.supportsDmm).toBe(true);
     expect(info.supportsFlashBackup).toBe(true);
     link.dispose();
   });
@@ -445,6 +509,171 @@ describe("ZeeTweakLink", () => {
     burst[500] = 0xf8;
     transport.emitRx(burst);
     expect(suspected).toBe(1);
+    link.dispose();
+  });
+
+  it("captureEnvelope (0x12) transfers 1-CH (1,172 B) and 2-CH (1,772 B) ZWENV containers in 2 DATA frames", async () => {
+    const transport = new MockTransport();
+    transport.baudRate = 1500000;
+    const env1 = buildTestZwEnv({ ch2: false, tickMs: 1001 });
+    const env2 = buildTestZwEnv({ ch2: true, tickMs: 2002 });
+    let activeBlob = env1;
+    let seenReqSeq = 0;
+
+    transport.onHostFrame = (frame) => {
+      if (frame.type === FRAME_ENVELOPE) {
+        expect(frame.seq).toBeGreaterThan(0);
+        expect(frame.payload.length).toBe(0);
+        seenReqSeq = frame.seq;
+        const begin = new Uint8Array(10);
+        const dv = new DataView(begin.buffer);
+        dv.setUint8(0, FRAME_OK);
+        dv.setUint16(1, frame.seq, true);
+        dv.setUint8(3, FRAME_CONTAINER_ENVELOPE);
+        dv.setUint16(4, 1024, true);
+        dv.setUint32(6, activeBlob.length, true);
+        queueMicrotask(() => transport.emitRx(packFrame(FRAME_ENVELOPE_BEGIN, frame.seq, begin)));
+      } else if (frame.type === FRAME_DATA_ACK) {
+        const dv = new DataView(frame.payload.buffer, frame.payload.byteOffset);
+        const nextExpected = dv.getUint16(2, true);
+        const offset = nextExpected * 1024;
+        if (offset < activeBlob.length) {
+          const slice = activeBlob.subarray(offset, Math.min(activeBlob.length, offset + 1024));
+          queueMicrotask(() => transport.emitRx(packFrame(FRAME_DATA, nextExpected, slice)));
+        }
+      }
+    };
+
+    const link = new ZeeTweakLink(transport);
+    const res1 = await link.captureEnvelope();
+    expect(seenReqSeq).toBeGreaterThan(0);
+    expect(res1.frames).toBe(2);
+    expect(res1.data.length).toBe(1172);
+    const parsed1 = parseZwEnv(res1.data);
+    expect(parsed1.ch2Enabled).toBe(false);
+    expect(parsed1.tickMs).toBe(1001);
+
+    activeBlob = env2;
+    const res2 = await link.captureEnvelope();
+    expect(res2.frames).toBe(2);
+    expect(res2.data.length).toBe(1772);
+    const parsed2 = parseZwEnv(res2.data);
+    expect(parsed2.ch2Enabled).toBe(true);
+    expect(parsed2.tickMs).toBe(2002);
+    link.dispose();
+  });
+
+  it("readDmm (0x13) parses valid, disabled/invalid, and fullscreen 0x93 responses", async () => {
+    const transport = new MockTransport();
+    transport.baudRate = 1500000;
+    const fsPkt = Uint8Array.from([
+      0x2b, 0x33, 0x33, 0x30, 0x35, 0x20, 0x31, 0x30, 0x00, 0x00, 0x80, 0x21, 0x0d, 0x0a,
+    ]); // +3.305 V DC AUTO
+
+    let nextResp: { flags: number; modeIndex: number; pkt: Uint8Array } | "unknown" = {
+      flags: DMM_FLAG_VALID | DMM_FLAG_ENABLED,
+      modeIndex: 1,
+      pkt: fsPkt,
+    };
+
+    transport.onHostFrame = (frame) => {
+      if (frame.type === FRAME_DMM_READ) {
+        expect(frame.payload.length).toBe(0);
+        if (nextResp === "unknown") {
+          const err = new Uint8Array([FRAME_UNKNOWN_TYPE, FRAME_DMM_READ, 0, 0]);
+          queueMicrotask(() => transport.emitRx(packFrame(FRAME_ERROR, frame.seq, err)));
+          return;
+        }
+        const payload = new Uint8Array(16);
+        payload[0] = nextResp.flags;
+        payload[1] = nextResp.modeIndex;
+        payload.set(nextResp.pkt, 2);
+        queueMicrotask(() => transport.emitRx(packFrame(FRAME_DMM_DATA, frame.seq, payload)));
+      }
+    };
+
+    const link = new ZeeTweakLink(transport);
+
+    // 1. Valid mini-DMM reading
+    const r1 = await link.readDmm(300);
+    expect(r1.valid).toBe(true);
+    expect(r1.enabled).toBe(true);
+    expect(r1.fullscreen).toBe(false);
+    expect(r1.modeIndex).toBe(1);
+    expect(r1.reading?.displayDigits).toBe("3.305");
+    expect(r1.reading?.unitLabel).toBe("V");
+    expect(r1.reading?.value).toBeCloseTo(3.305);
+
+    // 2. Disabled / zeroed packet (VALID == 0)
+    nextResp = { flags: 0, modeIndex: 0, pkt: new Uint8Array(14) };
+    const r2 = await link.readDmm(300);
+    expect(r2.valid).toBe(false);
+    expect(r2.enabled).toBe(false);
+    expect(r2.fullscreen).toBe(false);
+    expect(r2.reading).toBeNull();
+
+    // 3. Fullscreen flag
+    nextResp = {
+      flags: DMM_FLAG_VALID | DMM_FLAG_ENABLED | DMM_FLAG_FULLSCREEN,
+      modeIndex: 4,
+      pkt: fsPkt,
+    };
+    const r3 = await link.readDmm(300);
+    expect(r3.valid).toBe(true);
+    expect(r3.enabled).toBe(true);
+    expect(r3.fullscreen).toBe(true);
+    expect(r3.modeIndex).toBe(4);
+    expect(r3.reading?.displayDigits).toBe("3.305");
+
+    // 4. Older firmware without 0x13 returns UNKNOWN_TYPE error
+    nextResp = "unknown";
+    await expect(link.readDmm(300)).rejects.toBeInstanceOf(ScopeProtocolError);
+    link.dispose();
+  });
+
+  it("serializes concurrent framed commands (captureEnvelope + readDmm) cleanly", async () => {
+    const transport = new MockTransport();
+    transport.baudRate = 1500000;
+    const env = buildTestZwEnv({ ch2: false, tickMs: 7777 });
+    const fsPkt = Uint8Array.from([
+      0x2b, 0x35, 0x30, 0x30, 0x30, 0x20, 0x31, 0x30, 0x00, 0x00, 0x80, 0x10, 0x0d, 0x0a,
+    ]);
+    const order: number[] = [];
+
+    transport.onHostFrame = (frame) => {
+      if (frame.type === FRAME_ENVELOPE) {
+        order.push(FRAME_ENVELOPE);
+        const begin = new Uint8Array(10);
+        const dv = new DataView(begin.buffer);
+        dv.setUint8(0, FRAME_OK);
+        dv.setUint16(1, frame.seq, true);
+        dv.setUint8(3, FRAME_CONTAINER_ENVELOPE);
+        dv.setUint16(4, 1024, true);
+        dv.setUint32(6, env.length, true);
+        queueMicrotask(() => transport.emitRx(packFrame(FRAME_ENVELOPE_BEGIN, frame.seq, begin)));
+      } else if (frame.type === FRAME_DATA_ACK) {
+        const dv = new DataView(frame.payload.buffer, frame.payload.byteOffset);
+        const nextExpected = dv.getUint16(2, true);
+        const offset = nextExpected * 1024;
+        if (offset < env.length) {
+          const slice = env.subarray(offset, Math.min(env.length, offset + 1024));
+          queueMicrotask(() => transport.emitRx(packFrame(FRAME_DATA, nextExpected, slice)));
+        }
+      } else if (frame.type === FRAME_DMM_READ) {
+        order.push(FRAME_DMM_READ);
+        const payload = new Uint8Array(16);
+        payload[0] = DMM_FLAG_VALID | DMM_FLAG_ENABLED;
+        payload[1] = 0;
+        payload.set(fsPkt, 2);
+        queueMicrotask(() => transport.emitRx(packFrame(FRAME_DMM_DATA, frame.seq, payload)));
+      }
+    };
+
+    const link = new ZeeTweakLink(transport);
+    const [envRes, dmmRes] = await Promise.all([link.captureEnvelope(), link.readDmm(300)]);
+    expect(order).toEqual([FRAME_ENVELOPE, FRAME_DMM_READ]);
+    expect(parseZwEnv(envRes.data).tickMs).toBe(7777);
+    expect(dmmRes.reading?.displayDigits).toBe("5.000");
     link.dispose();
   });
 });

@@ -3,9 +3,10 @@ import {
   type DeviceVariant,
 } from "../parsers/screenshot.ts";
 import { SUPPORTED_BAUD_RATES } from "../protocol/frame.ts";
-import type { ThemeMode } from "../storage/db.ts";
+import type { LiveWaveformMode, ThemeMode } from "../storage/db.ts";
 
 export type PollMode = "lcd" | "fpga" | null;
+export type LiveActiveSubmode = "lcd" | "envelope" | "fpga" | null;
 
 export interface ConnectionBarProps {
   webUsbAvailable: boolean;
@@ -15,6 +16,12 @@ export interface ConnectionBarProps {
   currentBaud: number;
   targetBaud: number;
   autoBaudOnConnect: boolean;
+  supportsEnvelope: boolean;
+  supportsDmm: boolean;
+  liveWaveformMode: LiveWaveformMode;
+  liveActiveSubmode: LiveActiveSubmode;
+  miniDmmVisible: boolean;
+  miniDmmEnabledOnScope: boolean;
   themeMode: ThemeMode;
   deviceVariant: DeviceVariant;
   pollMode: PollMode;
@@ -25,6 +32,7 @@ export interface ConnectionBarProps {
   showWinUsbHelp: boolean;
   onTargetBaudChange: (baud: number) => void;
   onToggleAutoBaud: (enabled: boolean) => void;
+  onLiveWaveformModeChange: (mode: LiveWaveformMode) => void;
   onCycleTheme: () => void;
   onVariantChange: (variant: DeviceVariant) => void;
   onConnect: () => void;
@@ -37,6 +45,7 @@ export interface ConnectionBarProps {
   onCaptureFpga: () => void;
   onTogglePoll: (mode: "lcd" | "fpga") => void;
   onFreezeLive: () => void;
+  onToggleMiniDmm: () => void;
   onToggleDmm: () => void;
   onOpenTools: (tab: "gallery" | "flash" | "firmware" | "demos") => void;
   onStartTour: () => void;
@@ -57,14 +66,28 @@ export function ConnectionBar(props: ConnectionBarProps) {
     targetBaud,
     deviceVariant,
     pollMode,
+    liveActiveSubmode,
     liveFps,
     hasLivePreview,
     dmmViewOpen,
     dmmStreaming,
+    supportsEnvelope,
+    supportsDmm,
+    liveWaveformMode,
+    miniDmmVisible,
+    miniDmmEnabledOnScope,
     showWinUsbHelp,
   } = props;
 
   const canCmd = connected && !busy && pollMode === null && !dmmStreaming;
+  const liveLabel =
+    liveActiveSubmode === "envelope"
+      ? "ENV"
+      : liveActiveSubmode === "fpga"
+        ? "FPGA 60k"
+        : pollMode
+          ? pollMode.toUpperCase()
+          : "";
 
   return (
     <header className="top-bar">
@@ -84,12 +107,17 @@ export function ConnectionBar(props: ConnectionBarProps) {
           </span>
           {pollMode && (
             <span className="badge live">
-              LIVE {pollMode.toUpperCase()}
+              LIVE {liveLabel}
               {liveFps !== null ? ` · ${liveFps.toFixed(1)} FPS` : ""}
             </span>
           )}
           {dmmStreaming && !pollMode && (
             <span className="badge live">LIVE DMM · 2400</span>
+          )}
+          {!dmmStreaming && connected && supportsDmm && miniDmmEnabledOnScope && (
+            <span className="badge live" title="Mini-DMM active on scope (polled via framed 0x13)">
+              MINI-DMM · 0x13
+            </span>
           )}
         </div>
 
@@ -251,20 +279,51 @@ export function ConnectionBar(props: ConnectionBarProps) {
               className={pollMode === "fpga" ? "active" : ""}
               disabled={!connected || (busy && pollMode !== "fpga") || pollMode === "lcd"}
               onClick={() => props.onTogglePoll("fpga")}
+              title={
+                supportsEnvelope && liveWaveformMode === "fast"
+                  ? "Stream fast 300-column envelopes (0x12, ~20–25+ FPS); automatically fetches a full 60k FPGA capture on Stop/Freeze"
+                  : "Stream full 60k FPGA waveform captures (0x11)"
+              }
             >
               {pollMode === "fpga" ? "Stop Live Waveform" : "Live Waveform"}
             </button>
+            {connected && supportsEnvelope && (
+              <select
+                aria-label="Live waveform transfer mode"
+                value={liveWaveformMode}
+                disabled={pollMode === "lcd" || dmmStreaming}
+                title="Fast (0x12): ~20–25+ FPS 300-col live envelope + auto 60k fetch on Stop. 60k (0x11): full FPGA depth every frame."
+                onChange={(e) => props.onLiveWaveformModeChange(e.target.value as LiveWaveformMode)}
+              >
+                <option value="fast">Live: Fast (0x12)</option>
+                <option value="full">Live: 60k (0x11)</option>
+              </select>
+            )}
             {hasLivePreview && !dmmViewOpen && (
               <button className="primary" onClick={props.onFreezeLive}>
                 Freeze to Gallery
               </button>
             )}
             <div className="sep" />
+            {connected && supportsDmm && !dmmViewOpen && (
+              <button
+                className={miniDmmVisible ? "active" : ""}
+                disabled={dmmStreaming}
+                onClick={props.onToggleMiniDmm}
+                title={
+                  miniDmmEnabledOnScope
+                    ? "Toggle live Mini-DMM overlay strip (Mini-DMM active on scope)"
+                    : "Show/hide live Mini-DMM overlay strip (polled via 0x13 without leaving scope mode)"
+                }
+              >
+                {miniDmmEnabledOnScope ? "Mini-DMM ●" : "Mini-DMM"}
+              </button>
+            )}
             <button
               className={dmmViewOpen ? "active" : ""}
               disabled={busy && !dmmViewOpen}
               onClick={props.onToggleDmm}
-              title="Switch to Digital Multimeter view (FS9922 @ 2400 baud; auto-detects ZeeTweak fullscreen DMM)"
+              title="Switch to Digital Multimeter view (FS9922 @ 2400 baud or framed 0x13)"
             >
               {dmmViewOpen ? "Scope View" : "Multimeter (DMM)"}
             </button>

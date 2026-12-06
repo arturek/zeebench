@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useMemo, useState } from "react";
 import {
   fftUnitXToFreq,
@@ -44,6 +45,7 @@ export interface PinnedMetricsBarProps {
   mathTraces?: readonly ComputedMathTrace[];
   cursors: CursorState;
   pinnedMetrics: readonly MetricKey[];
+  rightSlot?: ReactNode;
   onToggleMetric: (key: MetricKey) => void;
 }
 
@@ -60,6 +62,7 @@ export function PinnedMetricsBar({
   mathTraces = [],
   cursors,
   pinnedMetrics,
+  rightSlot,
   onToggleMetric,
 }: PinnedMetricsBarProps) {
   const [editing, setEditing] = useState(false);
@@ -381,6 +384,7 @@ export function PinnedMetricsBar({
         >
           {editing ? "Done" : "Pin…"}
         </button>
+        {rightSlot}
       </div>
 
       {editing && (

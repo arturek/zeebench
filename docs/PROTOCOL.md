@@ -68,10 +68,12 @@ When a USB bus hiccup still drops bytes mid-frame, `ZeeTweakLink` uses visibilit
 ### Commands & Responses
 | Request | Response | Payload / Behavior |
 |---------|----------|--------------------|
-| `0x01 HELLO` | `0x81 INFO` | `<BHHI(version, maxControl, maxData, caps)` (`caps & 0x80` = flash backup supported) |
+| `0x01 HELLO` | `0x81 INFO` | `<BHHI(version, maxControl, maxData, caps)` (`0x10` = `CAP_ENVELOPE`, `0x20` = `CAP_DMM`, `0x80` = `CAP_FLASH`; official ZeeTweak 5.0 reports `0x8F`) |
 | `0x02 SET_BAUD` (`<I rate`) | `0x82 BAUD_STATUS` (`<B status`) | On `OK (0)`, switch CH340 baud in-place and confirm with `HELLO` within `1.0 s` (scope auto-reverts if unconfirmed) |
 | `0x10 LCD_SCREENSHOT` | `0x90 BEGIN` (`kind=1`) → `0xC0 DATA` / `0x40 DATA_ACK` | `ZWSHOT\0\0` container |
 | `0x11 FPGA_CAPTURE` | `0x91 BEGIN` (`kind=2`) → `0xC0 DATA` / `0x40 DATA_ACK` | `ZWDUMP\0\0` container |
+| `0x12 ENVELOPE` | `0x92 BEGIN` (`kind=4`) → `0xC0 DATA` / `0x40 DATA_ACK` | `ZWENV\0\0\0` container (`1,172 B` 1-CH or `1,772 B` 2-CH, gated on `CAP_ENVELOPE = 0x10`) |
+| `0x13 DMM_READ` | `0x93 DMM_DATA` (`16 B`) | `<BB14s(flags, modeIndex, fs9922Packet)` (`flags`: `0x01 VALID`, `0x02 ENABLED`, `0x04 FULLSCREEN`; gated on `CAP_DMM = 0x20`) |
 | `0x17 PERSIST` (`<II addr, len`) | `0x97 BEGIN` (`kind=3`) → `0xC0 DATA` / `0x40 DATA_ACK` | `ZWFLSH\0\0` container (`0x08096000..0x080FF000`) |
 | `0x40 DATA_ACK` | — | `<HHB(xid, nextExpected, status)` |
 | `0x41 ABORT` | — | `<H(xid)` |
@@ -89,6 +91,11 @@ When a USB bus hiccup still drops bytes mid-frame, `ZeeTweakLink` uses visibilit
 - Sample encoding: `encoding=0` RAW or `encoding=1` 1000-sample blocks (`mode=0` raw, `mode=1` 4-bit zigzag delta with `0xF` + 8-bit escape).
 - Followed by `340 B` settings + `2 × 100 B` measurements (DSO3D12 layout). All 5 sections verified with IEEE CRC-32.
 
+### `ZWENV\0\0\0` (Fast Live Envelope, v1, 32 B header)
+- 32 B LE header: `"ZWENV\0\0\0"` (`0..7`), `version=1` (`8..11`), `flags` (`12..15`: `0x01 CH2`, `0x02 BUSY`, `0x04 ROLL`, `0x08 ZOOM`), `columns=300` (`16..19`), `state_len=540` (`20..23`), `tick_ms` (`24..27`), `payload_crc32` (`28..31`, IEEE CRC-32 over all bytes after the 32 B header).
+- Payload: `ch1Min[300]`, `ch1Max[300]`, optional `ch2Min[300]`, `ch2Max[300]` (when `flags & 0x01`), followed by `state[540]` (`340 B` DSO3D12 settings + `100 B` CH1 measurements + `100 B` CH2 measurements). Waveform bytes use `0..255` inverted screen coordinates identical to 2048 B Gallery screenshots.
+- Used automatically for fast (~20–25+ FPS) Live Waveform streaming when `caps & CAP_ENVELOPE (0x10)` is advertised (configurable via `localStorage["zeebench:settings:v1"].liveWaveformMode`: `"fast"` default or `"full"` for 60k `0x11` live). Stopping or freezing fast Live mode automatically pulls one full 60k `0x11` capture for deep zoom, FFT, and protocol decoding.
+
 ### `ZWFLSH\0\0` (Persistent Flash Backup, v1, 32 B header)
 - Covers persistent flash window `0x08096000..0x080FF000` (`430,080 B`), IEEE CRC-32 verified.
 
@@ -103,6 +110,10 @@ When a USB bus hiccup still drops bytes mid-frame, `ZeeTweakLink` uses visibilit
 
 ### `.zwcap` CBOR Container
 - 8-byte magic `ZWCAP\x00\x01\x00` + CBOR-encoded array of `CaptureRecord` objects, interoperable with `wm-tools`.
+
+### Framed DMM Reading (`0x13` / `0x93`, `CAP_DMM = 0x20`)
+- Single control frame request `0x13` (empty payload) → response `0x93` (`16 B` payload): `flags` (`u8`: `0x01 VALID`, `0x02 ENABLED`, `0x04 FULLSCREEN`), `mode_index` (`u8`, `0..11`), and a standard 14-byte `FS9922-DMM4` packet (zeroed when `VALID == 0`).
+- When `caps & CAP_DMM (0x20)` is advertised in oscilloscope mode, `zeebench` polls `0x13` at ~4.5 Hz (interleaved cleanly between `0x12` frames during Live mode, or on an idle timer without interrupting passive pushes) with no baud switching, and surfaces a live Mini-DMM overlay strip wired into FS9922 parsing, session stats, Software Tare (Δ), Shunt/Power calculations, full trend view, and CSV export.
 
 ### Fullscreen DMM Stream (`FS9922-DMM4` @ `2400` baud 8N1)
 - In ZeeTweak 5.x fullscreen DMM mode (`Shift + DMM`), the scope automatically switches UART to `2400` baud and streams standard 14-byte Fortune Semiconductor **FS9922-DMM4** packets:

@@ -1,7 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { concatBytes } from "./bytes.ts";
 import {
+  CAP_DMM,
+  CAP_ENVELOPE,
+  CAP_FLASH,
+  DMM_FLAG_ENABLED,
+  DMM_FLAG_FULLSCREEN,
+  DMM_FLAG_VALID,
+  FRAME_CONTAINER_ENVELOPE,
   FRAME_DATA,
+  FRAME_DMM_DATA,
+  FRAME_DMM_READ,
+  FRAME_ENVELOPE,
+  FRAME_ENVELOPE_BEGIN,
   FRAME_HELLO,
   FRAME_INFO,
   FRAME_VERSION,
@@ -68,5 +79,49 @@ describe("ZeeTweak FrameParser", () => {
     const out = parser.pop();
     expect(out?.crcOk).toBe(true);
     expect(out?.seq).toBe(43);
+  });
+
+  it("exposes experimental envelope (0x12) and framed DMM (0x13) protocol constants and round-trips frames", () => {
+    expect(FRAME_ENVELOPE).toBe(0x12);
+    expect(FRAME_ENVELOPE_BEGIN).toBe(0x92);
+    expect(FRAME_CONTAINER_ENVELOPE).toBe(4);
+    expect(CAP_ENVELOPE).toBe(0x10);
+
+    expect(FRAME_DMM_READ).toBe(0x13);
+    expect(FRAME_DMM_DATA).toBe(0x93);
+    expect(CAP_DMM).toBe(0x20);
+    expect(CAP_FLASH).toBe(0x80);
+    expect(DMM_FLAG_VALID).toBe(0x01);
+    expect(DMM_FLAG_ENABLED).toBe(0x02);
+    expect(DMM_FLAG_FULLSCREEN).toBe(0x04);
+
+    const dmmPayload = new Uint8Array(16);
+    dmmPayload[0] = DMM_FLAG_VALID | DMM_FLAG_ENABLED;
+    dmmPayload[1] = 3;
+    const parser = new FrameParser({ nowMs: () => 0 });
+    parser.feed(
+      concatBytes([
+        packFrame(FRAME_ENVELOPE, 5),
+        packFrame(FRAME_DMM_READ, 6),
+        packFrame(FRAME_DMM_DATA, 6, dmmPayload),
+      ]),
+    );
+
+    const fEnv = parser.pop();
+    expect(fEnv?.type).toBe(FRAME_ENVELOPE);
+    expect(fEnv?.seq).toBe(5);
+    expect(fEnv?.payload.length).toBe(0);
+    expect(fEnv?.crcOk).toBe(true);
+
+    const fDmmReq = parser.pop();
+    expect(fDmmReq?.type).toBe(FRAME_DMM_READ);
+    expect(fDmmReq?.seq).toBe(6);
+
+    const fDmmResp = parser.pop();
+    expect(fDmmResp?.type).toBe(FRAME_DMM_DATA);
+    expect(fDmmResp?.seq).toBe(6);
+    expect(fDmmResp?.payload.length).toBe(16);
+    expect(fDmmResp?.payload[0]).toBe(DMM_FLAG_VALID | DMM_FLAG_ENABLED);
+    expect(fDmmResp?.payload[1]).toBe(3);
   });
 });

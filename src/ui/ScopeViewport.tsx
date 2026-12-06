@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import {
   FFT_WINDOWS,
@@ -84,6 +85,7 @@ export interface ScopeViewportProps {
   busy: boolean;
   tourOpen: boolean;
   tourSeen: boolean;
+  miniDmmSlot?: ReactNode;
   onConnect: () => void;
   onCaptureFpga: () => void;
   onCaptureLcd: () => void;
@@ -184,7 +186,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
   const onActiveViewChangeRef = useRef(activeViewHandler);
   onActiveViewChangeRef.current = activeViewHandler;
 
-  const [size, setSize] = useState({ width: 800, height: 460 });
+  const [size, setSize] = useState({ width: 800, height: 460, dpr: 1 });
   const [dragOver, setDragOver] = useState(false);
   const [hoverCursorCss, setHoverCursorCss] = useState<string>("crosshair");
   const [hoveredCursor, setHoveredCursor] = useState<HoveredCursor | null>(null);
@@ -230,19 +232,29 @@ export function ScopeViewport(props: ScopeViewportProps) {
       (capture.visibleRange.start > 0 || capture.visibleRange.end < totalPts),
   );
 
-  // Track stage size for crisp HiDPI rendering
+  // Track stage size & DPR for crisp 1:1 HiDPI rendering
   useEffect(() => {
     const el = stageRef.current;
     if (!el) return;
-    const obs = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      if (!entry) return;
-      const w = Math.max(200, Math.floor(entry.contentRect.width));
-      const h = Math.max(180, Math.floor(entry.contentRect.height));
-      setSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
-    });
+    const syncSize = (): void => {
+      const r = el.getBoundingClientRect();
+      const w = Math.max(200, Math.round(r.width));
+      const h = Math.max(180, Math.round(r.height));
+      const dpr = Math.min(window.devicePixelRatio || 1, 3);
+      setSize((prev) =>
+        prev.width === w && prev.height === h && prev.dpr === dpr
+          ? prev
+          : { width: w, height: h, dpr },
+      );
+    };
+    syncSize();
+    const obs = new ResizeObserver(syncSize);
     obs.observe(el);
-    return () => obs.disconnect();
+    window.addEventListener("resize", syncSize);
+    return () => {
+      obs.disconnect();
+      window.removeEventListener("resize", syncSize);
+    };
   }, []);
 
   // Native non-passive wheel listener for smooth proportional high-res wheel zoom & thumbwheel pan
@@ -374,14 +386,17 @@ export function ScopeViewport(props: ScopeViewportProps) {
     if (isLcd) return;
     const canvas = scopeCanvasRef.current;
     if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const cssW = rect.width > 10 ? Math.round(rect.width) : size.width;
+    const cssH = rect.height > 10 ? Math.round(rect.height) : size.height;
     const dpr = Math.min(window.devicePixelRatio || 1, 3);
-    canvas.width = Math.round(size.width * dpr);
-    canvas.height = Math.round(size.height * dpr);
+    canvas.width = Math.round(cssW * dpr);
+    canvas.height = Math.round(cssH * dpr);
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     if (isXy) {
-      plotRectRef.current = renderXyCanvas(ctx, size.width, size.height, {
+      plotRectRef.current = renderXyCanvas(ctx, cssW, cssH, {
         capture,
         scale,
         xyData,
@@ -397,7 +412,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
         ch2Color: props.ch2Color,
       });
     } else if (isFft) {
-      plotRectRef.current = renderFftCanvas(ctx, size.width, size.height, {
+      plotRectRef.current = renderFftCanvas(ctx, cssW, cssH, {
         capture,
         scale,
         fftConfig,
@@ -414,7 +429,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
         ch2Color: props.ch2Color,
       });
     } else {
-      plotRectRef.current = renderScopeCanvas(ctx, size.width, size.height, {
+      plotRectRef.current = renderScopeCanvas(ctx, cssW, cssH, {
         capture,
         scale,
         view,
@@ -706,9 +721,11 @@ export function ScopeViewport(props: ScopeViewportProps) {
     }
   };
 
+  const showPinnedBar = Boolean(props.showBigReadouts && capture && !isLcd);
+
   return (
     <div className="viewport-col">
-      {props.showBigReadouts && capture && !isLcd && (
+      {showPinnedBar && capture ? (
         <PinnedMetricsBar
           capture={capture}
           scale={scale}
@@ -722,8 +739,15 @@ export function ScopeViewport(props: ScopeViewportProps) {
           mathTraces={props.mathTraces}
           cursors={cursors}
           pinnedMetrics={props.pinnedMetrics}
+          rightSlot={props.miniDmmSlot}
           onToggleMetric={props.onTogglePinnedMetric}
         />
+      ) : (
+        props.miniDmmSlot && (
+          <div className="hud-strip">
+            <div className="hud-cards">{props.miniDmmSlot}</div>
+          </div>
+        )
       )}
 
       {capture && !isLcd && !isXy && !isFft && !isUnitView(view) && (
@@ -876,7 +900,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
                   ref={emptyFileInputRef}
                   type="file"
                   multiple
-                  accept=".zwcap,.bin,.txt,.zwshot,.zwdump,.zwflsh,.zflsh,.fls,.dat"
+                  accept=".zwcap,.bin,.txt,.zwshot,.zwdump,.zwenv,.zwflsh,.zflsh,.fls,.dat"
                   style={{ display: "none" }}
                   onChange={(e) => {
                     if (e.target.files && e.target.files.length > 0) {
@@ -896,8 +920,8 @@ export function ScopeViewport(props: ScopeViewportProps) {
 
               <div className="stage-welcome-foot">
                 Or drop <code>.zwcap</code> · <code>.bin</code> · <code>.txt</code> ·{" "}
-                <code>.zwshot</code> · <code>.zwdump</code> · <code>.zwflsh</code> ·{" "}
-                <code>.fls</code> onto this grid
+                <code>.zwshot</code> · <code>.zwdump</code> · <code>.zwenv</code> ·{" "}
+                <code>.zwflsh</code> · <code>.fls</code> onto this grid
               </div>
               <div className="stage-welcome-legal">
                 Provided &ldquo;as is&rdquo; — use at your own risk · Runs locally in your browser ·{" "}
@@ -922,7 +946,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
         )}
         {dragOver && (
           <div className="drop-overlay">
-            Drop .zwcap / .bin / .txt / .zwshot / .zwdump / .zwflsh / .fls file
+            Drop .zwcap / .bin / .txt / .zwshot / .zwdump / .zwenv / .zwflsh / .fls file
           </div>
         )}
       </div>

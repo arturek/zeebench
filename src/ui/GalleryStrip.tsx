@@ -34,6 +34,9 @@ function tagFor(cap: CaptureItem): { label: string; cls: string; detail: string 
       detail: cap.lcd ? `${cap.lcd.width}×${cap.lcd.height}` : "LCD",
     };
   }
+  if (cap.kind === "live-envelope") {
+    return { label: "ENV", cls: "gallery", detail: `${getSampleCount(cap)} px` };
+  }
   if (cap.kind === "gallery-screenshot") {
     return { label: "GAL", cls: "gallery", detail: `${getSampleCount(cap)} px` };
   }
@@ -94,7 +97,7 @@ export function GalleryStrip(props: GalleryStripProps) {
             ref={fileInputRef}
             type="file"
             multiple
-            accept=".zwcap,.bin,.txt,.zwshot,.zwdump,.zwflsh,.zflsh,.fls,.dat"
+            accept=".zwcap,.bin,.txt,.zwshot,.zwdump,.zwenv,.zwflsh,.zflsh,.fls,.dat"
             style={{ display: "none" }}
             onChange={(e) => {
               if (e.target.files && e.target.files.length > 0) {

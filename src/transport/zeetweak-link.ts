@@ -9,22 +9,33 @@ import {
   FS9922_BAUD_RATE,
   Fs9922StreamParser,
   looksLikeLowBaudDmmBurst,
+  parseFs9922Packet,
   type DmmReading,
 } from "../parsers/fs9922.ts";
 import { concatBytes } from "../protocol/bytes.ts";
 import {
   AUTO_BAUD_PROBE_ORDER,
+  CAP_DMM,
+  CAP_ENVELOPE,
   CAP_FLASH,
+  DMM_FLAG_ENABLED,
+  DMM_FLAG_FULLSCREEN,
+  DMM_FLAG_VALID,
   FRAME_ABORT,
   FRAME_BAD_RATE,
   FRAME_BAUD_STATUS,
   FRAME_BUSY,
+  FRAME_CONTAINER_ENVELOPE,
   FRAME_CONTAINER_FLASH,
   FRAME_CONTAINER_FPGA_CAPTURE,
   FRAME_CONTAINER_LCD_SCREENSHOT,
   FRAME_CRC_ERROR,
   FRAME_DATA,
   FRAME_DATA_ACK,
+  FRAME_DMM_DATA,
+  FRAME_DMM_READ,
+  FRAME_ENVELOPE,
+  FRAME_ENVELOPE_BEGIN,
   FRAME_ERROR,
   FRAME_FPGA_CAPTURE,
   FRAME_FPGA_CAPTURE_BEGIN,
@@ -55,7 +66,20 @@ export interface ScopeInfo {
   maxControl: number;
   maxData: number;
   caps: number;
+  supportsEnvelope: boolean;
+  supportsDmm: boolean;
   supportsFlashBackup: boolean;
+}
+
+export interface FramedDmmResult {
+  flags: number;
+  valid: boolean;
+  enabled: boolean;
+  fullscreen: boolean;
+  modeIndex: number;
+  packet: Uint8Array;
+  reading: DmmReading | null;
+  elapsedMs: number;
 }
 
 export interface TransferResult {
@@ -172,6 +196,7 @@ export class ZeeTweakLink {
   private pushStartMs = 0;
   private pushTimer: ReturnType<typeof setTimeout> | null = null;
   private seqCounter = 0;
+  private framedQueue: Promise<void> = Promise.resolve();
 
   constructor(transport: ByteTransport, options: LinkOptions = {}) {
     this.transport = transport;
@@ -195,6 +220,10 @@ export class ZeeTweakLink {
 
   get isDmmMode(): boolean {
     return this.activeMode === "dmm";
+  }
+
+  get hasPendingPassiveData(): boolean {
+    return this.pushBytes > 0;
   }
 
   dispose(): void {
@@ -493,18 +522,26 @@ export class ZeeTweakLink {
     }
   }
 
-  private async runFramed<T>(fn: () => Promise<T>): Promise<T> {
-    this.clearPushBuffer();
-    this.parser.reset();
-    this.activeMode = "framed";
-    try {
-      return await fn();
-    } finally {
-      this.frameWaiter = null;
-      this.chunkActivityListener = null;
+  private runFramed<T>(fn: () => Promise<T>): Promise<T> {
+    const run = async (): Promise<T> => {
+      this.clearPushBuffer();
       this.parser.reset();
-      this.activeMode = "passive";
-    }
+      this.activeMode = "framed";
+      try {
+        return await fn();
+      } finally {
+        this.frameWaiter = null;
+        this.chunkActivityListener = null;
+        this.parser.reset();
+        this.activeMode = "passive";
+      }
+    };
+    const next = this.framedQueue.then(run, run);
+    this.framedQueue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
   }
 
   private async sendHelloInFramed(attempts = 3, timeoutMs?: number): Promise<ScopeInfo> {
@@ -528,6 +565,8 @@ export class ZeeTweakLink {
           maxControl: dv.getUint16(1, true),
           maxData: dv.getUint16(3, true),
           caps,
+          supportsEnvelope: (caps & CAP_ENVELOPE) !== 0,
+          supportsDmm: (caps & CAP_DMM) !== 0,
           supportsFlashBackup: (caps & CAP_FLASH) !== 0,
         };
       } catch (err) {
@@ -812,8 +851,10 @@ export class ZeeTweakLink {
         }
 
         if (
-          (frame.type === FRAME_LCD_SHOT_BEGIN ||
+          (frame.type === beginType ||
+            frame.type === FRAME_LCD_SHOT_BEGIN ||
             frame.type === FRAME_FPGA_CAPTURE_BEGIN ||
+            frame.type === FRAME_ENVELOPE_BEGIN ||
             frame.type === FRAME_PERSIST_BEGIN) &&
           frame.seq === xid
         ) {
@@ -879,6 +920,47 @@ export class ZeeTweakLink {
       FRAME_CONTAINER_FPGA_CAPTURE,
       { reqTimeoutMs: 5000, onProgress },
     );
+  }
+
+  captureEnvelope(onProgress?: (received: number, total: number) => void): Promise<TransferResult> {
+    return this.fetchContainer(
+      FRAME_ENVELOPE,
+      FRAME_ENVELOPE_BEGIN,
+      FRAME_CONTAINER_ENVELOPE,
+      { reqTimeoutMs: 1500, onProgress },
+    );
+  }
+
+  readDmm(timeoutMs?: number): Promise<FramedDmmResult> {
+    return this.runFramed(async () => {
+      const t0 = performance.now();
+      const tmo = timeoutMs ?? wireTimeoutMs(this.transport.baudRate);
+      const seq = this.nextSeq();
+      await this.sendFrame(FRAME_DMM_READ, seq);
+      const reply = await this.waitReply(seq, tmo);
+      if (reply.type !== FRAME_DMM_DATA || reply.payload.length < 16) {
+        throw new Error(
+          `Unexpected reply 0x${reply.type.toString(16)} (${reply.payload.length} B) to DMM_READ`,
+        );
+      }
+      const flags = reply.payload[0] ?? 0;
+      const modeIndex = reply.payload[1] ?? 0;
+      const packet = reply.payload.slice(2, 16);
+      const valid = (flags & DMM_FLAG_VALID) !== 0;
+      const enabled = (flags & DMM_FLAG_ENABLED) !== 0;
+      const fullscreen = (flags & DMM_FLAG_FULLSCREEN) !== 0;
+      const reading = valid ? parseFs9922Packet(packet, Date.now(), 0) : null;
+      return {
+        flags,
+        valid,
+        enabled,
+        fullscreen,
+        modeIndex,
+        packet,
+        reading,
+        elapsedMs: performance.now() - t0,
+      };
+    });
   }
 
   readPersistFlash(

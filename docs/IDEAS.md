@@ -32,8 +32,8 @@ Ideas for future improvements, grouped by whether they work with **existing ZeeT
 
 ## Optional Future ZeeTweak Firmware Additions
 
-- [ ] **Fast Live Envelope Command (e.g. `0x12`, ~1.8 KB):** Return the 300-column CH1/CH2 min/max envelope + 540 B settings/measurements (~2 frames / 15–30 ms → 20–40+ FPS live view), automatically pulling a full 60k `0x11` capture on Freeze/Stop.
-- [ ] **Framed DMM Reading Command:** Return the current 14-byte FS9922 DMM state over the high-speed framed link so `zeebench` can display and log live DMM readings simultaneously in oscilloscope + mini-DMM overlay mode without switching to 2400 baud.
+- [x] **Fast Live Envelope Command (`0x12`, ~1.2–1.8 KB, `CAP_ENVELOPE = 0x10`):** Return the 300-column CH1/CH2 min/max envelope + 540 B settings/measurements (`ZWENV\0\0\0`, ~2 frames → 20–25+ FPS live view), automatically pulling a full 60k `0x11` capture on Freeze/Stop.
+- [x] **Framed DMM Reading Command (`0x13` / `0x93`, `CAP_DMM = 0x20`):** Return the current 14-byte FS9922 DMM state over the high-speed framed link so `zeebench` can display and log live DMM readings simultaneously in oscilloscope + mini-DMM overlay mode without switching to 2400 baud.
 - [ ] **Live Arbitrary Waveform Upload (`SET_GEN_WAVE`):** Upload a 256-byte (0–255) waveform table directly to RAM/FPGA over USB (no reflashing) so `zeebench` can draw waveforms, evaluate math formulas, or replay captured scope traces out of the built-in signal generator.
 - [ ] **Remote Oscilloscope & Signal Generator Control:** Add virtual key injection (`KEY_EVENT` short/long) plus direct parameter setters (timebase, V/div, AC/DC coupling, trigger source/edge/level, Run/Stop/Single, and SigGen mode/frequency/enable).
 - [ ] **Remote Multimeter Control:** Remotely toggle DMM mode and select MCU-controlled functions (DCV, ACV, Ω, Continuity, Diode, Capacitance, Hold, Rel) over the framed link (physical jack selection for high-current inputs remains manual).

@@ -33,6 +33,7 @@ import {
   captureFromScreenshotPacket,
   captureFromZwCapRecord,
   captureFromZwDump,
+  captureFromZwEnv,
   captureFromZwShot,
   capturesToZwCapRecords,
   exportCaptureCsv,
@@ -72,6 +73,7 @@ import {
 import { buildZipArchive } from "./parsers/zip.ts";
 import { serializeZwCap } from "./parsers/zwcap.ts";
 import { parseZwDump } from "./parsers/zwdump.ts";
+import { parseZwEnv } from "./parsers/zwenv.ts";
 import { buildPersistManifest, parseZwFlash } from "./parsers/zwflsh.ts";
 import { parseZwShot } from "./parsers/zwshot.ts";
 import { UNIT_VIEW, type PlotView } from "./plot/decimate.ts";
@@ -88,6 +90,7 @@ import {
   saveCaptureToDb,
   saveSettings,
   type AppSettings,
+  type LiveWaveformMode,
   type ThemeMode,
 } from "./storage/db.ts";
 import { Ch340WebUsbTransport, isWebUsbSupported } from "./transport/ch340.ts";
@@ -95,13 +98,22 @@ import {
   flashW806AppImage,
   type FlashProgress,
 } from "./transport/w806-flasher.ts";
-import { ZeeTweakLink } from "./transport/zeetweak-link.ts";
-import { ConnectionBar, type PollMode } from "./ui/ConnectionBar.tsx";
+import {
+  ZeeTweakLink,
+  type FramedDmmResult,
+  type ScopeInfo,
+} from "./transport/zeetweak-link.ts";
+import {
+  ConnectionBar,
+  type LiveActiveSubmode,
+  type PollMode,
+} from "./ui/ConnectionBar.tsx";
 import { DiagnosticDrawer, type LogEntry } from "./ui/DiagnosticDrawer.tsx";
 import { DmmView } from "./ui/DmmView.tsx";
 import { GalleryStrip } from "./ui/GalleryStrip.tsx";
 import { LegalModal, type LegalTab } from "./ui/LegalModal.tsx";
 import { MeasurementPanel } from "./ui/MeasurementPanel.tsx";
+import { MiniDmmBar } from "./ui/MiniDmmBar.tsx";
 import { ScopeViewport } from "./ui/ScopeViewport.tsx";
 import {
   ToolsModal,
@@ -122,6 +134,23 @@ function downloadBlob(blob: Blob, filename: string): void {
 const DMM_MAX_HISTORY = 20_000;
 const DMM_SILENCE_PROBE_MS = 2500;
 const DMM_PROBE_COOLDOWN_MS = 3000;
+const MINI_DMM_POLL_INTERVAL_MS = 220;
+const MINI_DMM_POLL_BACKOFF_MS = 1200;
+const LIVE_UI_STATUS_THROTTLE_MS = 200;
+const LIVE_ENV_PREVIEW_ID = "live-envelope-preview";
+const LIVE_FPGA_PREVIEW_ID = "live-fpga-preview";
+const LIVE_LCD_PREVIEW_ID = "live-lcd-preview";
+
+function makeFreshCaptureId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `cap_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+}
+
+function formatScopeCapsLog(info: ScopeInfo): string {
+  return `envelope: ${info.supportsEnvelope ? "YES" : "no"}, framed DMM: ${info.supportsDmm ? "YES" : "no"}, flash backup: ${info.supportsFlashBackup ? "YES" : "no"}`;
+}
 
 function timestampSlug(): string {
   return new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
@@ -133,6 +162,10 @@ export function App() {
   const [capturesLoaded, setCapturesLoaded] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [livePreview, setLivePreview] = useState<CaptureItem | null>(null);
+  const livePreviewRef = useRef<CaptureItem | null>(null);
+  livePreviewRef.current = livePreview;
+  const pendingLivePreviewRef = useRef<CaptureItem | null>(null);
+  const livePreviewRafRef = useRef<number | null>(null);
   const [deletedUndo, setDeletedUndo] = useState<CaptureItem | null>(null);
 
   // Connection state
@@ -140,6 +173,8 @@ export function App() {
   const transportRef = useRef<Ch340WebUsbTransport | null>(null);
   const linkRef = useRef<ZeeTweakLink | null>(null);
   const pollActiveRef = useRef<PollMode>(null);
+  const freezeOnStopRef = useRef(false);
+  const skipStopFullCaptureRef = useRef(false);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 
@@ -150,16 +185,28 @@ export function App() {
   const [deviceLabel, setDeviceLabel] = useState("—");
   const [currentBaud, setCurrentBaud] = useState(115200);
   const [pollMode, setPollMode] = useState<PollMode>(null);
+  const [liveActiveSubmode, setLiveActiveSubmode] = useState<LiveActiveSubmode>(null);
   const [liveFps, setLiveFps] = useState<number | null>(null);
 
-  // Multimeter (FS9922 @ 2400 baud) state
+  // Multimeter (FS9922 @ 2400 baud + framed 0x13 Mini-DMM overlay) state
   const [dmmViewOpen, setDmmViewOpen] = useState(false);
+  const dmmViewOpenRef = useRef(false);
+  dmmViewOpenRef.current = dmmViewOpen;
   const [dmmStreaming, setDmmStreaming] = useState(false);
   const [dmmProbing, setDmmProbing] = useState(false);
   const [dmmLatest, setDmmLatest] = useState<DmmReading | null>(null);
   const [dmmHistory, setDmmHistory] = useState<DmmReading[]>([]);
   const [dmmUiHold, setDmmUiHold] = useState(false);
   const [dmmTare, setDmmTare] = useState<DmmTareState>(DEFAULT_DMM_TARE_STATE);
+  const [miniDmmEnabledOnScope, setMiniDmmEnabledOnScope] = useState(false);
+  const [miniDmmFullscreenOnScope, setMiniDmmFullscreenOnScope] = useState(false);
+  const [miniDmmValid, setMiniDmmValid] = useState(false);
+  const [miniDmmUserPref, setMiniDmmUserPref] = useState<"auto" | "show" | "hide">("auto");
+  const miniDmmFlagsRef = useRef<{ enabled: boolean; valid: boolean; fullscreen: boolean }>({
+    enabled: false,
+    valid: false,
+    fullscreen: false,
+  });
   const dmmStreamingRef = useRef(false);
   dmmStreamingRef.current = dmmStreaming;
   const dmmUiHoldRef = useRef(false);
@@ -246,6 +293,12 @@ export function App() {
   const [toolsTab, setToolsTab] = useState<ToolsTab | null>(null);
   const [legalTab, setLegalTab] = useState<LegalTab | null>(null);
   const [supportsFlashBackup, setSupportsFlashBackup] = useState<boolean | null>(null);
+  const [supportsEnvelope, setSupportsEnvelope] = useState(false);
+  const supportsEnvelopeRef = useRef(false);
+  supportsEnvelopeRef.current = supportsEnvelope;
+  const [supportsDmm, setSupportsDmm] = useState(false);
+  const supportsDmmRef = useRef(false);
+  supportsDmmRef.current = supportsDmm;
   const [flashProgress, setFlashProgress] = useState<{ received: number; total: number } | null>(
     null,
   );
@@ -261,8 +314,50 @@ export function App() {
   const [flsFlashProgress, setFlsFlashProgress] = useState<FlashProgress | null>(null);
   const [flsFlashError, setFlsFlashError] = useState<string | null>(null);
   const [flashingActive, setFlashingActive] = useState(false);
+  const flashingActiveRef = useRef(false);
+  flashingActiveRef.current = flashingActive;
   const flashAbortRef = useRef<AbortController | null>(null);
   const initLoggedRef = useRef(false);
+
+  const applyScopeInfo = useCallback((info: ScopeInfo | null) => {
+    setSupportsFlashBackup(info ? info.supportsFlashBackup : null);
+    const hasEnv = Boolean(info?.supportsEnvelope);
+    const hasDmm = Boolean(info?.supportsDmm);
+    supportsEnvelopeRef.current = hasEnv;
+    supportsDmmRef.current = hasDmm;
+    setSupportsEnvelope(hasEnv);
+    setSupportsDmm(hasDmm);
+    if (!hasDmm) {
+      miniDmmFlagsRef.current = { enabled: false, valid: false, fullscreen: false };
+      setMiniDmmEnabledOnScope(false);
+      setMiniDmmFullscreenOnScope(false);
+      setMiniDmmValid(false);
+    }
+  }, []);
+
+  const cancelPendingLivePreview = useCallback(() => {
+    if (livePreviewRafRef.current !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(livePreviewRafRef.current);
+    }
+    livePreviewRafRef.current = null;
+    pendingLivePreviewRef.current = null;
+  }, []);
+
+  const scheduleLivePreview = useCallback((item: CaptureItem) => {
+    pendingLivePreviewRef.current = item;
+    if (typeof requestAnimationFrame !== "function") {
+      pendingLivePreviewRef.current = null;
+      setLivePreview(item);
+      return;
+    }
+    if (livePreviewRafRef.current !== null) return;
+    livePreviewRafRef.current = requestAnimationFrame(() => {
+      livePreviewRafRef.current = null;
+      const next = pendingLivePreviewRef.current;
+      pendingLivePreviewRef.current = null;
+      if (next) setLivePreview(next);
+    });
+  }, []);
 
   // Display / cursor / zoom state (view tied to capture id)
   const [plotMode, setPlotMode] = useState<PlotMode>("yt");
@@ -343,6 +438,11 @@ export function App() {
         clearTimeout(dmmSilenceTimerRef.current);
         dmmSilenceTimerRef.current = null;
       }
+      if (livePreviewRafRef.current !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(livePreviewRafRef.current);
+        livePreviewRafRef.current = null;
+      }
+      skipStopFullCaptureRef.current = true;
       pollActiveRef.current = null;
       linkRef.current?.dispose();
       void transportRef.current?.close();
@@ -479,6 +579,7 @@ export function App() {
 
   const addCapture = useCallback(
     (item: CaptureItem, beep = false) => {
+      cancelPendingLivePreview();
       setLivePreview(null);
       setCaptures((prev) => [...prev, item]);
       setSelectedId(item.id);
@@ -487,7 +588,7 @@ export function App() {
         playCaptureBeep();
       }
     },
-    [],
+    [cancelPendingLivePreview],
   );
 
   const clearDmmSilenceTimer = useCallback(() => {
@@ -519,7 +620,7 @@ export function App() {
         setDmmStreaming(false);
         setDmmViewOpen(false);
         setCurrentBaud(sync.baud);
-        setSupportsFlashBackup(sync.info.supportsFlashBackup);
+        applyScopeInfo(sync.info);
         const baudStr = sync.baud >= 1_000_000 ? `${sync.baud / 1_000_000}M` : `${sync.baud}`;
         setStatusText(`Scope mode detected · ZeeTweak v${sync.info.version} @ ${baudStr}`);
         appendLog(
@@ -540,7 +641,7 @@ export function App() {
       dmmProbeInFlightRef.current = false;
       setDmmProbing(false);
     }
-  }, [appendLog]);
+  }, [appendLog, applyScopeInfo]);
 
   const armDmmSilenceWatchdog = useCallback(() => {
     clearDmmSilenceTimer();
@@ -567,6 +668,33 @@ export function App() {
     },
     [armDmmSilenceWatchdog],
   );
+
+  const handleFramedDmmResult = useCallback((res: FramedDmmResult) => {
+    const prev = miniDmmFlagsRef.current;
+    if (
+      prev.enabled !== res.enabled ||
+      prev.valid !== res.valid ||
+      prev.fullscreen !== res.fullscreen
+    ) {
+      miniDmmFlagsRef.current = {
+        enabled: res.enabled,
+        valid: res.valid,
+        fullscreen: res.fullscreen,
+      };
+      setMiniDmmEnabledOnScope(res.enabled);
+      setMiniDmmValid(res.valid);
+      setMiniDmmFullscreenOnScope(res.fullscreen);
+    }
+    if (res.valid && res.reading && !dmmUiHoldRef.current) {
+      const reading = res.reading;
+      setDmmLatest(reading);
+      setDmmHistory((hist) =>
+        hist.length >= DMM_MAX_HISTORY
+          ? [...hist.slice(hist.length - DMM_MAX_HISTORY + 1), reading]
+          : [...hist, reading],
+      );
+    }
+  }, []);
 
   const probeForAutoDmm = useCallback(async () => {
     const link = linkRef.current;
@@ -606,7 +734,80 @@ export function App() {
     }
   }, [appendLog, handleDmmReading]);
 
-  // Passive push handler (2048 B Gallery screenshot or stock ASCII dump)
+  // Idle framed 0x13 Mini-DMM polling (~4.5 Hz) when scope advertises CAP_DMM.
+  // During Live mode, 0x13 is interleaved directly inside the Live poll loop instead.
+  useEffect(() => {
+    if (!connected || !supportsDmm || dmmStreaming || flashingActive || pollMode !== null) {
+      return;
+    }
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let consecutiveErrors = 0;
+
+    const schedule = (delayMs: number): void => {
+      if (cancelled) return;
+      timer = setTimeout(() => {
+        timer = null;
+        void tick();
+      }, delayMs);
+    };
+
+    const tick = async (): Promise<void> => {
+      if (cancelled) return;
+      const link = linkRef.current;
+      if (
+        !link ||
+        busyRef.current ||
+        pollActiveRef.current !== null ||
+        dmmStreamingRef.current ||
+        dmmProbeInFlightRef.current ||
+        flashingActiveRef.current ||
+        link.hasPendingPassiveData
+      ) {
+        schedule(MINI_DMM_POLL_INTERVAL_MS);
+        return;
+      }
+
+      try {
+        const res = await link.readDmm(350);
+        if (cancelled) return;
+        consecutiveErrors = 0;
+        handleFramedDmmResult(res);
+        schedule(MINI_DMM_POLL_INTERVAL_MS);
+      } catch {
+        if (cancelled) return;
+        consecutiveErrors++;
+        if (
+          consecutiveErrors === 2 &&
+          !dmmViewOpenRef.current &&
+          !busyRef.current &&
+          pollActiveRef.current === null
+        ) {
+          void probeForAutoDmm();
+        }
+        schedule(MINI_DMM_POLL_BACKOFF_MS);
+      }
+    };
+
+    schedule(MINI_DMM_POLL_INTERVAL_MS);
+    return () => {
+      cancelled = true;
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
+  }, [
+    connected,
+    supportsDmm,
+    dmmStreaming,
+    flashingActive,
+    pollMode,
+    handleFramedDmmResult,
+    probeForAutoDmm,
+  ]);
+
+  // Passive push handler (2048 B Gallery screenshot, ZWENV, or stock ASCII dump)
   const handlePassivePayload = useCallback(
     (payload: Uint8Array) => {
       try {
@@ -625,6 +826,14 @@ export function App() {
           setStatusText(`Received Gallery screenshot (${payload.length} B)`);
           appendLog(
             `Received 2048 B Gallery screenshot (${parsed.packet.device}, ${parsed.packet.scopeState.timebaseLabel}/div).`,
+            "ok",
+          );
+        } else if (parsed.kind === "zwenv") {
+          const item = captureFromZwEnv(parsed.env, payload);
+          addCapture(item, true);
+          setStatusText(`Received ZWENV envelope (${payload.length} B)`);
+          appendLog(
+            `Received ZWENV envelope (${parsed.env.columns} cols, ${parsed.env.ch2Enabled ? "2-CH" : "1-CH"}).`,
             "ok",
           );
         } else if (parsed.kind === "ascii") {
@@ -650,12 +859,17 @@ export function App() {
 
   const disconnect = useCallback(async () => {
     clearDmmSilenceTimer();
+    cancelPendingLivePreview();
+    skipStopFullCaptureRef.current = true;
+    freezeOnStopRef.current = false;
     pollActiveRef.current = null;
     dmmHasPacketInSessionRef.current = false;
     setPollMode(null);
+    setLiveActiveSubmode(null);
     setLiveFps(null);
     setDmmStreaming(false);
     setDmmProbing(false);
+    setMiniDmmUserPref("auto");
     linkRef.current?.dispose();
     linkRef.current = null;
     const t = transportRef.current;
@@ -665,10 +879,10 @@ export function App() {
     }
     setConnected(false);
     setDeviceLabel("—");
-    setSupportsFlashBackup(null);
+    applyScopeInfo(null);
     setStatusText("Disconnected");
     appendLog("Disconnected.", "dim");
-  }, [appendLog, clearDmmSilenceTimer]);
+  }, [appendLog, applyScopeInfo, cancelPendingLivePreview, clearDmmSilenceTimer]);
 
   const attachDevice = useCallback(
     async (dev: USBDevice) => {
@@ -682,17 +896,23 @@ export function App() {
       transport.onDisconnect((reason) => {
         if (reason) appendLog(reason, "warn");
         clearDmmSilenceTimer();
+        cancelPendingLivePreview();
+        skipStopFullCaptureRef.current = true;
+        freezeOnStopRef.current = false;
         pollActiveRef.current = null;
         dmmHasPacketInSessionRef.current = false;
         setPollMode(null);
+        setLiveActiveSubmode(null);
         setLiveFps(null);
         setDmmStreaming(false);
         setDmmProbing(false);
+        setMiniDmmUserPref("auto");
         linkRef.current?.dispose();
         linkRef.current = null;
         transportRef.current = null;
         setConnected(false);
         setDeviceLabel("—");
+        applyScopeInfo(null);
         setStatusText("Disconnected");
       });
 
@@ -730,11 +950,12 @@ export function App() {
       });
       setCurrentBaud(sync.baud);
       if (sync.detected && sync.info) {
-        setSupportsFlashBackup(sync.info.supportsFlashBackup);
+        applyScopeInfo(sync.info);
+        setMiniDmmUserPref("auto");
         const baudStr = sync.baud >= 1_000_000 ? `${sync.baud / 1_000_000}M` : `${sync.baud}`;
         setStatusText(`Ready · ZeeTweak v${sync.info.version} @ ${baudStr}`);
         appendLog(
-          `Auto-baud ready at ${baudStr} baud (proto v${sync.info.version}, caps=0x${sync.info.caps.toString(16)}, flash backup: ${sync.info.supportsFlashBackup ? "YES" : "no"}).`,
+          `Auto-baud ready at ${baudStr} baud (proto v${sync.info.version}, caps=0x${sync.info.caps.toString(16)}, ${formatScopeCapsLog(sync.info)}).`,
           "ok",
         );
       } else {
@@ -742,7 +963,7 @@ export function App() {
         setStatusText("Checking for fullscreen DMM @ 2400 baud...");
         const dmmProbe = await link.probeDmmStream(850);
         if (dmmProbe.detected && dmmProbe.firstReading) {
-          setSupportsFlashBackup(null);
+          applyScopeInfo(null);
           setDmmStreaming(true);
           setDmmViewOpen(true);
           setCurrentBaud(FS9922_BAUD_RATE);
@@ -754,7 +975,7 @@ export function App() {
           return;
         }
         setCurrentBaud(link.baudRate);
-        setSupportsFlashBackup(null);
+        applyScopeInfo(null);
         setStatusText(`Connected @ 115200 (passive / stock mode)`);
         appendLog(
           "No ZeeTweak 5.x HELLO or FS9922 DMM stream — staying at 115200 baud for stock/Gallery passive capture.",
@@ -764,6 +985,8 @@ export function App() {
     },
     [
       appendLog,
+      applyScopeInfo,
+      cancelPendingLivePreview,
       clearDmmSilenceTimer,
       handleDmmReading,
       handlePassivePayload,
@@ -816,11 +1039,11 @@ export function App() {
     try {
       const t0 = performance.now();
       const info = await link.hello(3);
-      setSupportsFlashBackup(info.supportsFlashBackup);
+      applyScopeInfo(info);
       const dt = (performance.now() - t0).toFixed(1);
       setStatusText(`ZeeTweak proto v${info.version} (${dt} ms)`);
       appendLog(
-        `HELLO -> INFO OK in ${dt} ms: proto v${info.version}, maxCtrl=${info.maxControl}, maxData=${info.maxData}, caps=0x${info.caps.toString(16)} (flash backup: ${info.supportsFlashBackup ? "YES" : "no"})`,
+        `HELLO -> INFO OK in ${dt} ms: proto v${info.version}, maxCtrl=${info.maxControl}, maxData=${info.maxData}, caps=0x${info.caps.toString(16)} (${formatScopeCapsLog(info)})`,
         "ok",
       );
     } catch (err) {
@@ -837,6 +1060,7 @@ export function App() {
     try {
       const res = await link.negotiateBaud(settings.targetBaud);
       setCurrentBaud(res.baud);
+      if (res.info) applyScopeInfo(res.info);
       setStatusText(`Baud: ${res.baud}`);
     } catch (err) {
       appendLog(`Baud switch failed: ${err instanceof Error ? err.message : String(err)}`, "err");
@@ -855,10 +1079,10 @@ export function App() {
         setStatusText(`Probing ${rate} baud...`);
       });
       setCurrentBaud(res.baud);
-      setSupportsFlashBackup(res.info.supportsFlashBackup);
+      applyScopeInfo(res.info);
       setStatusText(`Detected scope at ${res.baud} baud`);
       appendLog(
-        `Detected ZeeTweak scope at ${res.baud} baud (proto v${res.info.version}, caps=0x${res.info.caps.toString(16)}).`,
+        `Detected ZeeTweak scope at ${res.baud} baud (proto v${res.info.version}, caps=0x${res.info.caps.toString(16)}, ${formatScopeCapsLog(res.info)}).`,
         "ok",
       );
     } catch (err) {
@@ -869,18 +1093,17 @@ export function App() {
   };
 
   const runLcdCapture = useCallback(
-    async (live: boolean): Promise<void> => {
+    async (live: boolean, updateStatus = true): Promise<string> => {
       const link = linkRef.current;
-      if (!link) return;
+      if (!link) return "";
       const res = await link.captureLcdScreenshot();
       const image = parseZwShot(res.data);
       const item = captureFromZwShot(image, res.data);
       const kbps = (res.data.length / 1024 / (res.elapsedMs / 1000)).toFixed(1);
-      setStatusText(
-        `LCD ${image.width}×${image.height} (${image.mode.toUpperCase()} ${res.data.length} B) in ${res.elapsedMs.toFixed(0)} ms (${kbps} KB/s)`,
-      );
+      const status = `LCD ${image.width}×${image.height} (${image.mode.toUpperCase()} ${res.data.length} B) in ${res.elapsedMs.toFixed(0)} ms (${kbps} KB/s)`;
+      if (updateStatus) setStatusText(status);
       if (live) {
-        setLivePreview(item);
+        scheduleLivePreview({ ...item, id: LIVE_LCD_PREVIEW_ID });
       } else {
         addCapture(item, true);
         appendLog(
@@ -888,27 +1111,33 @@ export function App() {
           "ok",
         );
       }
+      return status;
     },
-    [addCapture, appendLog],
+    [addCapture, appendLog, scheduleLivePreview],
   );
 
   const runFpgaCapture = useCallback(
-    async (live: boolean): Promise<void> => {
+    async (live: boolean, updateStatus = true): Promise<string> => {
       const link = linkRef.current;
-      if (!link) return;
+      if (!link) return "";
       const res = await link.captureFpgaWaveform();
       const dump = parseZwDump(res.data);
       if (dump.busy) {
-        setStatusText("Scope reports BUSY (waiting for trigger)");
+        const status = "Scope reports BUSY (waiting for trigger)";
+        if (updateStatus) setStatusText(status);
         if (!live) appendLog("FPGA capture: scope reported BUSY.", "warn");
-        return;
+        return status;
       }
-      const item = captureFromZwDump(dump, res.data);
-      setStatusText(
-        `FPGA CH1=${dump.rawCh1.length}${dump.rawCh2 ? ` CH2=${dump.rawCh2.length}` : ""} (${dump.scopeState.timebaseLabel}/div) in ${res.elapsedMs.toFixed(0)} ms`,
+      const item = captureFromZwDump(
+        dump,
+        res.data,
+        undefined,
+        live ? LIVE_FPGA_PREVIEW_ID : undefined,
       );
+      const status = `FPGA CH1=${dump.rawCh1.length}${dump.rawCh2 ? ` CH2=${dump.rawCh2.length}` : ""} (${dump.scopeState.timebaseLabel}/div) in ${res.elapsedMs.toFixed(0)} ms`;
+      if (updateStatus) setStatusText(status);
       if (live) {
-        setLivePreview(item);
+        scheduleLivePreview(item);
       } else {
         addCapture(item, true);
         appendLog(
@@ -916,9 +1145,23 @@ export function App() {
           "ok",
         );
       }
+      return status;
     },
-    [addCapture, appendLog],
+    [addCapture, appendLog, scheduleLivePreview],
   );
+
+  const runEnvelopeCapture = useCallback(async (): Promise<string> => {
+    const link = linkRef.current;
+    if (!link) return "";
+    const res = await link.captureEnvelope();
+    const env = parseZwEnv(res.data);
+    if (env.busy) {
+      return "Scope reports BUSY (waiting for trigger)";
+    }
+    const item = captureFromZwEnv(env, res.data, undefined, LIVE_ENV_PREVIEW_ID);
+    scheduleLivePreview(item);
+    return `Live ENV ${env.columns} cols${env.ch2Enabled ? " · 2-CH" : " · 1-CH"} (${env.scopeState.timebaseLabel}/div) in ${res.elapsedMs.toFixed(0)} ms`;
+  }, [scheduleLivePreview]);
 
   const handleCaptureLcd = async (): Promise<void> => {
     setBusy(true);
@@ -945,43 +1188,217 @@ export function App() {
   const handleTogglePoll = async (mode: "lcd" | "fpga"): Promise<void> => {
     if (pollActiveRef.current === mode) {
       pollActiveRef.current = null;
-      setPollMode(null);
       return;
     }
+    freezeOnStopRef.current = false;
+    skipStopFullCaptureRef.current = false;
     pollActiveRef.current = mode;
     setPollMode(mode);
     setBusy(true);
     setLiveFps(null);
-    appendLog(`Started live ${mode.toUpperCase()} polling at ${currentBaud} baud...`, "info");
+
+    const initialFastEnv =
+      mode === "fpga" &&
+      supportsEnvelopeRef.current &&
+      (settingsRef.current.liveWaveformMode ?? "fast") === "fast";
+    let activeSubmode: LiveActiveSubmode =
+      mode === "lcd" ? "lcd" : initialFastEnv ? "envelope" : "fpga";
+    setLiveActiveSubmode(activeSubmode);
+
+    appendLog(
+      `Started live ${activeSubmode === "envelope" ? "ENVELOPE (0x12)" : mode.toUpperCase()} polling at ${currentBaud} baud...`,
+      "info",
+    );
 
     let count = 0;
+    let usedFastEnvelope = false;
+    let hadError = false;
     const tStart = performance.now();
+    let frameTimes: number[] = [];
+    let lastUiFlushAt = 0;
+    let lastDmmPollAt = 0;
+    let latestStatus = "";
+
     try {
       while (pollActiveRef.current === mode && linkRef.current) {
-        if (mode === "lcd") await runLcdCapture(true);
-        else await runFpgaCapture(true);
+        const useFastEnv =
+          mode === "fpga" &&
+          supportsEnvelopeRef.current &&
+          (settingsRef.current.liveWaveformMode ?? "fast") === "fast";
+        const nextSubmode: LiveActiveSubmode =
+          mode === "lcd" ? "lcd" : useFastEnv ? "envelope" : "fpga";
+        if (nextSubmode !== activeSubmode) {
+          activeSubmode = nextSubmode;
+          setLiveActiveSubmode(activeSubmode);
+          frameTimes = [];
+          setLiveFps(null);
+        }
+
+        if (mode === "lcd") {
+          latestStatus = await runLcdCapture(true, false);
+        } else if (useFastEnv) {
+          usedFastEnvelope = true;
+          latestStatus = await runEnvelopeCapture();
+        } else {
+          latestStatus = await runFpgaCapture(true, false);
+        }
+
         count++;
-        const elapsedS = (performance.now() - tStart) / 1000;
-        if (elapsedS > 0) setLiveFps(count / elapsedS);
+        const now = performance.now();
+        frameTimes.push(now);
+        while (frameTimes.length > 24 || (frameTimes.length > 2 && now - frameTimes[0]! > 1500)) {
+          frameTimes.shift();
+        }
+
+        if (now - lastUiFlushAt >= LIVE_UI_STATUS_THROTTLE_MS || count === 1) {
+          lastUiFlushAt = now;
+          if (frameTimes.length >= 2) {
+            const dtS = (frameTimes[frameTimes.length - 1]! - frameTimes[0]!) / 1000;
+            if (dtS > 0) setLiveFps((frameTimes.length - 1) / dtS);
+          } else {
+            const elapsedS = (now - tStart) / 1000;
+            if (elapsedS > 0) setLiveFps(count / elapsedS);
+          }
+          if (latestStatus) setStatusText(latestStatus);
+        }
+
+        // Interleave framed 0x13 Mini-DMM polling (~4.5 Hz) cleanly between frames
+        if (
+          pollActiveRef.current === mode &&
+          linkRef.current &&
+          supportsDmmRef.current &&
+          !dmmStreamingRef.current &&
+          now - lastDmmPollAt >= MINI_DMM_POLL_INTERVAL_MS
+        ) {
+          lastDmmPollAt = now;
+          try {
+            const dmmRes = await linkRef.current.readDmm(250);
+            handleFramedDmmResult(dmmRes);
+          } catch {
+            // Non-fatal during live streaming; keep waveform streaming uninterrupted
+          }
+        }
       }
     } catch (err) {
+      hadError = true;
       appendLog(
-        `Live ${mode.toUpperCase()} poll stopped: ${err instanceof Error ? err.message : String(err)}`,
+        `Live ${activeSubmode === "envelope" ? "ENVELOPE" : mode.toUpperCase()} poll stopped: ${err instanceof Error ? err.message : String(err)}`,
         "err",
       );
     } finally {
+      // Flush any rAF-queued live preview before stopping / upgrading
+      const pending = pendingLivePreviewRef.current;
+      cancelPendingLivePreview();
+      if (pending) {
+        livePreviewRef.current = pending;
+        setLivePreview(pending);
+      }
+
       const secs = ((performance.now() - tStart) / 1000).toFixed(1);
-      appendLog(`Stopped live ${mode.toUpperCase()} poll (${count} frames in ${secs} s).`, "dim");
+      appendLog(
+        `Stopped live ${activeSubmode === "envelope" ? "ENVELOPE" : mode.toUpperCase()} poll (${count} frames in ${secs} s).`,
+        "dim",
+      );
+
+      const shouldAutoFetchFull =
+        mode === "fpga" &&
+        usedFastEnvelope &&
+        !hadError &&
+        !skipStopFullCaptureRef.current &&
+        linkRef.current !== null;
+      const shouldFreeze = freezeOnStopRef.current && !skipStopFullCaptureRef.current;
+      freezeOnStopRef.current = false;
+      skipStopFullCaptureRef.current = false;
       pollActiveRef.current = null;
       setPollMode(null);
+      setLiveActiveSubmode(null);
       setLiveFps(null);
-      setBusy(false);
+
+      try {
+        if (shouldAutoFetchFull && linkRef.current) {
+          setStatusText("Live stopped — fetching full 60k FPGA capture…");
+          const res = await linkRef.current.captureFpgaWaveform();
+          const dump = parseZwDump(res.data);
+          if (!dump.busy) {
+            if (shouldFreeze) {
+              const saved = captureFromZwDump(dump, res.data);
+              addCapture(saved, true);
+              setStatusText(
+                `Frozen full 60k FPGA capture (${dump.rawCh1.length.toLocaleString()} pts, ${dump.scopeState.timebaseLabel}/div)`,
+              );
+              appendLog(
+                `Frozen full 60k FPGA capture to Gallery: ${dump.rawCh1.length.toLocaleString()} pts in ${res.elapsedMs.toFixed(0)} ms.`,
+                "ok",
+              );
+            } else {
+              const fullPreview = captureFromZwDump(dump, res.data, undefined, LIVE_FPGA_PREVIEW_ID);
+              livePreviewRef.current = fullPreview;
+              setLivePreview(fullPreview);
+              setStatusText(
+                `Frozen full 60k FPGA capture (${dump.rawCh1.length.toLocaleString()} pts, ${dump.scopeState.timebaseLabel}/div) in ${res.elapsedMs.toFixed(0)} ms`,
+              );
+              appendLog(
+                `Fetched full 60k FPGA capture on Live stop (${dump.rawCh1.length.toLocaleString()} pts in ${res.elapsedMs.toFixed(0)} ms) for deep zoom, FFT & protocol decode.`,
+                "ok",
+              );
+            }
+          } else {
+            appendLog(
+              "Auto 60k FPGA capture on Live stop skipped: scope reported BUSY (kept last live envelope).",
+              "warn",
+            );
+            if (shouldFreeze && livePreviewRef.current) {
+              addCapture(
+                {
+                  ...livePreviewRef.current,
+                  id: makeFreshCaptureId(),
+                  createdAt: new Date().toISOString(),
+                },
+                false,
+              );
+            }
+          }
+        } else if (shouldFreeze && livePreviewRef.current) {
+          const item = {
+            ...livePreviewRef.current,
+            id: makeFreshCaptureId(),
+            createdAt: new Date().toISOString(),
+          };
+          addCapture(item, false);
+          appendLog(`Saved live ${item.title} into gallery.`, "ok");
+        }
+      } catch (err) {
+        appendLog(
+          `Auto 60k FPGA capture on Live stop failed: ${err instanceof Error ? err.message : String(err)}`,
+          "warn",
+        );
+        if (shouldFreeze && livePreviewRef.current) {
+          addCapture(
+            {
+              ...livePreviewRef.current,
+              id: makeFreshCaptureId(),
+              createdAt: new Date().toISOString(),
+            },
+            false,
+          );
+        }
+      } finally {
+        setBusy(false);
+      }
     }
   };
 
+  const handleOpenFramedDmmView = (): void => {
+    skipStopFullCaptureRef.current = true;
+    pollActiveRef.current = null;
+    setDmmViewOpen(true);
+  };
+
   const handleEnterDmm = async (): Promise<void> => {
+    skipStopFullCaptureRef.current = true;
     pollActiveRef.current = null;
     setPollMode(null);
+    setLiveActiveSubmode(null);
     setLiveFps(null);
     setDmmViewOpen(true);
     const link = linkRef.current;
@@ -1023,7 +1440,7 @@ export function App() {
       });
       setCurrentBaud(sync.baud);
       if (sync.detected && sync.info) {
-        setSupportsFlashBackup(sync.info.supportsFlashBackup);
+        applyScopeInfo(sync.info);
         const baudStr = sync.baud >= 1_000_000 ? `${sync.baud / 1_000_000}M` : `${sync.baud}`;
         setStatusText(`Ready · ZeeTweak v${sync.info.version} @ ${baudStr}`);
         appendLog(`Returned to Oscilloscope mode @ ${baudStr} baud.`, "ok");
@@ -1047,6 +1464,8 @@ export function App() {
   const handleToggleDmm = (): void => {
     if (dmmViewOpen) {
       void handleBackToScope();
+    } else if (connected && supportsDmm && miniDmmEnabledOnScope && !dmmStreaming) {
+      handleOpenFramedDmmView();
     } else {
       void handleEnterDmm();
     }
@@ -1084,10 +1503,55 @@ export function App() {
     );
   };
 
-  const handleFreezeLive = (): void => {
-    if (!livePreview) return;
-    addCapture({ ...livePreview, createdAt: new Date().toISOString() }, false);
-    appendLog(`Saved live ${livePreview.title} into gallery.`, "ok");
+  const handleFreezeLive = async (): Promise<void> => {
+    if (pollActiveRef.current !== null) {
+      freezeOnStopRef.current = true;
+      pollActiveRef.current = null;
+      return;
+    }
+    const current = livePreviewRef.current;
+    if (!current) return;
+
+    if (
+      current.kind === "live-envelope" &&
+      linkRef.current &&
+      !busyRef.current &&
+      !dmmStreamingRef.current
+    ) {
+      setBusy(true);
+      try {
+        setStatusText("Freezing — fetching full 60k FPGA capture…");
+        const res = await linkRef.current.captureFpgaWaveform();
+        const dump = parseZwDump(res.data);
+        if (!dump.busy) {
+          addCapture(captureFromZwDump(dump, res.data), true);
+          setStatusText(
+            `Frozen full 60k FPGA capture (${dump.rawCh1.length.toLocaleString()} pts, ${dump.scopeState.timebaseLabel}/div)`,
+          );
+          appendLog(
+            `Frozen full 60k FPGA capture to Gallery (${dump.rawCh1.length.toLocaleString()} pts in ${res.elapsedMs.toFixed(0)} ms).`,
+            "ok",
+          );
+          return;
+        }
+        appendLog("Scope reported BUSY during 60k freeze; saving live envelope instead.", "warn");
+      } catch (err) {
+        appendLog(
+          `60k freeze capture failed (${err instanceof Error ? err.message : String(err)}); saving live envelope instead.`,
+          "warn",
+        );
+      } finally {
+        setBusy(false);
+      }
+    }
+
+    const saved = {
+      ...current,
+      id: makeFreshCaptureId(),
+      createdAt: new Date().toISOString(),
+    };
+    addCapture(saved, false);
+    appendLog(`Saved live ${saved.title} into gallery.`, "ok");
   };
 
   const handleOpenFiles = async (files: FileList): Promise<void> => {
@@ -1126,6 +1590,13 @@ export function App() {
           addCapture(captureFromZwDump(parsed.dump, bytes, file.name), false);
           added++;
           appendLog(`Loaded ZWDUMP ${file.name}.`, "ok");
+        } else if (parsed.kind === "zwenv") {
+          addCapture(captureFromZwEnv(parsed.env, bytes, file.name), false);
+          added++;
+          appendLog(
+            `Loaded ZWENV ${file.name} (${parsed.env.columns} cols, ${parsed.env.ch2Enabled ? "2-CH" : "1-CH"}).`,
+            "ok",
+          );
         } else if (parsed.kind === "screenshot") {
           addCapture(captureFromScreenshotPacket(parsed.packet, bytes, file.name), false);
           added++;
@@ -1302,7 +1773,7 @@ export function App() {
     setFlashProgress({ received: 0, total: 430_080 });
     try {
       const info = await link.hello(2);
-      setSupportsFlashBackup(info.supportsFlashBackup);
+      applyScopeInfo(info);
       if (!info.supportsFlashBackup) {
         const msg = `Firmware does not advertise CAP_FLASH (caps=0x${info.caps.toString(16)}).`;
         setFlashError(msg);
@@ -1377,7 +1848,7 @@ export function App() {
     setGalleryProgress({ received: 0, total: GALLERY_REGION_LEN });
     try {
       const info = await link.hello(2);
-      setSupportsFlashBackup(info.supportsFlashBackup);
+      applyScopeInfo(info);
       if (!info.supportsFlashBackup) {
         const msg = `Firmware does not advertise CAP_FLASH (caps=0x${info.caps.toString(16)}).`;
         setGalleryError(msg);
@@ -1761,6 +2232,21 @@ export function App() {
     appendLog("Cleared localStorage settings and IndexedDB saved captures.", "info");
   }, [appendLog]);
 
+  const miniDmmVisible =
+    connected &&
+    supportsDmm &&
+    !dmmViewOpen &&
+    !dmmStreaming &&
+    (miniDmmUserPref === "show" || (miniDmmUserPref === "auto" && miniDmmEnabledOnScope));
+
+  const handleToggleMiniDmm = (): void => {
+    setMiniDmmUserPref((prev) => {
+      const currentlyVisible =
+        prev === "show" || (prev === "auto" && miniDmmEnabledOnScope);
+      return currentlyVisible ? "hide" : "show";
+    });
+  };
+
   return (
     <div className="app-shell">
       <ConnectionBar
@@ -1771,6 +2257,12 @@ export function App() {
         currentBaud={currentBaud}
         targetBaud={settings.targetBaud}
         autoBaudOnConnect={settings.autoBaudOnConnect ?? true}
+        supportsEnvelope={supportsEnvelope}
+        supportsDmm={supportsDmm}
+        liveWaveformMode={settings.liveWaveformMode ?? "fast"}
+        liveActiveSubmode={liveActiveSubmode}
+        miniDmmVisible={miniDmmVisible}
+        miniDmmEnabledOnScope={miniDmmEnabledOnScope}
         themeMode={themeMode}
         deviceVariant={settings.deviceVariant}
         pollMode={pollMode}
@@ -1783,6 +2275,9 @@ export function App() {
         onToggleAutoBaud={(autoBaudOnConnect) =>
           setSettings((s) => ({ ...s, autoBaudOnConnect }))
         }
+        onLiveWaveformModeChange={(liveWaveformMode: LiveWaveformMode) =>
+          setSettings((s) => ({ ...s, liveWaveformMode }))
+        }
         onCycleTheme={handleCycleTheme}
         onVariantChange={(deviceVariant) => setSettings((s) => ({ ...s, deviceVariant }))}
         onConnect={() => void handleConnect()}
@@ -1794,7 +2289,8 @@ export function App() {
         onCaptureLcd={() => void handleCaptureLcd()}
         onCaptureFpga={() => void handleCaptureFpga()}
         onTogglePoll={(mode) => void handleTogglePoll(mode)}
-        onFreezeLive={handleFreezeLive}
+        onFreezeLive={() => void handleFreezeLive()}
+        onToggleMiniDmm={handleToggleMiniDmm}
         onToggleDmm={handleToggleDmm}
         onOpenTools={(tab) => setToolsTab(tab)}
         onStartTour={handleStartTour}
@@ -1805,8 +2301,9 @@ export function App() {
         <main className="workspace dmm-workspace">
           <DmmView
             connected={connected}
-            streaming={dmmStreaming}
+            streaming={dmmStreaming || (connected && supportsDmm)}
             probing={dmmProbing}
+            sourceMode={!dmmStreaming && connected && supportsDmm ? "framed" : "2400"}
             currentBaud={currentBaud}
             latest={dmmLatest}
             history={dmmHistory}
@@ -1832,6 +2329,32 @@ export function App() {
       ) : (
         <main className="workspace">
           <ScopeViewport
+            miniDmmSlot={
+              miniDmmVisible ? (
+                <MiniDmmBar
+                  enabledOnScope={miniDmmEnabledOnScope}
+                  valid={miniDmmValid}
+                  fullscreenOnScope={miniDmmFullscreenOnScope}
+                  latest={dmmLatest}
+                  history={dmmHistory}
+                  uiHold={dmmUiHold}
+                  tare={dmmTare}
+                  shunt={dmmShunt}
+                  onToggleUiHold={() => setDmmUiHold((v) => !v)}
+                  onTareChange={setDmmTare}
+                  onShuntChange={(next: DmmShuntConfig) =>
+                    setSettings((s) => ({ ...s, dmmShunt: next }))
+                  }
+                  onClearHistory={() => {
+                    setDmmHistory([]);
+                    setDmmLatest(null);
+                  }}
+                  onExportCsv={handleExportDmmCsv}
+                  onOpenFullView={handleOpenFramedDmmView}
+                  onHide={() => setMiniDmmUserPref("hide")}
+                />
+              ) : null
+            }
             capture={activeCapture}
             scale={resolvedScale}
             plotMode={plotMode}

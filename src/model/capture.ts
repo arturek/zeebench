@@ -15,10 +15,12 @@ import {
 } from "../parsers/units.ts";
 import type { ZwCapRecord, ZwCapWaveform } from "../parsers/zwcap.ts";
 import type { ZwDumpCapture } from "../parsers/zwdump.ts";
+import type { ZwEnvCapture } from "../parsers/zwenv.ts";
 import type { ZwShotImage } from "../parsers/zwshot.ts";
 
 export type CaptureKind =
   | "fpga-dump"
+  | "live-envelope"
   | "gallery-screenshot"
   | "ascii-dump"
   | "lcd-screenshot";
@@ -258,6 +260,7 @@ export function captureFromZwDump(
   dump: ZwDumpCapture,
   rawBytes: Uint8Array,
   title?: string,
+  fixedId?: string,
 ): CaptureItem {
   const ch1Len = dump.screenCh1.length;
   let visibleRange: { start: number; end: number } | null = null;
@@ -269,7 +272,7 @@ export function captureFromZwDump(
     }
   }
   return {
-    id: makeId(),
+    id: fixedId ?? makeId(),
     kind: "fpga-dump",
     title: title ?? `FPGA ${dump.scopeState.timebaseLabel}/div`,
     createdAt: new Date().toISOString(),
@@ -279,6 +282,30 @@ export function captureFromZwDump(
     ch2: dump.screenCh2 ? { kind: "raw", samples: dump.screenCh2 } : null,
     visibleRange,
     scopeState: dump.scopeState,
+    lcd: null,
+  };
+}
+
+export function captureFromZwEnv(
+  env: ZwEnvCapture,
+  rawBytes: Uint8Array,
+  title?: string,
+  fixedId?: string,
+): CaptureItem {
+  return {
+    id: fixedId ?? makeId(),
+    kind: "live-envelope",
+    title: title ?? `Live ${env.scopeState.timebaseLabel}/div`,
+    createdAt: new Date().toISOString(),
+    deviceModel: "DSO3D12",
+    rawBytes: rawBytes.slice(),
+    ch1: { kind: "envelope", min: env.ch1Min, max: env.ch1Max },
+    ch2:
+      env.ch2Min && env.ch2Max
+        ? { kind: "envelope", min: env.ch2Min, max: env.ch2Max }
+        : null,
+    visibleRange: null,
+    scopeState: env.scopeState,
     lcd: null,
   };
 }
@@ -401,7 +428,9 @@ export function capturesToZwCapRecords(captures: readonly CaptureItem[]): ZwCapR
     out.push({
       schemaVersion: 2,
       sourceFormat:
-        cap.kind === "gallery-screenshot" ? "ScreenshotBinary" : "HiddenAsciiDump",
+        cap.kind === "gallery-screenshot" || cap.kind === "live-envelope"
+          ? "ScreenshotBinary"
+          : "HiddenAsciiDump",
       deviceModel: cap.deviceModel,
       capturedAt: cap.createdAt,
       rawPayload: cap.rawBytes,

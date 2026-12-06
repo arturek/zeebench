@@ -11,6 +11,7 @@ import {
 } from "./screenshot.ts";
 import { deserializeZwCap, isZwCap, type ZwCapRecord } from "./zwcap.ts";
 import { isZwDump, parseZwDump, type ZwDumpCapture } from "./zwdump.ts";
+import { isZwEnv, parseZwEnv, type ZwEnvCapture } from "./zwenv.ts";
 import { isZwFlash, parseZwFlash, type ZwFlashDump } from "./zwflsh.ts";
 import { isZwShot, parseZwShot, type ZwShotImage } from "./zwshot.ts";
 
@@ -18,6 +19,7 @@ export type DetectedPayload =
   | { kind: "zwcap"; records: ZwCapRecord[] }
   | { kind: "zwshot"; image: ZwShotImage }
   | { kind: "zwdump"; dump: ZwDumpCapture }
+  | { kind: "zwenv"; env: ZwEnvCapture }
   | { kind: "zwflsh"; flash: ZwFlashDump }
   | { kind: "screenshot"; packet: ScreenshotPacket }
   | { kind: "ascii"; captures: AsciiCapture[] };
@@ -34,6 +36,9 @@ export function detectAndParse(
   }
   if (isZwDump(data)) {
     return { kind: "zwdump", dump: parseZwDump(data) };
+  }
+  if (isZwEnv(data)) {
+    return { kind: "zwenv", env: parseZwEnv(data) };
   }
   if (isZwFlash(data)) {
     return { kind: "zwflsh", flash: parseZwFlash(data) };

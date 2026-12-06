@@ -31,6 +31,7 @@ export interface DmmViewProps {
   connected: boolean;
   streaming: boolean;
   probing: boolean;
+  sourceMode?: "2400" | "framed";
   currentBaud: number;
   latest: DmmReading | null;
   history: readonly DmmReading[];
@@ -88,6 +89,7 @@ export function DmmView({
   connected,
   streaming,
   probing,
+  sourceMode = "2400",
   currentBaud,
   latest,
   history,
@@ -631,18 +633,27 @@ export function DmmView({
           ? `TREND LOG · P (${seriesUnit === "V" ? "V²/R" : "I²·R"}, W)`
           : `TREND LOG${seriesUnit ? ` (${seriesTareApplied ? `Δ${seriesUnit}` : seriesUnit})` : ""}`;
 
+  const isFramed = sourceMode === "framed";
+  const baudLabel = currentBaud >= 1_000_000 ? `${currentBaud / 1_000_000}M` : `${currentBaud}`;
+
   return (
     <section className="dmm-workbench" aria-label="Digital Multimeter view">
       <div className="dmm-toolbar">
         <div className="dmm-toolbar-left">
-          <span className="dmm-title">DIGITAL MULTIMETER · FS9922</span>
+          <span className="dmm-title">
+            {isFramed ? "DIGITAL MULTIMETER · FRAMED 0x13" : "DIGITAL MULTIMETER · FS9922"}
+          </span>
           <span className={`badge ${streaming && latest ? "live" : streaming ? "warn" : ""}`}>
             {probing
               ? "Probing 2400 baud…"
               : streaming && latest
-                ? `LIVE · ${currentBaud} baud${sampleHz ? ` · ${sampleHz.toFixed(1)} Hz` : ""}`
+                ? isFramed
+                  ? `LIVE · 0x13 @ ${baudLabel}${sampleHz ? ` · ${sampleHz.toFixed(1)} Hz` : ""}`
+                  : `LIVE · ${currentBaud} baud${sampleHz ? ` · ${sampleHz.toFixed(1)} Hz` : ""}`
                 : streaming
-                  ? `LISTENING @ ${currentBaud} baud`
+                  ? isFramed
+                    ? `POLLING 0x13 @ ${baudLabel}`
+                    : `LISTENING @ ${currentBaud} baud`
                   : connected
                     ? "PAUSED · Scope mode"
                     : "OFFLINE"}
@@ -655,8 +666,13 @@ export function DmmView({
         </div>
 
         <div className="dmm-toolbar-right">
-          {connected && !streaming && (
-            <button className="primary" onClick={onStartLiveDmm} disabled={probing}>
+          {connected && (!streaming || isFramed) && (
+            <button
+              className={isFramed ? "" : "primary"}
+              onClick={onStartLiveDmm}
+              disabled={probing}
+              title="Switch CH340 to 2400 baud for fullscreen DMM mode (Shift + DMM)"
+            >
               Listen @ 2400
             </button>
           )}
