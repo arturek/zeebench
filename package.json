@@ -5,6 +5,8 @@
   "description": "Browser-based WebUSB oscilloscope workbench for Zeeweii DSO3D12 / DSO2512G (stock & ZeeTweak 5.x firmware)",
   "type": "module",
   "license": "MIT",
+  "repository": "https://github.com/arturek/zeebench",
+  "homepage": "https://zeebench.oritio.com",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

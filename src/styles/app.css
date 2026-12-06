@@ -189,6 +189,25 @@ button.ghost:hover:not(:disabled) {
   color: var(--text);
 }
 
+.repo-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 12px;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.repo-link:hover {
+  background: #1d2430;
+  border-color: var(--border);
+  color: var(--text);
+}
+
 .notice-banner {
   display: flex;
   align-items: center;

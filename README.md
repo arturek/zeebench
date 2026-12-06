@@ -2,6 +2,8 @@
 
 Browser-based **WebUSB** oscilloscope workbench for **Zeeweii** handheld oscilloscopes (`DSO3D12`, `DSO2512G` v1/v2) running stock firmware or **ZeeTweak 5.x**.
 
+**Live app:** https://zeebench.oritio.com/
+
 ![zeebench live 2 Mbps WebUSB capture from DSO3D12](docs/screenshot.jpg)
 
 ## Features
