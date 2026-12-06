@@ -39,6 +39,7 @@ export interface ConnectionBarProps {
   onFreezeLive: () => void;
   onToggleDmm: () => void;
   onOpenTools: (tab: "gallery" | "flash" | "firmware" | "demos") => void;
+  onStartTour: () => void;
   onToggleWinUsbHelp: () => void;
 }
 
@@ -67,7 +68,7 @@ export function ConnectionBar(props: ConnectionBarProps) {
 
   return (
     <header className="top-bar">
-      <div className="top-row">
+      <div className="top-row" data-tour="usb-bar">
         <div className="brand-group">
           <span className="brand">
             zee<span>bench</span>
@@ -165,6 +166,14 @@ export function ConnectionBar(props: ConnectionBarProps) {
             ))}
           </select>
 
+          <button
+            className="ghost"
+            onClick={props.onStartTour}
+            title="Interactive walkthrough of the main zeebench UI elements"
+          >
+            ? UI Tour
+          </button>
+
           <button className="ghost" onClick={props.onToggleWinUsbHelp}>
             ? USB Setup
           </button>
@@ -223,51 +232,55 @@ export function ConnectionBar(props: ConnectionBarProps) {
 
       <div className="top-row">
         <div className="ctrl-group">
-          <button disabled={!canCmd} onClick={props.onCaptureLcd}>
-            LCD Screenshot
-          </button>
-          <button disabled={!canCmd} onClick={props.onCaptureFpga}>
-            FPGA Capture
-          </button>
-          <div className="sep" />
-          <button
-            className={pollMode === "lcd" ? "active" : ""}
-            disabled={!connected || (busy && pollMode !== "lcd") || pollMode === "fpga"}
-            onClick={() => props.onTogglePoll("lcd")}
-          >
-            {pollMode === "lcd" ? "Stop Live LCD" : "Live LCD"}
-          </button>
-          <button
-            className={pollMode === "fpga" ? "active" : ""}
-            disabled={!connected || (busy && pollMode !== "fpga") || pollMode === "lcd"}
-            onClick={() => props.onTogglePoll("fpga")}
-          >
-            {pollMode === "fpga" ? "Stop Live Waveform" : "Live Waveform"}
-          </button>
-          {hasLivePreview && !dmmViewOpen && (
-            <button className="primary" onClick={props.onFreezeLive}>
-              Freeze to Gallery
+          <div className="ctrl-group" data-tour="capture-controls">
+            <button disabled={!canCmd} onClick={props.onCaptureLcd}>
+              LCD Screenshot
             </button>
-          )}
+            <button disabled={!canCmd} onClick={props.onCaptureFpga}>
+              FPGA Capture
+            </button>
+            <div className="sep" />
+            <button
+              className={pollMode === "lcd" ? "active" : ""}
+              disabled={!connected || (busy && pollMode !== "lcd") || pollMode === "fpga"}
+              onClick={() => props.onTogglePoll("lcd")}
+            >
+              {pollMode === "lcd" ? "Stop Live LCD" : "Live LCD"}
+            </button>
+            <button
+              className={pollMode === "fpga" ? "active" : ""}
+              disabled={!connected || (busy && pollMode !== "fpga") || pollMode === "lcd"}
+              onClick={() => props.onTogglePoll("fpga")}
+            >
+              {pollMode === "fpga" ? "Stop Live Waveform" : "Live Waveform"}
+            </button>
+            {hasLivePreview && !dmmViewOpen && (
+              <button className="primary" onClick={props.onFreezeLive}>
+                Freeze to Gallery
+              </button>
+            )}
+            <div className="sep" />
+            <button
+              className={dmmViewOpen ? "active" : ""}
+              disabled={busy && !dmmViewOpen}
+              onClick={props.onToggleDmm}
+              title="Switch to Digital Multimeter view (FS9922 @ 2400 baud; auto-detects ZeeTweak fullscreen DMM)"
+            >
+              {dmmViewOpen ? "Scope View" : "Multimeter (DMM)"}
+            </button>
+          </div>
           <div className="sep" />
-          <button
-            className={dmmViewOpen ? "active" : ""}
-            disabled={busy && !dmmViewOpen}
-            onClick={props.onToggleDmm}
-            title="Switch to Digital Multimeter view (FS9922 @ 2400 baud; auto-detects ZeeTweak fullscreen DMM)"
-          >
-            {dmmViewOpen ? "Scope View" : "Multimeter (DMM)"}
-          </button>
-          <div className="sep" />
-          <button
-            onClick={() => props.onOpenTools("gallery")}
-            title="Read all saved Gallery waveforms from scope flash (0x17) or offline .zwflsh/.bin backups to preview and save images"
-          >
-            Scope Gallery
-          </button>
-          <button onClick={() => props.onOpenTools("flash")}>Flash Backup</button>
-          <button onClick={() => props.onOpenTools("firmware")}>Firmware (.fls)</button>
-          <button onClick={() => props.onOpenTools("demos")}>Demo Traces</button>
+          <div className="ctrl-group" data-tour="tools-controls">
+            <button
+              onClick={() => props.onOpenTools("gallery")}
+              title="Read all saved Gallery waveforms from scope flash (0x17) or offline .zwflsh/.bin backups to preview and save images"
+            >
+              Scope Gallery
+            </button>
+            <button onClick={() => props.onOpenTools("flash")}>Flash Backup</button>
+            <button onClick={() => props.onOpenTools("firmware")}>Firmware (.fls)</button>
+            <button onClick={() => props.onOpenTools("demos")}>Demo Traces</button>
+          </div>
         </div>
         <span className="status-mono">
           {connected

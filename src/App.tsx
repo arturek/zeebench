@@ -88,6 +88,7 @@ import {
   type FlashBackupState,
   type ToolsTab,
 } from "./ui/ToolsModal.tsx";
+import { UiTour } from "./ui/UiTour.tsx";
 
 function downloadBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
@@ -109,6 +110,7 @@ function timestampSlug(): string {
 export function App() {
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [captures, setCaptures] = useState<CaptureItem[]>([]);
+  const [capturesLoaded, setCapturesLoaded] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [livePreview, setLivePreview] = useState<CaptureItem | null>(null);
   const [deletedUndo, setDeletedUndo] = useState<CaptureItem | null>(null);
@@ -159,6 +161,7 @@ export function App() {
   }, []);
   const [statusText, setStatusText] = useState("Ready");
   const [showWinUsbHelp, setShowWinUsbHelp] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
   const [systemLight, setSystemLight] = useState<boolean>(() =>
     typeof window !== "undefined" && typeof window.matchMedia === "function"
@@ -277,10 +280,13 @@ export function App() {
   useEffect(() => {
     let active = true;
     void loadCapturesFromDb().then((loaded) => {
-      if (!active || loaded.length === 0) return;
-      setCaptures(loaded);
-      const last = loaded[loaded.length - 1];
-      if (last) setSelectedId(last.id);
+      if (!active) return;
+      if (loaded.length > 0) {
+        setCaptures(loaded);
+        const last = loaded[loaded.length - 1];
+        if (last) setSelectedId(last.id);
+      }
+      setCapturesLoaded(true);
     });
     if (!initLoggedRef.current) {
       initLoggedRef.current = true;
@@ -1604,6 +1610,16 @@ export function App() {
     }
   };
 
+  const handleStartTour = useCallback(() => {
+    if (flashingActive) return;
+    setToolsTab(null);
+    if (dmmViewOpen && !dmmStreaming) {
+      setDmmViewOpen(false);
+    }
+    setSettings((s) => (s.tourSeen ? s : { ...s, tourSeen: true }));
+    setTourOpen(true);
+  }, [dmmStreaming, dmmViewOpen, flashingActive]);
+
   return (
     <div className="app-shell">
       <ConnectionBar
@@ -1640,6 +1656,7 @@ export function App() {
         onFreezeLive={handleFreezeLive}
         onToggleDmm={handleToggleDmm}
         onOpenTools={(tab) => setToolsTab(tab)}
+        onStartTour={handleStartTour}
         onToggleWinUsbHelp={() => setShowWinUsbHelp((v) => !v)}
       />
 
@@ -1695,6 +1712,17 @@ export function App() {
             cursors={cursors}
             rxBytes={rxBytes}
             statusText={statusText}
+            capturesLoaded={capturesLoaded}
+            webUsbAvailable={webUsbAvailable}
+            connected={connected}
+            busy={busy || pollMode !== null || dmmStreaming}
+            tourOpen={tourOpen}
+            tourSeen={settings.tourSeen ?? false}
+            onConnect={() => void handleConnect()}
+            onCaptureFpga={() => void handleCaptureFpga()}
+            onCaptureLcd={() => void handleCaptureLcd()}
+            onStartTour={handleStartTour}
+            onOpenDemos={() => setToolsTab("demos")}
             onPlotModeChange={setPlotMode}
             onToggleXySwapAxes={() => setXySwapAxes((v) => !v)}
             onToggleProtocol={(enabled) =>
@@ -1871,6 +1899,13 @@ export function App() {
           onLoadI2cDemo={handleLoadI2cDemo}
         />
       )}
+
+      <UiTour
+        open={tourOpen}
+        hasCapture={activeCapture !== null}
+        onClose={() => setTourOpen(false)}
+        onLoadDemoTrace={handleLoadPhosphorDemo}
+      />
     </div>
   );
 }

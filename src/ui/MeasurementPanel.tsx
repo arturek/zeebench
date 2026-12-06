@@ -291,7 +291,7 @@ export function MeasurementPanel({
   };
 
   return (
-    <aside className="inspector" aria-label="Measurements and scales">
+    <aside className="inspector" aria-label="Measurements and scales" data-tour="inspector">
       {/* Scale Configuration */}
       <section className="panel-section">
         <h3>

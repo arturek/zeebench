@@ -1,0 +1,323 @@
+/**
+ * Guided UI tour step definitions and pure viewport-clamped popover placement math.
+ *
+ * Audience assumption: users already understand general oscilloscope concepts, so steps
+ * focus on where zeebench places controls and on non-obvious UI gestures/workflows.
+ */
+
+export type TourPlacement = "bottom" | "top" | "left" | "right" | "inside";
+
+export interface TourBullet {
+  readonly label?: string;
+  readonly text: string;
+}
+
+export interface TourStep {
+  readonly id: string;
+  readonly targetId: string;
+  readonly title: string;
+  readonly summary: string;
+  readonly bullets?: readonly TourBullet[];
+  readonly placement: TourPlacement;
+  readonly padding?: number;
+  readonly showDemoAction?: boolean;
+}
+
+export interface Rect {
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface Size {
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface PopoverLayout {
+  readonly left: number;
+  readonly top: number;
+  readonly placement: TourPlacement;
+}
+
+export const UI_TOUR_STEPS: readonly TourStep[] = [
+  {
+    id: "usb-link",
+    targetId: "usb-bar",
+    title: "USB Connection & Link",
+    summary:
+      "Connect directly to a CH340 Zeeweii scope over WebUSB — no COM port needed, and DTR/RTS stay inactive so the scope will not power-cycle.",
+    bullets: [
+      {
+        label: "Auto-baud",
+        text: "Automatically detects ZeeTweak 5.x and upgrades to your Target rate (1.5M / 2M). Uncheck for silent 115200 stock/passive mode.",
+      },
+      {
+        label: "Windows",
+        text: "Click ? USB Setup for the one-time Zadig WinUSB driver step. Device variant, ? DSO3D12 Keys, and Dark/Light/Auto theme sit on the right.",
+      },
+    ],
+    placement: "bottom",
+    padding: 5,
+  },
+  {
+    id: "capture-live",
+    targetId: "capture-controls",
+    title: "Capture, Live Streaming & DMM",
+    summary:
+      "Pull single frames or stream live from ZeeTweak 5.x, while passive 2048 B Gallery pushes and stock ASCII dumps are captured automatically.",
+    bullets: [
+      {
+        label: "LCD vs FPGA",
+        text: "LCD Screenshot grabs the 320×240 screen image; FPGA Capture fetches raw sample data (up to 60k pts) for zooming, math, and decoding.",
+      },
+      {
+        label: "Live modes",
+        text: "Live LCD and Live Waveform stream continuously — click Freeze to Gallery whenever you want to keep a frame.",
+      },
+      {
+        label: "Multimeter (DMM)",
+        text: "Switches to the FS9922 @ 2400 baud bench readout & trend chart (also auto-detected when you enter fullscreen DMM on the scope).",
+      },
+    ],
+    placement: "bottom",
+    padding: 6,
+  },
+  {
+    id: "tools-demos",
+    targetId: "tools-controls",
+    title: "Scope Tools & Offline Demos",
+    summary:
+      "Utilities for bulk flash extraction, backups, firmware checks, and built-in sample waveforms.",
+    bullets: [
+      {
+        label: "Scope Gallery",
+        text: "Bulk-reads saved on-scope Gallery slots over USB or from a .zwflsh/.bin backup to preview, import, or batch-save PNGs.",
+      },
+      {
+        label: "Flash Backup & Firmware",
+        text: "Back up persistent calibration/settings, or validate and flash app-region .fls images.",
+      },
+      {
+        label: "Demo Traces",
+        text: "Load synthetic Phosphor, Sinc, XY Lissajous, UART/PWM, or I²C captures to explore the workbench without hardware.",
+      },
+    ],
+    placement: "bottom",
+    padding: 6,
+    showDemoAction: true,
+  },
+  {
+    id: "stage-gestures",
+    targetId: "stage",
+    title: "Waveform Stage & Mouse Gestures",
+    summary:
+      "The plot supports smooth zooming, panning, direct cursor dragging, and file drag-and-drop.",
+    bullets: [
+      {
+        label: "Zoom",
+        text: "Scroll wheel zooms time (X) at the pointer; Alt + wheel (or scrolling on the left/right voltage margins) zooms voltage (Y).",
+      },
+      {
+        label: "Pan & Reset",
+        text: "Drag the plot when zoomed (or middle/right-drag, Shift + wheel, or use the top minimap). Double-click anywhere to reset zoom to 1×.",
+      },
+      {
+        label: "Cursors & Files",
+        text: "Drag pink X1/X2 and Y1/Y2 handles directly on the grid. Drop .zwcap, .bin, .txt, .zwshot, .zwdump, .zwflsh, or .fls files here to open them.",
+      },
+    ],
+    placement: "inside",
+    padding: 0,
+  },
+  {
+    id: "viewport-controls",
+    targetId: "viewport-controls",
+    title: "Display, Cursors & Plot Modes",
+    summary:
+      "Quick toggles for what is drawn on the canvas and how samples are rendered.",
+    bullets: [
+      {
+        label: "Channels & Colors",
+        text: "Toggle CH1, CH2, and Math traces. Click the color dot beside any channel to customize its trace color.",
+      },
+      {
+        label: "Cursors",
+        text: "Cursor X/Y are draggable pink measurement cursors; Dev X/Y overlay the green cursors stored in scope captures.",
+      },
+      {
+        label: "Modes & Buffers",
+        text: "Pick Line, Phosphor, Sinc, Dot, or Smooth rendering, toggle Decode or XY mode, show/hide Scales and top Readouts, or switch Screen Window to inspect the full FPGA buffer.",
+      },
+    ],
+    placement: "top",
+    padding: 5,
+  },
+  {
+    id: "inspector",
+    targetId: "inspector",
+    title: "Inspector: Scales, Math, Decode & Metrics",
+    summary:
+      "Detailed configuration and live readouts for the active capture.",
+    bullets: [
+      {
+        label: "Scales",
+        text: "Auto-populated from capture metadata; editable for uncalibrated stock ASCII dumps.",
+      },
+      {
+        label: "Math & Protocol Decoder",
+        text: "Expand these sections to add filtered/derived math traces (M1–M6) or decode UART, I²C, SPI, and PWM — click any decoded packet to zoom straight to it.",
+      },
+      {
+        label: "Cursors & Auto-Measurements",
+        text: "Fine-tune cursors via sliders, inspect X1–X2 gated stats, and click any Auto-Measurement row (★) to pin it to the large readout bar above the plot.",
+      },
+    ],
+    placement: "left",
+    padding: 4,
+  },
+  {
+    id: "bottom-bar",
+    targetId: "bottom-bar",
+    title: "Session Gallery, Export & Diagnostic Log",
+    summary:
+      "Manage saved captures and export results from the bottom bar.",
+    bullets: [
+      {
+        label: "Local Gallery",
+        text: "Captures persist in your browser (IndexedDB). Click chips to switch captures (each keeps its own zoom) or × to remove with Undo.",
+      },
+      {
+        label: "Export & Open",
+        text: "Open files, save single or multi-capture .zwcap archives (wm-tools compatible), Save/Copy PNG plots, or Export calibrated CSV.",
+      },
+      {
+        label: "Diagnostic Log",
+        text: "Opens the USB/protocol event log and live RX byte counter when troubleshooting a connection.",
+      },
+    ],
+    placement: "top",
+    padding: 5,
+  },
+];
+
+const EDGE_MARGIN = 12;
+const TARGET_GAP = 12;
+
+function clamp(value: number, min: number, max: number): number {
+  if (max < min) return min;
+  return Math.max(min, Math.min(max, value));
+}
+
+export function padRect(rect: Rect, padding: number, viewport: Size): Rect {
+  const left = clamp(rect.left - padding, 2, Math.max(2, viewport.width - 4));
+  const top = clamp(rect.top - padding, 2, Math.max(2, viewport.height - 4));
+  const right = clamp(rect.left + rect.width + padding, left + 4, viewport.width - 2);
+  const bottom = clamp(rect.top + rect.height + padding, top + 4, viewport.height - 2);
+  return {
+    left,
+    top,
+    width: Math.max(4, right - left),
+    height: Math.max(4, bottom - top),
+  };
+}
+
+/**
+ * Compute viewport-clamped (left, top) coordinates for the tour popover card relative to
+ * a spotlighted target rect, automatically falling back if the preferred side cannot fit.
+ */
+export function computeTourPopoverPosition(
+  target: Rect | null,
+  card: Size,
+  viewport: Size,
+  preferred: TourPlacement,
+): PopoverLayout {
+  const maxLeft = Math.max(EDGE_MARGIN, viewport.width - card.width - EDGE_MARGIN);
+  const maxTop = Math.max(EDGE_MARGIN, viewport.height - card.height - EDGE_MARGIN);
+
+  if (!target) {
+    return {
+      left: clamp((viewport.width - card.width) / 2, EDGE_MARGIN, maxLeft),
+      top: clamp((viewport.height - card.height) / 2, EDGE_MARGIN, maxTop),
+      placement: "inside",
+    };
+  }
+
+  const targetRight = target.left + target.width;
+  const targetBottom = target.top + target.height;
+  const targetCenterX = target.left + target.width / 2;
+  const targetCenterY = target.top + target.height / 2;
+
+  if (preferred === "inside") {
+    const insideLeft = clamp(targetCenterX - card.width / 2, EDGE_MARGIN, maxLeft);
+    const insideTop = clamp(targetCenterY - card.height / 2, EDGE_MARGIN, maxTop);
+    return { left: insideLeft, top: insideTop, placement: "inside" };
+  }
+
+  const spaceBottom = viewport.height - targetBottom - EDGE_MARGIN;
+  const spaceTop = target.top - EDGE_MARGIN;
+  const spaceLeft = target.left - EDGE_MARGIN;
+  const spaceRight = viewport.width - targetRight - EDGE_MARGIN;
+
+  const fits = (side: Exclude<TourPlacement, "inside">): boolean => {
+    switch (side) {
+      case "bottom":
+        return spaceBottom >= card.height + TARGET_GAP;
+      case "top":
+        return spaceTop >= card.height + TARGET_GAP;
+      case "left":
+        return spaceLeft >= card.width + TARGET_GAP;
+      case "right":
+        return spaceRight >= card.width + TARGET_GAP;
+    }
+  };
+
+  const fallbackOrder: Record<
+    Exclude<TourPlacement, "inside">,
+    readonly Exclude<TourPlacement, "inside">[]
+  > = {
+    bottom: ["bottom", "top", "right", "left"],
+    top: ["top", "bottom", "right", "left"],
+    left: ["left", "right", "bottom", "top"],
+    right: ["right", "left", "bottom", "top"],
+  };
+
+  const chosen = fallbackOrder[preferred].find(fits) ?? null;
+
+  if (chosen === "bottom") {
+    return {
+      left: clamp(targetCenterX - card.width / 2, EDGE_MARGIN, maxLeft),
+      top: clamp(targetBottom + TARGET_GAP, EDGE_MARGIN, maxTop),
+      placement: "bottom",
+    };
+  }
+  if (chosen === "top") {
+    return {
+      left: clamp(targetCenterX - card.width / 2, EDGE_MARGIN, maxLeft),
+      top: clamp(target.top - card.height - TARGET_GAP, EDGE_MARGIN, maxTop),
+      placement: "top",
+    };
+  }
+  if (chosen === "left") {
+    return {
+      left: clamp(target.left - card.width - TARGET_GAP, EDGE_MARGIN, maxLeft),
+      top: clamp(targetCenterY - card.height / 2, EDGE_MARGIN, maxTop),
+      placement: "left",
+    };
+  }
+  if (chosen === "right") {
+    return {
+      left: clamp(targetRight + TARGET_GAP, EDGE_MARGIN, maxLeft),
+      top: clamp(targetCenterY - card.height / 2, EDGE_MARGIN, maxTop),
+      placement: "right",
+    };
+  }
+
+  // Tight viewport fallback: center card within viewport bounds
+  return {
+    left: clamp((viewport.width - card.width) / 2, EDGE_MARGIN, maxLeft),
+    top: clamp((viewport.height - card.height) / 2, EDGE_MARGIN, maxTop),
+    placement: "inside",
+  };
+}

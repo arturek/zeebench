@@ -35,6 +35,9 @@
   --err-text: #ffb4ae;
   --live-bg: rgba(35, 134, 54, 0.18);
   --live-text: #7ee787;
+  --tour-backdrop: rgba(3, 7, 14, 0.64);
+  --tour-ring-glow: rgba(56, 139, 253, 0.28);
+  --tour-card-shadow: 0 18px 46px rgba(0, 0, 0, 0.62);
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 }
 
@@ -75,6 +78,9 @@
   --err-text: #991b1b;
   --live-bg: #dcfce7;
   --live-text: #166534;
+  --tour-backdrop: rgba(15, 23, 42, 0.44);
+  --tour-ring-glow: rgba(37, 99, 235, 0.24);
+  --tour-card-shadow: 0 16px 40px rgba(15, 23, 42, 0.22);
 }
 
 * {
@@ -1825,4 +1831,323 @@ button.ghost:hover:not(:disabled) {
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Interactive UI Tour spotlight & coach-mark popover */
+.tour-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  overflow: hidden;
+}
+
+.tour-backdrop-hit {
+  position: fixed;
+  inset: 0;
+  z-index: 1201;
+}
+
+.tour-dim-full {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: var(--tour-backdrop);
+  pointer-events: none;
+}
+
+.tour-spotlight {
+  position: fixed;
+  z-index: 1202;
+  border-radius: 8px;
+  border: 2px solid var(--accent);
+  box-shadow:
+    0 0 0 4px var(--tour-ring-glow),
+    0 0 0 9999px var(--tour-backdrop);
+  pointer-events: none;
+  transition:
+    left 180ms ease,
+    top 180ms ease,
+    width 180ms ease,
+    height 180ms ease;
+}
+
+.tour-card {
+  position: fixed;
+  z-index: 1205;
+  width: min(410px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--border-hi);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--tour-card-shadow);
+  transition:
+    left 180ms ease,
+    top 180ms ease;
+}
+
+.tour-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.tour-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tour-title-row h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--brand-text);
+  line-height: 1.25;
+}
+
+.tour-step-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  background: var(--surface-alt);
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.tour-close-btn {
+  padding: 1px 6px;
+  font-size: 16px;
+  line-height: 1.1;
+  flex-shrink: 0;
+}
+
+.tour-summary {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.tour-bullets {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  line-height: 1.42;
+  color: var(--muted);
+}
+
+.tour-bullets strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.tour-demo-prompt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.tour-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--row-border);
+}
+
+.tour-dots {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.tour-dot {
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--border-hi);
+  background: var(--btn-bg);
+  cursor: pointer;
+  transition: background 0.12s, transform 0.12s, border-color 0.12s;
+}
+
+.tour-dot:hover {
+  border-color: var(--accent);
+  background: var(--btn-hover);
+}
+
+.tour-dot.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  transform: scale(1.22);
+}
+
+.tour-nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tour-kbd-hint {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--muted);
+  margin-right: 2px;
+}
+
+@media (max-width: 560px) {
+  .tour-kbd-hint {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tour-spotlight,
+  .tour-card {
+    transition: none;
+  }
+}
+
+/* Interactive empty-stage welcome & quick-start card */
+.stage-welcome-wrap {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.stage-welcome-card {
+  pointer-events: auto;
+  width: min(468px, 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  padding: 18px 20px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border-hi);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--tour-card-shadow);
+}
+
+.stage-welcome-head {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.stage-welcome-head h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--brand-text);
+}
+
+.stage-welcome-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  background: var(--surface-alt);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.stage-welcome-sub {
+  margin: 0;
+  max-width: 400px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.stage-welcome-primary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.stage-welcome-primary button {
+  padding: 6px 12px;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.tour-propose-btn {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.tour-propose-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--btn-hover);
+  color: var(--brand-text);
+}
+
+.stage-welcome-secondary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.stage-welcome-sep {
+  color: var(--muted);
+  opacity: 0.6;
+}
+
+.stage-welcome-foot {
+  padding-top: 8px;
+  border-top: 1px solid var(--row-border);
+  width: 100%;
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.stage-welcome-foot code {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text);
 }

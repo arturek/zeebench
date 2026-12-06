@@ -45,7 +45,7 @@ export function GalleryStrip(props: GalleryStripProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   return (
-    <footer className="bottom-bar">
+    <footer className="bottom-bar" data-tour="bottom-bar">
       <div className="gallery-strip">
         {props.captures.length === 0 ? (
           <span className="gallery-empty">

@@ -66,6 +66,17 @@ export interface ScopeViewportProps {
   cursors: CursorState;
   rxBytes: number;
   statusText: string;
+  capturesLoaded: boolean;
+  webUsbAvailable: boolean;
+  connected: boolean;
+  busy: boolean;
+  tourOpen: boolean;
+  tourSeen: boolean;
+  onConnect: () => void;
+  onCaptureFpga: () => void;
+  onCaptureLcd: () => void;
+  onStartTour: () => void;
+  onOpenDemos: () => void;
   onPlotModeChange: (mode: PlotMode) => void;
   onToggleXySwapAxes: () => void;
   onToggleProtocol: (enabled: boolean) => void;
@@ -125,6 +136,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
   const currentPlotView = isXy ? xyView : view;
 
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const emptyFileInputRef = useRef<HTMLInputElement | null>(null);
   const scopeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const lcdCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const plotRectRef = useRef<PlotRect>(computePlotRect(600, 400, showScales));
@@ -162,6 +174,11 @@ export function ScopeViewport(props: ScopeViewportProps) {
   } | null>(null);
 
   const isLcd = capture?.kind === "lcd-screenshot" && capture.lcd !== null;
+  const showEmptyWelcome =
+    !isLcd &&
+    !isXy &&
+    props.capturesLoaded &&
+    (!capture || getSampleCount(capture) === 0);
   const lcdWidth = capture?.lcd?.width ?? 320;
   const lcdHeight = capture?.lcd?.height ?? 240;
   const fitLcdScale = Math.max(
@@ -354,6 +371,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
         ch2Color: props.ch2Color,
         mathTraces: props.mathTraces,
         protocolResult: props.protocolResult,
+        suppressEmptyHint: !capture || getSampleCount(capture) === 0,
       });
     }
   }, [
@@ -656,6 +674,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
       <div
         ref={stageRef}
         className={`canvas-stage ${dragOver ? "drag-over" : ""}`}
+        data-tour="stage"
         onDragOver={(e) => {
           e.preventDefault();
           setDragOver(true);
@@ -722,6 +741,96 @@ export function ScopeViewport(props: ScopeViewportProps) {
             onContextMenu={(e) => e.preventDefault()}
           />
         )}
+        {showEmptyWelcome && !dragOver && !props.tourOpen && (
+          <div className="stage-welcome-wrap">
+            <div className="stage-welcome-card">
+              <div className="stage-welcome-head">
+                <h2>{props.tourSeen ? "Ready for a capture" : "Welcome to zeebench"}</h2>
+                {!props.tourSeen && <span className="stage-welcome-pill">New here?</span>}
+              </div>
+              <p className="stage-welcome-sub">
+                {props.connected
+                  ? "Scope connected — grab a waveform or screenshot, or take a quick tour of this UI."
+                  : props.webUsbAvailable
+                    ? "Connect a Zeeweii scope via WebUSB, take a short introduction to this UI, or load a waveform."
+                    : "WebUSB requires Chrome or Edge — take a short UI tour, try demo traces, or open a saved file."}
+              </p>
+
+              <div className="stage-welcome-primary">
+                {props.connected ? (
+                  <>
+                    <button
+                      type="button"
+                      className="primary"
+                      disabled={props.busy}
+                      onClick={props.onCaptureFpga}
+                    >
+                      FPGA Capture
+                    </button>
+                    <button
+                      type="button"
+                      disabled={props.busy}
+                      onClick={props.onCaptureLcd}
+                    >
+                      LCD Screenshot
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={!props.webUsbAvailable || props.busy}
+                    onClick={props.onConnect}
+                  >
+                    Select &amp; Connect USB
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={!props.tourSeen ? "tour-propose-btn" : ""}
+                  onClick={props.onStartTour}
+                >
+                  Start UI Tour (7 steps)
+                </button>
+              </div>
+
+              <div className="stage-welcome-secondary">
+                <button type="button" className="ghost" onClick={props.onOpenDemos}>
+                  Try Demo Traces
+                </button>
+                <span className="stage-welcome-sep" aria-hidden="true">
+                  ·
+                </span>
+                <input
+                  ref={emptyFileInputRef}
+                  type="file"
+                  multiple
+                  accept=".zwcap,.bin,.txt,.zwshot,.zwdump,.zwflsh,.zflsh,.fls,.dat"
+                  style={{ display: "none" }}
+                  onChange={(e) => {
+                    if (e.target.files && e.target.files.length > 0) {
+                      props.onFilesDropped(e.target.files);
+                      e.target.value = "";
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() => emptyFileInputRef.current?.click()}
+                >
+                  Open Saved File…
+                </button>
+              </div>
+
+              <div className="stage-welcome-foot">
+                Or drop <code>.zwcap</code> · <code>.bin</code> · <code>.txt</code> ·{" "}
+                <code>.zwshot</code> · <code>.zwdump</code> · <code>.zwflsh</code> ·{" "}
+                <code>.fls</code> onto this grid
+              </div>
+            </div>
+          </div>
+        )}
         {dragOver && (
           <div className="drop-overlay">
             Drop .zwcap / .bin / .txt / .zwshot / .zwdump / .zwflsh / .fls file
@@ -729,7 +838,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
         )}
       </div>
 
-      <div className="viewport-controls">
+      <div className="viewport-controls" data-tour="viewport-controls">
         {isLcd ? (
           <div className="ctrl-group">
             <span className="status-mono">

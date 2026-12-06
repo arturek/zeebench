@@ -47,6 +47,7 @@ export interface AppSettings {
   beepOnCapture: boolean;
   useVisibleSlice: boolean;
   manualScale: ManualScale;
+  tourSeen: boolean;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -67,6 +68,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   beepOnCapture: true,
   useVisibleSlice: true,
   manualScale: DEFAULT_MANUAL_SCALE,
+  tourSeen: false,
 };
 
 export function loadSettings(): AppSettings {

@@ -102,6 +102,7 @@ export interface ScopeRenderOptions {
   mathColor?: string | null;
   mathTraces?: readonly ComputedMathTrace[];
   protocolResult?: ProtocolDecodeResult | null;
+  suppressEmptyHint?: boolean;
 }
 
 export const CH1_COLOR = "#e8e800";
@@ -1347,9 +1348,9 @@ export function renderScopeCanvas(
   }
 
   // Empty state hint card (high contrast, cleanly masking center grid ticks)
-  if (!capture || getSampleCount(capture) === 0) {
+  if (!opts.suppressEmptyHint && (!capture || getSampleCount(capture) === 0)) {
     const title = "Connect a Zeeweii scope via WebUSB or drop a capture file here";
-    const sub = "Supports .zwcap · .bin · .txt · .zwshot · .zwdump · .zwflsh · .fls  —  or click Demo Traces";
+    const sub = "Supports .zwcap · .bin · .txt · .zwshot · .zwdump · .zwflsh · .fls  —  try Demo Traces or ? UI Tour";
     ctx.font = "600 14px system-ui, -apple-system, Segoe UI, sans-serif";
     const titleW = ctx.measureText(title).width;
     ctx.font = "12px system-ui, -apple-system, Segoe UI, sans-serif";
