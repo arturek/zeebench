@@ -1,4 +1,20 @@
 import {
+  MATH_FILTERS,
+  MATH_FILTER_WINDOWS,
+  MATH_OPS,
+  MAX_MATH_CHANNELS,
+  estimateFilterCutoffHz,
+  formatMathValue,
+  getMathOpDef,
+  sampleMathAtUnitX,
+  unitYToMathValue,
+  type ComputedMathTrace,
+  type MathChannelConfig,
+  type MathFilter,
+  type MathOp,
+  type MathScaleMode,
+} from "../dsp/math.ts";
+import {
   computeChannelStats,
   getSampleCount,
   sampleChannelAtUnitX,
@@ -19,7 +35,7 @@ import {
   formatVolts,
 } from "../parsers/units.ts";
 import { unitYToVolts } from "../plot/decimate.ts";
-import type { CursorState } from "../plot/scope-canvas.ts";
+import { resolveMathTraceColor, type CursorState } from "../plot/scope-canvas.ts";
 import { DualRangeSlider } from "./DualRangeSlider.tsx";
 
 export interface MeasurementPanelProps {
@@ -27,10 +43,16 @@ export interface MeasurementPanelProps {
   scale: ResolvedScale;
   manualScale: ManualScale;
   useVisibleSlice: boolean;
+  theme: "dark" | "light";
+  mathChannels: readonly MathChannelConfig[];
+  mathTraces: readonly ComputedMathTrace[];
   cursors: CursorState;
   pinnedMetrics: readonly MetricKey[];
   onTogglePinnedMetric: (key: MetricKey) => void;
   onManualScaleChange: (next: ManualScale) => void;
+  onUpdateMathChannel: (id: string, next: MathChannelConfig) => void;
+  onAddMathChannel: () => void;
+  onRemoveMathChannel: (id: string) => void;
   onCursorsChange: (next: CursorState) => void;
 }
 
@@ -39,10 +61,16 @@ export function MeasurementPanel({
   scale,
   manualScale,
   useVisibleSlice,
+  theme,
+  mathChannels,
+  mathTraces,
   cursors,
   pinnedMetrics,
   onTogglePinnedMetric,
   onManualScaleChange,
+  onUpdateMathChannel,
+  onAddMathChannel,
+  onRemoveMathChannel,
   onCursorsChange,
 }: MeasurementPanelProps) {
   const readonly = scale.fromMetadata;
@@ -104,6 +132,8 @@ export function MeasurementPanel({
   const y1Ch2 = unitYToVolts(cursors.y1, scale.vPerDivCh2, scale.vOffCh2);
   const y2Ch2 = unitYToVolts(cursors.y2, scale.vPerDivCh2, scale.vOffCh2);
   const dvCh2 = Math.abs(y2Ch2 - y1Ch2);
+
+  const traceById = new Map<string, ComputedMathTrace>(mathTraces.map((t) => [t.id, t]));
 
   const statsCh1 = capture
     ? computeChannelStats(capture.ch1, scale.vPerDivCh1, scale.vOffCh1)
@@ -191,6 +221,272 @@ export function MeasurementPanel({
         </div>
       </section>
 
+      {/* Software Math Channels */}
+      <section className="panel-section">
+        <h3>
+          <span className="math-dot">
+            {mathChannels.length > 1 ? `Math Channels (${mathChannels.length})` : "Math Channel"}
+          </span>
+          <button
+            type="button"
+            className="math-add-btn"
+            disabled={mathChannels.length >= MAX_MATH_CHANNELS}
+            title={`Add another math waveform (up to ${MAX_MATH_CHANNELS})`}
+            onClick={onAddMathChannel}
+          >
+            + Add
+          </button>
+        </h3>
+
+        <div className="math-list">
+          {mathChannels.map((mc, idx) => {
+            const trace = traceById.get(mc.id) ?? null;
+            const color = resolveMathTraceColor(mc.color, idx, theme).hex;
+            const opDef = getMathOpDef(mc.op);
+            const isVoltageOp = opDef.unit === "V";
+            const missingCh2 = Boolean(
+              capture && capture.kind !== "lcd-screenshot" && opDef.needsCh2 && !capture.ch2,
+            );
+            const cutoffHz = estimateFilterCutoffHz(
+              mc.filter,
+              mc.filterWindow,
+              capture?.scopeState?.sampleRateHz ?? 0,
+            );
+
+            return (
+              <div
+                key={mc.id}
+                className={`math-card ${mc.enabled ? "enabled" : ""}`}
+                style={{ borderLeftColor: color }}
+              >
+                <div className="math-card-head">
+                  <label className="check-label">
+                    <input
+                      type="checkbox"
+                      checked={mc.enabled}
+                      onChange={(e) =>
+                        onUpdateMathChannel(mc.id, { ...mc, enabled: e.target.checked })
+                      }
+                    />
+                    <span className="math-dot" style={{ color }}>
+                      {mc.name}
+                    </span>
+                  </label>
+                  <span className="status-mono math-scale-pill">
+                    {trace
+                      ? `${formatMathValue(trace.scalePerDiv, trace.unit)}/div${trace.scaleSyncTag ? ` ${trace.scaleSyncTag}` : ""}`
+                      : mc.enabled
+                        ? "—"
+                        : "Off"}
+                  </span>
+                  {mathChannels.length > 1 && (
+                    <button
+                      type="button"
+                      className="ghost math-remove-btn"
+                      aria-label={`Remove ${mc.name}`}
+                      title={`Remove ${mc.name}`}
+                      onClick={() => onRemoveMathChannel(mc.id)}
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+
+                <div className="math-grid">
+                  <span>Op</span>
+                  <select
+                    aria-label={`${mc.name} operation`}
+                    value={mc.op}
+                    onChange={(e) => {
+                      const op = e.target.value as MathOp;
+                      const nextFilter: MathFilter =
+                        (op === "ch1" || op === "ch2") && mc.filter === "none"
+                          ? "lowpass"
+                          : mc.filter;
+                      let nextScaleMode: MathScaleMode = mc.scaleMode;
+                      if (op === "ch1" && mc.scaleMode !== "manual") {
+                        nextScaleMode = "match-ch1";
+                      } else if (op === "ch2" && mc.scaleMode !== "manual") {
+                        nextScaleMode = "match-ch2";
+                      } else if (
+                        op === "mul" &&
+                        (mc.scaleMode === "match-ch1" || mc.scaleMode === "match-ch2")
+                      ) {
+                        nextScaleMode = "auto";
+                      }
+                      onUpdateMathChannel(mc.id, {
+                        ...mc,
+                        enabled: true,
+                        op,
+                        filter: nextFilter,
+                        scaleMode: nextScaleMode,
+                      });
+                    }}
+                  >
+                    {MATH_OPS.map((def) => (
+                      <option key={def.op} value={def.op}>
+                        {def.label}
+                      </option>
+                    ))}
+                  </select>
+
+                  <span>Filter</span>
+                  <select
+                    aria-label={`${mc.name} filter`}
+                    value={mc.filter}
+                    onChange={(e) =>
+                      onUpdateMathChannel(mc.id, {
+                        ...mc,
+                        enabled: true,
+                        filter: e.target.value as MathFilter,
+                      })
+                    }
+                  >
+                    {MATH_FILTERS.map((f) => (
+                      <option key={f.filter} value={f.filter}>
+                        {f.label}
+                      </option>
+                    ))}
+                  </select>
+
+                  {mc.filter !== "none" && (
+                    <>
+                      <span>Window</span>
+                      <div className="math-inline">
+                        <select
+                          aria-label={`${mc.name} filter window`}
+                          value={mc.filterWindow}
+                          onChange={(e) =>
+                            onUpdateMathChannel(mc.id, {
+                              ...mc,
+                              filterWindow: Number.parseInt(e.target.value, 10) || 17,
+                            })
+                          }
+                        >
+                          {MATH_FILTER_WINDOWS.map((w) => (
+                            <option key={w} value={w}>
+                              {w} pts
+                            </option>
+                          ))}
+                        </select>
+                        {cutoffHz !== null && (
+                          <span className="status-mono" title="Estimated -3 dB cutoff frequency">
+                            fc ≈ {formatFreq(cutoffHz)}
+                          </span>
+                        )}
+                      </div>
+                    </>
+                  )}
+
+                  <span>Scale</span>
+                  <select
+                    aria-label={`${mc.name} vertical scale mode`}
+                    value={mc.scaleMode}
+                    onChange={(e) => {
+                      const nextMode = e.target.value as MathScaleMode;
+                      if (nextMode === "manual" && trace) {
+                        onUpdateMathChannel(mc.id, {
+                          ...mc,
+                          scaleMode: "manual",
+                          scalePerDiv: trace.scalePerDiv,
+                          offset: trace.offset,
+                        });
+                      } else {
+                        onUpdateMathChannel(mc.id, { ...mc, scaleMode: nextMode });
+                      }
+                    }}
+                  >
+                    <option value="auto">Auto (1-2-5)</option>
+                    <option value="match-ch1" disabled={!isVoltageOp}>
+                      Sync to CH1{!isVoltageOp ? " (V only)" : ""}
+                    </option>
+                    <option value="match-ch2" disabled={!isVoltageOp}>
+                      Sync to CH2{!isVoltageOp ? " (V only)" : ""}
+                    </option>
+                    <option value="manual">Manual</option>
+                  </select>
+
+                  {mc.scaleMode === "manual" && (
+                    <>
+                      <span>{opDef.unit}/div</span>
+                      <div className="math-inline">
+                        <input
+                          type="number"
+                          step="any"
+                          aria-label={`${mc.name} scale per division`}
+                          value={Number(mc.scalePerDiv.toPrecision(4))}
+                          onChange={(e) => {
+                            const v = Number.parseFloat(e.target.value);
+                            if (Number.isFinite(v) && v > 0) {
+                              onUpdateMathChannel(mc.id, { ...mc, scalePerDiv: v });
+                            }
+                          }}
+                        />
+                        <span className="status-mono">off</span>
+                        <input
+                          type="number"
+                          step="any"
+                          aria-label={`${mc.name} vertical offset`}
+                          value={Number(mc.offset.toPrecision(4))}
+                          onChange={(e) => {
+                            const v = Number.parseFloat(e.target.value);
+                            if (Number.isFinite(v)) {
+                              onUpdateMathChannel(mc.id, { ...mc, offset: v });
+                            }
+                          }}
+                        />
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {mc.enabled && missingCh2 && (
+                  <div className="meta-note math-hint">
+                    <span>Requires CH2.</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateMathChannel(mc.id, {
+                          ...mc,
+                          op: "ch1",
+                          filter: mc.filter === "none" ? "lowpass" : mc.filter,
+                          scaleMode: mc.scaleMode === "manual" ? "manual" : "match-ch1",
+                        })
+                      }
+                    >
+                      Filter CH1
+                    </button>
+                  </div>
+                )}
+
+                {trace && (
+                  <div className="readout-list" style={{ marginTop: 6 }}>
+                    <div className="readout-row">
+                      <span className="k">Min..Max</span>
+                      <span>
+                        {formatMathValue(trace.stats.min, trace.unit)}..
+                        {formatMathValue(trace.stats.max, trace.unit)}
+                      </span>
+                    </div>
+                    <div className="readout-row">
+                      <span className="k">PkPk / RMS</span>
+                      <span>
+                        {formatMathValue(trace.stats.pkPk, trace.unit)} /{" "}
+                        {formatMathValue(trace.stats.rms, trace.unit)}
+                      </span>
+                    </div>
+                    <div className="readout-row">
+                      <span className="k">Average</span>
+                      <span>{formatMathValue(trace.stats.avg, trace.unit)}</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
       {/* Interactive Measurement Cursors */}
       <section className="panel-section">
         <h3>
@@ -244,6 +540,23 @@ export function MeasurementPanel({
                 </span>
               </div>
             )}
+            {mathTraces.map((mt) => {
+              const p1 = sampleMathAtUnitX(mt, cursors.x1);
+              const p2 = sampleMathAtUnitX(mt, cursors.x2);
+              if (!p1 || !p2) return null;
+              const color = resolveMathTraceColor(mt.color, mt.slotIndex, theme).hex;
+              return (
+                <div key={mt.id} className="readout-row">
+                  <span className="math-dot" style={{ color }}>
+                    {mt.name} @ X
+                  </span>
+                  <span>
+                    {formatMathValue(p1.value, mt.unit)} → {formatMathValue(p2.value, mt.unit)} (Δ{" "}
+                    {formatMathValue(p2.value - p1.value, mt.unit)})
+                  </span>
+                </div>
+              );
+            })}
           </div>
         )}
 
@@ -277,6 +590,23 @@ export function MeasurementPanel({
                 </span>
               </div>
             )}
+            {mathTraces.map((mt) => {
+              const y1M = unitYToMathValue(cursors.y1, mt.scalePerDiv, mt.offset);
+              const y2M = unitYToMathValue(cursors.y2, mt.scalePerDiv, mt.offset);
+              const dvM = Math.abs(y2M - y1M);
+              const color = resolveMathTraceColor(mt.color, mt.slotIndex, theme).hex;
+              return (
+                <div key={mt.id} className="readout-row">
+                  <span className="math-dot" style={{ color }}>
+                    {mt.name} Δ
+                  </span>
+                  <span>
+                    {formatMathValue(dvM, mt.unit)} ({formatMathValue(y1M, mt.unit)} /{" "}
+                    {formatMathValue(y2M, mt.unit)})
+                  </span>
+                </div>
+              );
+            })}
           </div>
         )}
       </section>

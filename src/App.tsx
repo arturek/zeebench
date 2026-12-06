@@ -4,6 +4,14 @@ import {
   createSincDemoCapture,
 } from "./dsp/demo-traces.ts";
 import {
+  DEFAULT_MATH_CHANNELS,
+  MAX_MATH_CHANNELS,
+  computeMathTraces,
+  createNextMathChannel,
+  normalizeMathChannel,
+  type MathChannelConfig,
+} from "./dsp/math.ts";
+import {
   captureFromAscii,
   captureFromScreenshotPacket,
   captureFromZwCapRecord,
@@ -144,6 +152,14 @@ export function App() {
     themeMode === "auto" ? (systemLight ? "light" : "dark") : themeMode;
   const ch1Color = settings.ch1Color ?? null;
   const ch2Color = settings.ch2Color ?? null;
+  const mathChannels: MathChannelConfig[] = useMemo(() => {
+    const raw = settings.mathChannels;
+    if (Array.isArray(raw) && raw.length > 0) {
+      return raw.slice(0, MAX_MATH_CHANNELS).map((c, idx) => normalizeMathChannel(c ?? {}, idx));
+    }
+    return DEFAULT_MATH_CHANNELS.map((c) => ({ ...c }));
+  }, [settings.mathChannels]);
+  const primaryMathColor = mathChannels[0]?.color ?? null;
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
@@ -163,7 +179,9 @@ export function App() {
     else root.removeProperty("--ch1");
     if (ch2Color) root.setProperty("--ch2", ch2Color);
     else root.removeProperty("--ch2");
-  }, [ch1Color, ch2Color]);
+    if (primaryMathColor) root.setProperty("--math", primaryMathColor);
+    else root.removeProperty("--math");
+  }, [ch1Color, ch2Color, primaryMathColor]);
 
   const handleCycleTheme = useCallback(() => {
     setSettings((s) => {
@@ -272,6 +290,47 @@ export function App() {
     () => resolveCaptureScale(activeCapture, settings.manualScale),
     [activeCapture, settings.manualScale],
   );
+
+  const mathTraces = useMemo(
+    () => computeMathTraces(activeCapture, resolvedScale, mathChannels, settings.useVisibleSlice),
+    [activeCapture, resolvedScale, mathChannels, settings.useVisibleSlice],
+  );
+
+  const handleUpdateMathChannel = useCallback((id: string, next: MathChannelConfig) => {
+    setSettings((s) => {
+      const list =
+        Array.isArray(s.mathChannels) && s.mathChannels.length > 0
+          ? s.mathChannels
+          : DEFAULT_MATH_CHANNELS.map((c) => ({ ...c }));
+      return {
+        ...s,
+        mathChannels: list.map((c) => (c.id === id ? next : c)),
+      };
+    });
+  }, []);
+
+  const handleAddMathChannel = useCallback(() => {
+    setSettings((s) => {
+      const list =
+        Array.isArray(s.mathChannels) && s.mathChannels.length > 0
+          ? s.mathChannels
+          : DEFAULT_MATH_CHANNELS.map((c) => ({ ...c }));
+      if (list.length >= MAX_MATH_CHANNELS) return s;
+      const created = createNextMathChannel(list, Boolean(activeCapture?.ch2 ?? true));
+      return { ...s, mathChannels: [...list, created] };
+    });
+  }, [activeCapture?.ch2]);
+
+  const handleRemoveMathChannel = useCallback((id: string) => {
+    setSettings((s) => {
+      const list =
+        Array.isArray(s.mathChannels) && s.mathChannels.length > 0
+          ? s.mathChannels
+          : DEFAULT_MATH_CHANNELS.map((c) => ({ ...c }));
+      if (list.length <= 1) return s;
+      return { ...s, mathChannels: list.filter((c) => c.id !== id) };
+    });
+  }, []);
 
   const addCapture = useCallback(
     (item: CaptureItem, beep = false) => {
@@ -995,6 +1054,7 @@ export function App() {
       theme: effectiveTheme,
       ch1Color,
       ch2Color,
+      mathTraces,
     });
   };
 
@@ -1022,10 +1082,16 @@ export function App() {
 
   const handleExportCsv = (): void => {
     if (!activeCapture || activeCapture.kind === "lcd-screenshot") return;
-    const csv = exportCaptureCsv(activeCapture, resolvedScale);
+    const fullMath = computeMathTraces(activeCapture, resolvedScale, mathChannels, false);
+    const csv = exportCaptureCsv(activeCapture, resolvedScale, fullMath);
     if (!csv) return;
     downloadBlob(new Blob([csv], { type: "text/csv;charset=utf-8" }), `zeebench_${timestampSlug()}.csv`);
-    appendLog("Exported calibrated CSV.", "ok");
+    appendLog(
+      fullMath.length > 0
+        ? `Exported calibrated CSV (with ${fullMath.length} Math trace(s): ${fullMath.map((m) => m.name).join(", ")}).`
+        : "Exported calibrated CSV.",
+      "ok",
+    );
   };
 
   const handleStartFlashBackup = async (): Promise<void> => {
@@ -1282,6 +1348,8 @@ export function App() {
             theme={effectiveTheme}
             ch1Color={ch1Color}
             ch2Color={ch2Color}
+            mathChannels={mathChannels}
+            mathTraces={mathTraces}
             cursors={cursors}
             rxBytes={rxBytes}
             statusText={statusText}
@@ -1291,8 +1359,16 @@ export function App() {
             onCursorsChange={setCursors}
             onToggleCh1={setShowCh1}
             onToggleCh2={setShowCh2}
+            onToggleMathChannel={(id, enabled) => {
+              const target = mathChannels.find((c) => c.id === id);
+              if (target) handleUpdateMathChannel(id, { ...target, enabled });
+            }}
             onCh1ColorChange={(next) => setSettings((s) => ({ ...s, ch1Color: next }))}
             onCh2ColorChange={(next) => setSettings((s) => ({ ...s, ch2Color: next }))}
+            onMathChannelColorChange={(id, color) => {
+              const target = mathChannels.find((c) => c.id === id);
+              if (target) handleUpdateMathChannel(id, { ...target, color });
+            }}
             onToggleDeviceX={setShowDeviceX}
             onToggleDeviceY={setShowDeviceY}
             onViewModeChange={(viewMode) => setSettings((s) => ({ ...s, viewMode }))}
@@ -1312,10 +1388,16 @@ export function App() {
             scale={resolvedScale}
             manualScale={settings.manualScale}
             useVisibleSlice={settings.useVisibleSlice}
+            theme={effectiveTheme}
+            mathChannels={mathChannels}
+            mathTraces={mathTraces}
             cursors={cursors}
             pinnedMetrics={settings.pinnedMetrics ?? DEFAULT_PINNED_METRICS}
             onTogglePinnedMetric={handleTogglePinnedMetric}
             onManualScaleChange={(manualScale) => setSettings((s) => ({ ...s, manualScale }))}
+            onUpdateMathChannel={handleUpdateMathChannel}
+            onAddMathChannel={handleAddMathChannel}
+            onRemoveMathChannel={handleRemoveMathChannel}
             onCursorsChange={setCursors}
           />
         </main>

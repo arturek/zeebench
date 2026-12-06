@@ -3,6 +3,14 @@
  */
 
 import {
+  formatMathValue,
+  getDefaultMathColor,
+  mathValueToUnitY,
+  sampleMathAtUnitX,
+  unitYToMathValue,
+  type ComputedMathTrace,
+} from "../dsp/math.ts";
+import {
   getSampleCount,
   sampleChannelAtUnitX,
   type CaptureItem,
@@ -21,17 +29,21 @@ import {
   axisToData,
   axisToScreen,
   columnSpans,
+  columnSpansFloat,
   distinctValues,
   isUnitAxis,
   isUnitView,
   screenByteToUnitY,
+  smoothFloatSamples,
   smoothSamples,
   unitYToVolts,
   type PlotView,
 } from "./decimate.ts";
 import {
   buildPhosphorDensity,
+  buildPhosphorDensityFloat,
   interpolateSincCurve,
+  interpolateSincFloatCurve,
   shadePhosphorRgba,
 } from "./dsp.ts";
 
@@ -76,12 +88,16 @@ export interface ScopeRenderOptions {
   theme?: "dark" | "light";
   ch1Color?: string | null;
   ch2Color?: string | null;
+  mathColor?: string | null;
+  mathTraces?: readonly ComputedMathTrace[];
 }
 
 export const CH1_COLOR = "#e8e800";
 export const CH2_COLOR = "#22d3ee";
+export const MATH_COLOR = "#c084fc";
 export const CH1_RGB: readonly [number, number, number] = [232, 232, 0];
 export const CH2_RGB: readonly [number, number, number] = [34, 211, 238];
+export const MATH_RGB: readonly [number, number, number] = [192, 132, 252];
 export const MEAS_CURSOR_COLOR = "#f472b6";
 export const DEVICE_CURSOR_COLOR = "#4ade80";
 
@@ -134,8 +150,10 @@ interface ScopePalette {
   border: string;
   ch1: string;
   ch2: string;
+  math: string;
   ch1Rgb: readonly [number, number, number];
   ch2Rgb: readonly [number, number, number];
+  mathRgb: readonly [number, number, number];
   cursor: string;
   cursorActive: string;
   cursorText: string;
@@ -163,8 +181,10 @@ const DARK_PALETTE: ScopePalette = {
   border: "#334155",
   ch1: CH1_COLOR,
   ch2: CH2_COLOR,
+  math: MATH_COLOR,
   ch1Rgb: CH1_RGB,
   ch2Rgb: CH2_RGB,
+  mathRgb: MATH_RGB,
   cursor: MEAS_CURSOR_COLOR,
   cursorActive: "#fbcfe8",
   cursorText: "#0b0f14",
@@ -192,8 +212,10 @@ const LIGHT_PALETTE: ScopePalette = {
   border: "#cbd5e1",
   ch1: "#d97706",
   ch2: "#0284c7",
+  math: "#7c3aed",
   ch1Rgb: [217, 119, 6],
   ch2Rgb: [2, 132, 199],
+  mathRgb: [124, 58, 237],
   cursor: "#db2777",
   cursorActive: "#be185d",
   cursorText: "#ffffff",
@@ -216,18 +238,36 @@ export function getScopePalette(
   theme: "dark" | "light" = "dark",
   ch1Color?: string | null,
   ch2Color?: string | null,
+  mathColor?: string | null,
 ): ScopePalette {
   const base = theme === "light" ? LIGHT_PALETTE : DARK_PALETTE;
   const rgb1 = parseHexColor(ch1Color);
   const rgb2 = parseHexColor(ch2Color);
-  if (!rgb1 && !rgb2) return base;
+  const rgbM = parseHexColor(mathColor);
+  if (!rgb1 && !rgb2 && !rgbM) return base;
   return {
     ...base,
     ch1: rgb1 && ch1Color ? ch1Color : base.ch1,
     ch1Rgb: rgb1 ?? base.ch1Rgb,
     ch2: rgb2 && ch2Color ? ch2Color : base.ch2,
     ch2Rgb: rgb2 ?? base.ch2Rgb,
+    math: rgbM && mathColor ? mathColor : base.math,
+    mathRgb: rgbM ?? base.mathRgb,
   };
+}
+
+export function resolveMathTraceColor(
+  customColor: string | null | undefined,
+  slotIndex: number,
+  theme: "dark" | "light" = "dark",
+): { hex: string; rgb: readonly [number, number, number] } {
+  const customRgb = parseHexColor(customColor);
+  if (customRgb && customColor) {
+    return { hex: customColor, rgb: customRgb };
+  }
+  const defHex = getDefaultMathColor(slotIndex, theme);
+  const defRgb = parseHexColor(defHex) ?? MATH_RGB;
+  return { hex: defHex, rgb: defRgb };
 }
 
 export function computePlotRect(width: number, height: number, showScales: boolean): PlotRect {
@@ -416,6 +456,143 @@ function drawTrace(
   ctx.stroke();
 }
 
+function drawMathTrace(
+  ctx: CanvasRenderingContext2D,
+  rect: PlotRect,
+  mathTrace: ComputedMathTrace,
+  view: PlotView,
+  viewMode: ViewMode,
+  color: string,
+  rgb: readonly [number, number, number],
+): void {
+  const samples =
+    viewMode === "smooth" ? smoothFloatSamples(mathTrace.samples, 3) : mathTrace.samples;
+  const n = samples.length;
+  if (n === 0) return;
+
+  const { scalePerDiv, offset } = mathTrace;
+  const mapX = (u: number): number => rect.left + axisToScreen(view.x, u) * rect.width;
+  const mapY = (val: number): number =>
+    rect.top + axisToScreen(view.y, mathValueToUnitY(val, scalePerDiv, offset)) * rect.height;
+
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+
+  const denom = Math.max(1, n - 1);
+  const startIdx = Math.max(0, Math.floor(view.x.lo * denom) - 1);
+  const endIdx = Math.min(n, Math.ceil(view.x.hi * denom) + 2);
+  const visible = samples.subarray(startIdx, endIdx);
+  if (visible.length === 0) return;
+
+  const pixelCols = Math.max(1, Math.floor(rect.width));
+
+  if (viewMode === "phosphor") {
+    const pw = Math.max(1, Math.floor(rect.width));
+    const ph = Math.max(1, Math.floor(rect.height));
+    const density = buildPhosphorDensityFloat(
+      samples,
+      (v) => mathValueToUnitY(v, scalePerDiv, offset),
+      view,
+      pw,
+      ph,
+    );
+    if (density.maxCount > 0) {
+      const rgba = shadePhosphorRgba(density, rgb);
+      const off = document.createElement("canvas");
+      off.width = pw;
+      off.height = ph;
+      const offCtx = off.getContext("2d");
+      if (offCtx) {
+        const img = offCtx.createImageData(pw, ph);
+        img.data.set(rgba);
+        offCtx.putImageData(img, 0, 0);
+        ctx.drawImage(off, rect.left, rect.top, rect.width, rect.height);
+      }
+    }
+    return;
+  }
+
+  if (viewMode === "sinc" && visible.length < pixelCols) {
+    const curve = interpolateSincFloatCurve(samples, view.x.lo, view.x.hi, pixelCols, 7);
+    ctx.lineWidth = 1.7;
+    ctx.beginPath();
+    for (let i = 0; i < curve.length; i++) {
+      const x = rect.left + (i / Math.max(1, curve.length - 1)) * rect.width;
+      const y = mapY(curve[i] ?? 0);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+
+    if (visible.length <= 80) {
+      for (let i = 0; i < visible.length; i++) {
+        const x = mapX((startIdx + i) / denom);
+        const y = mapY(visible[i] ?? 0);
+        ctx.beginPath();
+        ctx.arc(x, y, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    return;
+  }
+
+  if (viewMode === "dot") {
+    const dotSize = visible.length <= pixelCols / 2 ? 2.5 : 1.5;
+    if (visible.length <= pixelCols) {
+      for (let i = 0; i < visible.length; i++) {
+        const x = mapX((startIdx + i) / denom);
+        const y = mapY(visible[i] ?? 0);
+        ctx.fillRect(x - dotSize / 2, y - dotSize / 2, dotSize, dotSize);
+      }
+    } else {
+      const spans = columnSpansFloat(visible, pixelCols);
+      for (let c = 0; c < spans.length; c++) {
+        const span = spans[c];
+        if (!span) continue;
+        const x = mapX((startIdx + (span.start + span.end) / 2) / denom);
+        const yMin = mapY(span.min);
+        const yMax = mapY(span.max);
+        ctx.fillRect(x - dotSize / 2, yMin - dotSize / 2, dotSize, dotSize);
+        if (Math.abs(yMax - yMin) >= 1) {
+          ctx.fillRect(x - dotSize / 2, yMax - dotSize / 2, dotSize, dotSize);
+        }
+      }
+    }
+    return;
+  }
+
+  ctx.lineWidth = 1.65;
+  ctx.beginPath();
+  if (visible.length <= pixelCols) {
+    for (let i = 0; i < visible.length; i++) {
+      const x = mapX((startIdx + i) / denom);
+      const y = mapY(visible[i] ?? 0);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+  } else {
+    const spans = columnSpansFloat(visible, pixelCols);
+    let started = false;
+    for (let c = 0; c < spans.length; c++) {
+      const span = spans[c];
+      if (!span) continue;
+      const x = mapX((startIdx + (span.start + span.end) / 2) / denom);
+      const yA = mapY(span.rising ? span.min : span.max);
+      const yB = mapY(span.rising ? span.max : span.min);
+      if (!started) {
+        ctx.moveTo(x, yA);
+        started = true;
+      } else {
+        ctx.lineTo(x, yA);
+      }
+      if (yB !== yA) {
+        ctx.lineTo(x, yB);
+      }
+    }
+  }
+  ctx.stroke();
+}
+
 export function renderScopeCanvas(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -423,7 +600,9 @@ export function renderScopeCanvas(
   opts: ScopeRenderOptions,
 ): PlotRect {
   const { capture, scale, view, viewMode, showCh1, showCh2, showScales } = opts;
-  const pal = getScopePalette(opts.theme, opts.ch1Color, opts.ch2Color);
+  const theme = opts.theme ?? "dark";
+  const mathTraces = opts.mathTraces ?? [];
+  const pal = getScopePalette(theme, opts.ch1Color, opts.ch2Color, opts.mathColor);
   const rect = computePlotRect(width, height, showScales);
 
   // Outer background
@@ -520,6 +699,10 @@ export function renderScopeCanvas(
         pal.ch1,
         pal.ch1Rgb,
       );
+    }
+    for (const mt of mathTraces) {
+      const mc = resolveMathTraceColor(mt.color, mt.slotIndex, theme);
+      drawMathTrace(ctx, rect, mt, view, viewMode, mc.hex, mc.rgb);
     }
   }
 
@@ -629,6 +812,21 @@ export function renderScopeCanvas(
         };
         drawMarker(capture.ch2, showCh2, scale.vPerDivCh2, scale.vOffCh2, pal.ch2);
         drawMarker(capture.ch1, showCh1, scale.vPerDivCh1, scale.vOffCh1, pal.ch1);
+        for (const mt of mathTraces) {
+          const mpt = sampleMathAtUnitX(mt, unitX);
+          if (!mpt) continue;
+          const sy = axisToScreen(view.y, mpt.unitY);
+          if (sy < 0 || sy > 1) continue;
+          const py = rect.top + sy * rect.height;
+          const mc = resolveMathTraceColor(mt.color, mt.slotIndex, theme);
+          ctx.fillStyle = mc.hex;
+          ctx.strokeStyle = pal.markerStroke;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(px, py, 4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
       }
     }
   }
@@ -718,7 +916,8 @@ export function renderScopeCanvas(
       }
     }
 
-    // CH2 Voltage labels (right)
+    // CH2 Voltage labels (right), or first Math channel scale when CH2 is hidden/absent
+    const firstMath = mathTraces[0] ?? null;
     if (showCh2 && capture?.ch2) {
       ctx.fillStyle = pal.ch2;
       ctx.textAlign = "left";
@@ -727,6 +926,16 @@ export function renderScopeCanvas(
         const unitY = axisToData(view.y, sy);
         const v = unitYToVolts(unitY, scale.vPerDivCh2, scale.vOffCh2);
         ctx.fillText(formatVolts(v), rect.right + 6, rect.top + sy * rect.height);
+      }
+    } else if (firstMath) {
+      const mc = resolveMathTraceColor(firstMath.color, firstMath.slotIndex, theme);
+      ctx.fillStyle = mc.hex;
+      ctx.textAlign = "left";
+      for (let j = 0; j <= VERTICAL_DIVS; j += 2) {
+        const sy = j / VERTICAL_DIVS;
+        const unitY = axisToData(view.y, sy);
+        const v = unitYToMathValue(unitY, firstMath.scalePerDiv, firstMath.offset);
+        ctx.fillText(formatMathValue(v, firstMath.unit), rect.right + 6, rect.top + sy * rect.height);
       }
     }
 
@@ -765,6 +974,38 @@ export function renderScopeCanvas(
     ctx.fillText(label, bx + 6, by + 10);
   }
 
+  // Math channel legend & vertical scale badges (stacked bottom-left inside plot)
+  if (mathTraces.length > 0) {
+    ctx.font = "600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    const rowStep = 23;
+    for (let idx = 0; idx < mathTraces.length; idx++) {
+      const mt = mathTraces[idx]!;
+      const mc = resolveMathTraceColor(mt.color, mt.slotIndex, theme);
+      const scaleTag = `${formatMathValue(mt.scalePerDiv, mt.unit)}/div`;
+      const syncTag = mt.scaleSyncTag ? ` (${mt.scaleSyncTag})` : "";
+      const offTag =
+        !mt.scaleSyncTag && Math.abs(mt.offset) >= 1e-9
+          ? ` · off ${mt.offset > 0 ? "+" : ""}${formatMathValue(mt.offset, mt.unit)}`
+          : "";
+      const prefix = mathTraces.length === 1 ? "MATH" : mt.name;
+      const label = `${prefix} ${mt.label} · ${scaleTag}${syncTag}${offTag}`;
+      const tw = ctx.measureText(label).width;
+      const bx = rect.left + 8;
+      const by = rect.bottom - 28 - (mathTraces.length - 1 - idx) * rowStep;
+      ctx.fillStyle = pal.pillBg;
+      ctx.strokeStyle = mc.hex;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, tw + 12, 20, 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = mc.hex;
+      ctx.fillText(label, bx + 6, by + 10);
+    }
+  }
+
   // Inline cursor delta pill in bottom-right inside plot (stays clear of top X1/X2 and left Y1/Y2 handles)
   if (cursors.xEnabled || cursors.yEnabled) {
     const lines: string[] = [];
@@ -793,6 +1034,13 @@ export function renderScopeCanvas(
           xLine += ` · CH1 ΔV ${formatVolts(p2.volts - p1.volts)}`;
         }
       }
+      for (const mt of mathTraces) {
+        const mp1 = sampleMathAtUnitX(mt, cursors.x1);
+        const mp2 = sampleMathAtUnitX(mt, cursors.x2);
+        if (mp1 && mp2) {
+          xLine += ` · ${mt.name} Δ ${formatMathValue(mp2.value - mp1.value, mt.unit)}`;
+        }
+      }
       lines.push(xLine);
     }
     if (cursors.yEnabled) {
@@ -807,6 +1055,13 @@ export function renderScopeCanvas(
             unitYToVolts(cursors.y1, scale.vPerDivCh2, scale.vOffCh2),
         );
         yText += `  ΔV2 ${formatVolts(dv2)}`;
+      }
+      for (const mt of mathTraces) {
+        const dvm = Math.abs(
+          unitYToMathValue(cursors.y2, mt.scalePerDiv, mt.offset) -
+            unitYToMathValue(cursors.y1, mt.scalePerDiv, mt.offset),
+        );
+        yText += `  Δ${mt.name} ${formatMathValue(dvm, mt.unit)}`;
       }
       lines.push(yText);
     }

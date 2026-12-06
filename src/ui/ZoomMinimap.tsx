@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { mathValueToUnitY, type ComputedMathTrace } from "../dsp/math.ts";
 import type { CaptureItem, WaveformChannel } from "../model/capture.ts";
 import {
   UNIT_VIEW,
@@ -6,6 +7,7 @@ import {
   Y_LIMITS,
   axisSpan,
   columnSpans,
+  columnSpansFloat,
   isUnitAxis,
   panAxis,
   screenByteToUnitY,
@@ -13,6 +15,7 @@ import {
 } from "../plot/decimate.ts";
 import {
   getScopePalette,
+  resolveMathTraceColor,
   type CursorState,
 } from "../plot/scope-canvas.ts";
 
@@ -26,6 +29,7 @@ export interface ZoomMinimapProps {
   theme: "dark" | "light";
   ch1Color?: string | null;
   ch2Color?: string | null;
+  mathTraces?: readonly ComputedMathTrace[];
   onViewChange: (next: PlotView) => void;
 }
 
@@ -100,6 +104,48 @@ function drawMiniTrace(
   ctx.stroke();
 }
 
+function drawMiniMathTrace(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  mathTrace: ComputedMathTrace,
+  color: string,
+): void {
+  const samples = mathTrace.samples;
+  if (samples.length === 0) return;
+  const mapY = (val: number): number => {
+    const u = mathValueToUnitY(val, mathTrace.scalePerDiv, mathTrace.offset);
+    return Math.max(1, Math.min(h - 1, u * h));
+  };
+
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+
+  const cols = Math.max(1, Math.floor(w));
+  if (samples.length <= cols) {
+    const denom = Math.max(1, samples.length - 1);
+    for (let i = 0; i < samples.length; i++) {
+      const x = (i / denom) * w;
+      const y = mapY(samples[i] ?? 0);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+  } else {
+    const spans = columnSpansFloat(samples, cols);
+    for (let c = 0; c < spans.length; c++) {
+      const s = spans[c];
+      if (!s) continue;
+      const x = (c + 0.5) * (w / spans.length);
+      const yLo = mapY(s.min);
+      const yHi = mapY(s.max);
+      ctx.moveTo(x, Math.min(yLo, yHi));
+      ctx.lineTo(x, Math.max(yLo, yHi) + 0.5);
+    }
+  }
+  ctx.stroke();
+}
+
 export function ZoomMinimap({
   capture,
   view,
@@ -110,6 +156,7 @@ export function ZoomMinimap({
   theme,
   ch1Color,
   ch2Color,
+  mathTraces = [],
   onViewChange,
 }: ZoomMinimapProps) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -168,6 +215,10 @@ export function ZoomMinimap({
     if (showCh1 && capture.ch1) {
       drawMiniTrace(ctx, width, height, getSlice(capture.ch1, capture, useVisibleSlice), pal.ch1);
     }
+    for (const mt of mathTraces) {
+      const mc = resolveMathTraceColor(mt.color, mt.slotIndex, theme);
+      drawMiniMathTrace(ctx, width, height, mt, mc.hex);
+    }
 
     // Pink measurement cursor markers in full overview
     if (cursors.xEnabled) {
@@ -203,7 +254,20 @@ export function ZoomMinimap({
     ctx.strokeStyle = pal.zoomBorder;
     ctx.lineWidth = 1.5;
     ctx.strokeRect(vx0 + 0.75, vy0 + 0.75, Math.max(2, boxW - 1.5), Math.max(2, boxH - 1.5));
-  }, [width, height, capture, view, showCh1, showCh2, useVisibleSlice, cursors, theme, ch1Color, ch2Color]);
+  }, [
+    width,
+    height,
+    capture,
+    view,
+    showCh1,
+    showCh2,
+    useVisibleSlice,
+    cursors,
+    theme,
+    ch1Color,
+    ch2Color,
+    mathTraces,
+  ]);
 
   const jumpToPoint = (px: number, py: number, baseView: PlotView): PlotView => {
     const ux = Math.max(0, Math.min(1, px / Math.max(1, width)));

@@ -3,6 +3,13 @@
  */
 
 import {
+  DEFAULT_MATH_CHANNELS,
+  MAX_MATH_CHANNELS,
+  normalizeMathChannel,
+  type LegacyMathConfig,
+  type MathChannelConfig,
+} from "../dsp/math.ts";
+import {
   DEFAULT_MANUAL_SCALE,
   type CaptureItem,
   type ManualScale,
@@ -24,6 +31,7 @@ export interface AppSettings {
   themeMode: ThemeMode;
   ch1Color: string | null;
   ch2Color: string | null;
+  mathChannels: MathChannelConfig[];
   deviceVariant: DeviceVariant;
   viewMode: ViewMode;
   showScales: boolean;
@@ -41,6 +49,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   themeMode: "dark",
   ch1Color: null,
   ch2Color: null,
+  mathChannels: DEFAULT_MATH_CHANNELS.map((c) => ({ ...c })),
   deviceVariant: "dso3d12",
   viewMode: "line",
   showScales: true,
@@ -55,10 +64,29 @@ export function loadSettings(): AppSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return DEFAULT_SETTINGS;
-    const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    const parsed = JSON.parse(raw) as Partial<AppSettings> & {
+      math?: LegacyMathConfig;
+      mathColor?: string | null;
+    };
+    let mathChannels: MathChannelConfig[];
+    if (Array.isArray(parsed.mathChannels) && parsed.mathChannels.length > 0) {
+      mathChannels = parsed.mathChannels
+        .slice(0, MAX_MATH_CHANNELS)
+        .map((c, idx) => normalizeMathChannel(c ?? {}, idx));
+    } else if (parsed.math || parsed.mathColor) {
+      mathChannels = [
+        normalizeMathChannel(
+          { ...(parsed.math ?? {}), color: parsed.mathColor ?? null },
+          0,
+        ),
+      ];
+    } else {
+      mathChannels = DEFAULT_MATH_CHANNELS.map((c) => ({ ...c }));
+    }
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
+      mathChannels,
       manualScale: {
         ...DEFAULT_MANUAL_SCALE,
         ...(parsed.manualScale ?? {}),

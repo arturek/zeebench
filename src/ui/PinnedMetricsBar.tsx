@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { formatMathValue, type ComputedMathTrace } from "../dsp/math.ts";
 import type { CaptureItem, ResolvedScale } from "../model/capture.ts";
 import {
   ALL_METRICS,
@@ -14,13 +15,15 @@ import {
   formatVolts,
 } from "../parsers/units.ts";
 import { unitYToVolts } from "../plot/decimate.ts";
-import type { CursorState } from "../plot/scope-canvas.ts";
+import { resolveMathTraceColor, type CursorState } from "../plot/scope-canvas.ts";
 
 export interface PinnedMetricsBarProps {
   capture: CaptureItem;
   scale: ResolvedScale;
   showCh1: boolean;
   showCh2: boolean;
+  theme: "dark" | "light";
+  mathTraces?: readonly ComputedMathTrace[];
   cursors: CursorState;
   pinnedMetrics: readonly MetricKey[];
   onToggleMetric: (key: MetricKey) => void;
@@ -31,6 +34,8 @@ export function PinnedMetricsBar({
   scale,
   showCh1,
   showCh2,
+  theme,
+  mathTraces = [],
   cursors,
   pinnedMetrics,
   onToggleMetric,
@@ -108,6 +113,28 @@ export function PinnedMetricsBar({
                   {v2}
                 </div>
               )}
+            </div>
+          );
+        })}
+
+        {/* Active Math channel summary tiles */}
+        {mathTraces.map((mt) => {
+          const color = resolveMathTraceColor(mt.color, mt.slotIndex, theme).hex;
+          const prefix = mathTraces.length === 1 ? "MATH" : mt.name;
+          return (
+            <div key={mt.id} className="hud-card math" style={{ borderLeftColor: color }}>
+              <div className="hud-label" style={{ color }}>
+                {prefix} · {mt.label}
+                {mt.scaleSyncTag ? ` (${mt.scaleSyncTag})` : ""}
+              </div>
+              <div className="hud-val dual" style={{ color }}>
+                <span className="hud-ch-tag">PP</span>
+                {formatMathValue(mt.stats.pkPk, mt.unit)}
+              </div>
+              <div className="hud-sub">
+                RMS {formatMathValue(mt.stats.rms, mt.unit)} · AVG{" "}
+                {formatMathValue(mt.stats.avg, mt.unit)}
+              </div>
             </div>
           );
         })}

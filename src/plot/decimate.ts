@@ -44,6 +44,65 @@ export function columnSpans(samples: Uint8Array, columns: number): ColumnSpan[] 
 }
 
 /**
+ * Float32 variant of `columnSpans` for high-precision software Math channels.
+ */
+export function columnSpansFloat(samples: Float32Array, columns: number): ColumnSpan[] {
+  const n = samples.length;
+  if (n === 0 || columns <= 0) return [];
+  const cols = Math.min(Math.floor(columns), n);
+  const out: ColumnSpan[] = new Array(cols);
+
+  for (let c = 0; c < cols; c++) {
+    const start = Math.floor((c * n) / cols);
+    const end = Math.min(n, Math.max(start + 1, Math.floor(((c + 1) * n) / cols)));
+    let lo = Number.POSITIVE_INFINITY;
+    let hi = Number.NEGATIVE_INFINITY;
+    for (let i = start; i < end; i++) {
+      const v = samples[i] ?? 0;
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+    }
+    const first = samples[start] ?? 0;
+    const last = samples[end - 1] ?? 0;
+    out[c] = { start, end, min: lo, max: hi, rising: first <= last };
+  }
+  return out;
+}
+
+/**
+ * Simple centered moving average on Float32 samples for Smooth view mode.
+ */
+export function smoothFloatSamples(samples: Float32Array, windowRadius = 3): Float32Array {
+  const n = samples.length;
+  if (n === 0 || windowRadius <= 0) return samples.slice();
+  const out = new Float32Array(n);
+  let sum = 0;
+  let count = 0;
+
+  const initEnd = Math.min(n - 1, windowRadius);
+  for (let i = 0; i <= initEnd; i++) {
+    sum += samples[i] ?? 0;
+    count++;
+  }
+  out[0] = sum / count;
+
+  for (let i = 1; i < n; i++) {
+    const addIdx = i + windowRadius;
+    if (addIdx < n) {
+      sum += samples[addIdx] ?? 0;
+      count++;
+    }
+    const remIdx = i - windowRadius - 1;
+    if (remIdx >= 0) {
+      sum -= samples[remIdx] ?? 0;
+      count--;
+    }
+    out[i] = sum / count;
+  }
+  return out;
+}
+
+/**
  * Return distinct sample values inside `samples[start..end]` in ascending order.
  */
 export function distinctValues(samples: Uint8Array, start: number, end: number): number[] {

@@ -11,6 +11,7 @@ import {
   X_LIMITS,
   Y_LIMITS,
   columnSpans,
+  columnSpansFloat,
   distinctValues,
   isUnitAxis,
   panAxis,
@@ -74,5 +75,23 @@ describe("Plot decimation, zoom/pan, and scale isolation", () => {
     expect(s0?.volts).toBeCloseTo(8, 5);
     expect(s1?.volts).toBeCloseTo(0, 5);
     expect(s2?.volts).toBeCloseTo(-8, 5);
+
+    // CSV export with multiple Math columns
+    const csvMath = exportCaptureCsv(cap, scale, [
+      { csvColumn: "m1_ch1_minus_ch2_V", samples: new Float32Array([1.25, 0, -1.25]) },
+      { csvColumn: "m2_ch1_filtered_V", samples: new Float32Array([4.0, 0, -4.0]) },
+    ]);
+    const mLines = csvMath.trim().split("\n");
+    expect(mLines[0]).toBe("index,time_s,ch1_V,m1_ch1_minus_ch2_V,m2_ch1_filtered_V");
+    expect(mLines[1]).toContain(",8.000000,1.250000,4.000000");
+    expect(mLines[3]).toContain(",-8.000000,-1.250000,-4.000000");
+
+    // Float spike-preserving decimation
+    const fArr = new Float32Array(1000).fill(0);
+    fArr[333] = 12.5;
+    fArr[666] = -9.25;
+    const fSpans = columnSpansFloat(fArr, 100);
+    expect(fSpans.some((s) => s.max === 12.5)).toBe(true);
+    expect(fSpans.some((s) => s.min === -9.25)).toBe(true);
   });
 });

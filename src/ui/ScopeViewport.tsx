@@ -1,4 +1,10 @@
 import { useEffect, useRef, useState } from "react";
+import {
+  getDefaultMathColor,
+  getMathOpDef,
+  type ComputedMathTrace,
+  type MathChannelConfig,
+} from "../dsp/math.ts";
 import { getSampleCount, type CaptureItem, type ResolvedScale } from "../model/capture.ts";
 import type { MetricKey } from "../model/metrics.ts";
 import {
@@ -41,6 +47,8 @@ export interface ScopeViewportProps {
   theme: "dark" | "light";
   ch1Color: string | null;
   ch2Color: string | null;
+  mathChannels: readonly MathChannelConfig[];
+  mathTraces: readonly ComputedMathTrace[];
   cursors: CursorState;
   rxBytes: number;
   statusText: string;
@@ -48,8 +56,10 @@ export interface ScopeViewportProps {
   onCursorsChange: (next: CursorState) => void;
   onToggleCh1: (val: boolean) => void;
   onToggleCh2: (val: boolean) => void;
+  onToggleMathChannel: (id: string, enabled: boolean) => void;
   onCh1ColorChange: (color: string | null) => void;
   onCh2ColorChange: (color: string | null) => void;
+  onMathChannelColorChange: (id: string, color: string | null) => void;
   onToggleDeviceX: (val: boolean) => void;
   onToggleDeviceY: (val: boolean) => void;
   onViewModeChange: (mode: ViewMode) => void;
@@ -283,6 +293,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
       theme: props.theme,
       ch1Color: props.ch1Color,
       ch2Color: props.ch2Color,
+      mathTraces: props.mathTraces,
     });
   }, [
     isLcd,
@@ -302,6 +313,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
     props.theme,
     props.ch1Color,
     props.ch2Color,
+    props.mathTraces,
   ]);
 
   const localPoint = (clientX: number, clientY: number): { x: number; y: number } => {
@@ -543,6 +555,8 @@ export function ScopeViewport(props: ScopeViewportProps) {
           scale={scale}
           showCh1={showCh1}
           showCh2={showCh2}
+          theme={props.theme}
+          mathTraces={props.mathTraces}
           cursors={cursors}
           pinnedMetrics={props.pinnedMetrics}
           onToggleMetric={props.onTogglePinnedMetric}
@@ -560,6 +574,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
           theme={props.theme}
           ch1Color={props.ch1Color}
           ch2Color={props.ch2Color}
+          mathTraces={props.mathTraces}
           onViewChange={props.onViewChange}
         />
       )}
@@ -712,6 +727,37 @@ export function ScopeViewport(props: ScopeViewportProps) {
               onChange={props.onCh2ColorChange}
             />
           </div>
+          {props.mathChannels.map((mc, idx) => {
+            const defHex = getDefaultMathColor(idx, props.theme);
+            const effHex = mc.color ?? defHex;
+            const displayName = props.mathChannels.length === 1 ? "Math" : mc.name;
+            return (
+              <div key={mc.id} className="ch-toggle-group">
+                <label
+                  className={`check-label ${isLcd ? "disabled" : ""}`}
+                  title={`Toggle ${mc.name} (${getMathOpDef(mc.op).label}) — configure in right sidebar`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={mc.enabled}
+                    disabled={isLcd}
+                    onChange={(e) => props.onToggleMathChannel(mc.id, e.target.checked)}
+                  />
+                  <span className="math-dot" style={{ color: effHex }}>
+                    {displayName}
+                  </span>
+                </label>
+                <ChannelColorPicker
+                  channel={mc.name}
+                  value={mc.color}
+                  defaultColor={defHex}
+                  theme={props.theme}
+                  disabled={isLcd}
+                  onChange={(color) => props.onMathChannelColorChange(mc.id, color)}
+                />
+              </div>
+            );
+          })}
 
           <div className="sep" />
 

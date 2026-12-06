@@ -412,20 +412,26 @@ export function capturesToZwCapRecords(captures: readonly CaptureItem[]): ZwCapR
   return out;
 }
 
-export function exportCaptureCsv(capture: CaptureItem, scale: ResolvedScale): string {
+export function exportCaptureCsv(
+  capture: CaptureItem,
+  scale: ResolvedScale,
+  mathTraces: readonly { csvColumn: string; samples: Float32Array }[] = [],
+): string {
   const n = getSampleCount(capture);
   if (n === 0 || !capture.ch1) {
     return "";
   }
   const totalTimeS = (scale.tPerDivMs / 1000) * HORIZONTAL_DIVS;
   const dt = n > 1 ? totalTimeS / (n - 1) : 0;
+  const activeMath = mathTraces.filter((m) => m.samples.length === n);
+  const mathHeader = activeMath.map((m) => `,${m.csvColumn}`).join("");
 
   if (capture.ch1.kind === "envelope") {
     const hasCh2 = capture.ch2?.kind === "envelope";
     const lines: string[] = [
-      hasCh2
+      (hasCh2
         ? "index,time_s,ch1_min_V,ch1_max_V,ch2_min_V,ch2_max_V"
-        : "index,time_s,ch1_min_V,ch1_max_V",
+        : "index,time_s,ch1_min_V,ch1_max_V") + mathHeader,
     ];
     for (let i = 0; i < n; i++) {
       const t = (i * dt).toExponential(6);
@@ -439,6 +445,7 @@ export function exportCaptureCsv(capture: CaptureItem, scale: ResolvedScale): st
         scale.vPerDivCh1,
         scale.vOffCh1,
       );
+      const mSuffix = activeMath.map((m) => `,${(m.samples[i] ?? 0).toFixed(6)}`).join("");
       if (hasCh2 && capture.ch2?.kind === "envelope") {
         const c2Lo = screenByteToVolts(
           capture.ch2.max[i] ?? SCREEN_CENTER_ADC,
@@ -451,17 +458,17 @@ export function exportCaptureCsv(capture: CaptureItem, scale: ResolvedScale): st
           scale.vOffCh2,
         );
         lines.push(
-          `${i},${t},${c1Lo.toFixed(6)},${c1Hi.toFixed(6)},${c2Lo.toFixed(6)},${c2Hi.toFixed(6)}`,
+          `${i},${t},${c1Lo.toFixed(6)},${c1Hi.toFixed(6)},${c2Lo.toFixed(6)},${c2Hi.toFixed(6)}${mSuffix}`,
         );
       } else {
-        lines.push(`${i},${t},${c1Lo.toFixed(6)},${c1Hi.toFixed(6)}`);
+        lines.push(`${i},${t},${c1Lo.toFixed(6)},${c1Hi.toFixed(6)}${mSuffix}`);
       }
     }
     return lines.join("\n") + "\n";
   }
 
   const hasCh2 = capture.ch2?.kind === "raw";
-  const lines: string[] = [hasCh2 ? "index,time_s,ch1_V,ch2_V" : "index,time_s,ch1_V"];
+  const lines: string[] = [(hasCh2 ? "index,time_s,ch1_V,ch2_V" : "index,time_s,ch1_V") + mathHeader];
   for (let i = 0; i < n; i++) {
     const t = (i * dt).toExponential(6);
     const v1 = screenByteToVolts(
@@ -469,15 +476,16 @@ export function exportCaptureCsv(capture: CaptureItem, scale: ResolvedScale): st
       scale.vPerDivCh1,
       scale.vOffCh1,
     );
+    const mSuffix = activeMath.map((m) => `,${(m.samples[i] ?? 0).toFixed(6)}`).join("");
     if (hasCh2 && capture.ch2?.kind === "raw") {
       const v2 = screenByteToVolts(
         capture.ch2.samples[i] ?? SCREEN_CENTER_ADC,
         scale.vPerDivCh2,
         scale.vOffCh2,
       );
-      lines.push(`${i},${t},${v1.toFixed(6)},${v2.toFixed(6)}`);
+      lines.push(`${i},${t},${v1.toFixed(6)},${v2.toFixed(6)}${mSuffix}`);
     } else {
-      lines.push(`${i},${t},${v1.toFixed(6)}`);
+      lines.push(`${i},${t},${v1.toFixed(6)}${mSuffix}`);
     }
   }
   return lines.join("\n") + "\n";

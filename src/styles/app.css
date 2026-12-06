@@ -24,6 +24,7 @@
   --err: #f85149;
   --ch1: #e8e800;
   --ch2: #22d3ee;
+  --math: #c084fc;
   --pink: #f472b6;
   --pink-hi: #fbcfe8;
   --green: #4ade80;
@@ -63,6 +64,7 @@
   --err: #dc2626;
   --ch1: #b45309;
   --ch2: #0284c7;
+  --math: #7c3aed;
   --pink: #db2777;
   --pink-hi: #be185d;
   --green: #16a34a;
@@ -396,6 +398,11 @@ button.ghost:hover:not(:disabled) {
   font-weight: 700;
 }
 
+.math-dot {
+  color: var(--math);
+  font-weight: 700;
+}
+
 .ch-toggle-group {
   display: inline-flex;
   align-items: center;
@@ -570,6 +577,96 @@ button.ghost:hover:not(:disabled) {
   cursor: default;
 }
 
+.math-add-btn {
+  padding: 1px 7px;
+  font-size: 11px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.math-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.math-card {
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--math);
+  border-radius: 5px;
+  padding: 6px 7px;
+}
+
+.math-card-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.math-scale-pill {
+  margin-left: auto;
+  font-size: 10px;
+}
+
+.math-remove-btn {
+  padding: 0 5px;
+  font-size: 13px;
+  line-height: 1.2;
+}
+
+.math-grid {
+  display: grid;
+  grid-template-columns: 44px 1fr;
+  gap: 5px 6px;
+  align-items: center;
+  font-size: 11px;
+}
+
+.math-grid select,
+.math-grid input[type="number"] {
+  width: 100%;
+  min-width: 0;
+  padding: 3px 5px;
+  font-size: 11px;
+}
+
+.math-grid input[type="number"] {
+  font-family: var(--mono);
+  text-align: right;
+}
+
+.math-grid input[readonly] {
+  opacity: 0.78;
+  background: var(--input-readonly);
+  cursor: default;
+}
+
+.math-inline {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.math-inline input[type="number"] {
+  flex: 1;
+}
+
+.math-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.math-hint button {
+  padding: 2px 6px;
+  font-size: 11px;
+}
+
 .meta-note {
   margin-top: 5px;
   font-size: 11px;
@@ -726,6 +823,11 @@ button.ghost:hover:not(:disabled) {
   min-width: 150px;
 }
 
+.hud-card.math {
+  border-left-color: var(--math);
+  min-width: 148px;
+}
+
 .hud-label {
   font-size: 10px;
   font-weight: 600;
@@ -754,6 +856,10 @@ button.ghost:hover:not(:disabled) {
 
 .hud-val.ch2 {
   color: var(--ch2);
+}
+
+.hud-val.math {
+  color: var(--math);
 }
 
 .hud-val.scope {

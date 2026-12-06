@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { TRACE_COLOR_PRESETS, getScopePalette } from "../plot/scope-canvas.ts";
 
 export interface ChannelColorPickerProps {
-  channel: "CH1" | "CH2";
+  channel: string;
   value: string | null;
   theme: "dark" | "light";
+  defaultColor?: string;
   disabled?: boolean;
   onChange: (next: string | null) => void;
 }
@@ -13,6 +14,7 @@ export function ChannelColorPicker({
   channel,
   value,
   theme,
+  defaultColor,
   disabled = false,
   onChange,
 }: ChannelColorPickerProps) {
@@ -20,7 +22,8 @@ export function ChannelColorPicker({
   const wrapRef = useRef<HTMLDivElement | null>(null);
 
   const pal = getScopePalette(theme);
-  const defaultHex = channel === "CH1" ? pal.ch1 : pal.ch2;
+  const defaultHex =
+    defaultColor ?? (channel === "CH1" ? pal.ch1 : channel === "CH2" ? pal.ch2 : pal.math);
   const effectiveHex = value ?? defaultHex;
 
   useEffect(() => {
