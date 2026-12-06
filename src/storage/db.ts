@@ -36,7 +36,7 @@ export interface AppSettings {
 
 export const DEFAULT_SETTINGS: AppSettings = {
   initialBaud: 115200,
-  targetBaud: 2000000,
+  targetBaud: 1500000,
   autoBaudOnConnect: true,
   themeMode: "dark",
   ch1Color: null,

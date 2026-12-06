@@ -72,6 +72,8 @@ export interface LinkOptions {
   onPassiveData?: (payload: Uint8Array) => void;
   onRxBytes?: (deltaBytes: number) => void;
   onLog?: (message: string, level: "info" | "ok" | "warn" | "err") => void;
+  /** Override tab visibility check (defaults to `document.visibilityState === "hidden"`). */
+  isPageHidden?: () => boolean;
 }
 
 export class ScopeProtocolError extends Error {
@@ -88,25 +90,71 @@ export class ScopeProtocolError extends Error {
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
+const MAX_STALL_RETRIES = 4;
+
+function defaultIsPageHidden(): boolean {
+  return typeof document !== "undefined" && document.visibilityState === "hidden";
+}
+
 export function wireTimeoutMs(baud: number, nbytes = 40): number {
   return Math.max(500, (nbytes * 10000) / Math.max(baud, 1) + 100);
 }
 
-export function ackTimeoutMs(baud: number, frameSize = FRAME_MAX_DATA): number {
-  return Math.max(1000, (2 * ((frameSize + 12) * 10000)) / Math.max(baud, 1) + 250);
+/**
+ * Compute per-frame DATA receive timeout.
+ *
+ * In foreground tabs, starts with a fast baud-scaled timeout (~200 ms at 1-2 Mbps)
+ * and backs off exponentially up to the conservative ceiling (>= 1000 ms) on
+ * consecutive retries so real MCU/USB hiccups still get >3 s total grace time.
+ * In hidden/background tabs, uses the conservative ceiling directly so browser
+ * timer throttling never causes premature NAKs or aborts.
+ */
+export function ackTimeoutMs(
+  baud: number,
+  frameSize = FRAME_MAX_DATA,
+  attempt = 0,
+  hidden = false,
+): number {
+  const wireMs = ((frameSize + 12) * 10000) / Math.max(baud, 1);
+  const conservative = Math.max(1000, Math.ceil(2 * wireMs + 250));
+  if (hidden) {
+    return conservative;
+  }
+  const base = Math.max(200, Math.ceil(2 * wireMs + 160));
+  const scaled = base * Math.pow(2, Math.max(0, attempt));
+  return Math.min(conservative, scaled);
+}
+
+/**
+ * Compute mid-frame truncation idle timeout once a synced frame header has
+ * started arriving (`parser.bufferedBytes >= 2`). Returns `null` in hidden tabs
+ * or on retry attempts so background throttling or pauses never cause false NAKs.
+ */
+export function midFrameIdleTimeoutMs(
+  baud: number,
+  attempt = 0,
+  hidden = false,
+): number | null {
+  if (hidden || attempt > 0) {
+    return null;
+  }
+  const chunkWireMs = (32 * 10000) / Math.max(baud, 1);
+  return Math.max(80, Math.ceil(chunkWireMs * 10 + 60));
 }
 
 export class ZeeTweakLink {
   private readonly transport: ByteTransport;
-  private readonly parser = new FrameParser();
+  private readonly parser: FrameParser;
   private readonly pushIdleMs: number;
   private readonly onPassiveData?: (payload: Uint8Array) => void;
   private readonly onRxBytes?: (deltaBytes: number) => void;
   private readonly onLog?: (message: string, level: "info" | "ok" | "warn" | "err") => void;
+  private readonly isPageHidden: () => boolean;
   private readonly unsubData: () => void;
 
   private activeMode: "passive" | "framed" = "passive";
   private frameWaiter: (() => void) | null = null;
+  private chunkActivityListener: (() => void) | null = null;
   private pushChunks: Uint8Array[] = [];
   private pushTimer: ReturnType<typeof setTimeout> | null = null;
   private seqCounter = 0;
@@ -117,6 +165,10 @@ export class ZeeTweakLink {
     this.onPassiveData = options.onPassiveData;
     this.onRxBytes = options.onRxBytes;
     this.onLog = options.onLog;
+    this.isPageHidden = options.isPageHidden ?? defaultIsPageHidden;
+    this.parser = new FrameParser({
+      staleTimeoutMs: () => (this.isPageHidden() ? 1000 : 150),
+    });
 
     this.unsubData = this.transport.onData((chunk) => this.handleRxChunk(chunk));
   }
@@ -129,6 +181,7 @@ export class ZeeTweakLink {
     this.unsubData();
     this.clearPushBuffer();
     this.frameWaiter = null;
+    this.chunkActivityListener = null;
     this.parser.reset();
   }
 
@@ -153,6 +206,8 @@ export class ZeeTweakLink {
         const wake = this.frameWaiter;
         this.frameWaiter = null;
         wake();
+      } else if (this.chunkActivityListener) {
+        this.chunkActivityListener();
       }
     } else {
       this.pushChunks.push(chunk.slice());
@@ -179,40 +234,98 @@ export class ZeeTweakLink {
     await this.transport.write(packFrame(type, seq, payload));
   }
 
-  private waitFrame(timeoutMs: number, allowCorrupt = false): Promise<ParsedFrame> {
+  private waitFrame(
+    timeoutMs: number,
+    allowCorrupt = false,
+    midFrameIdleMs: number | null = null,
+  ): Promise<ParsedFrame> {
     return new Promise<ParsedFrame>((resolve, reject) => {
-      const deadline = performance.now() + timeoutMs;
-      const check = (): void => {
+      let settled = false;
+      let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
+      let idleTimer: ReturnType<typeof setTimeout> | null = null;
+
+      const cleanup = (): void => {
+        if (deadlineTimer !== null) {
+          clearTimeout(deadlineTimer);
+          deadlineTimer = null;
+        }
+        if (idleTimer !== null) {
+          clearTimeout(idleTimer);
+          idleTimer = null;
+        }
+        this.frameWaiter = null;
+        this.chunkActivityListener = null;
+      };
+
+      const fail = (err: Error): void => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(err);
+      };
+
+      const armIdleTimer = (): void => {
+        if (settled) return;
+        if (idleTimer !== null) {
+          clearTimeout(idleTimer);
+          idleTimer = null;
+        }
+        // FrameParser only retains >= 2 bytes when synced on [0xA5, 0x5A] mid-frame.
+        if (midFrameIdleMs !== null && this.parser.bufferedBytes >= 2) {
+          idleTimer = setTimeout(() => {
+            fail(
+              new Error(
+                `Mid-frame stall (${Math.round(midFrameIdleMs)} ms idle, ${this.parser.bufferedBytes} B buffered)`,
+              ),
+            );
+          }, midFrameIdleMs);
+        }
+      };
+
+      const tryPop = (): boolean => {
         while (this.parser.pendingCount > 0) {
           const frame = this.parser.pop();
           if (!frame) break;
           if (!frame.crcOk) {
             if (allowCorrupt) {
+              settled = true;
+              cleanup();
               resolve(frame);
-              return;
+              return true;
             }
             continue;
           }
           if (frame.version !== FRAME_VERSION) continue;
+          settled = true;
+          cleanup();
           resolve(frame);
-          return;
+          return true;
         }
-        const rem = deadline - performance.now();
-        if (rem <= 0) {
-          reject(new Error(`Timeout waiting for frame (${Math.round(timeoutMs)} ms)`));
-          return;
-        }
-        let timer: ReturnType<typeof setTimeout> | null = null;
-        this.frameWaiter = () => {
-          if (timer !== null) clearTimeout(timer);
-          check();
-        };
-        timer = setTimeout(() => {
-          this.frameWaiter = null;
-          reject(new Error(`Timeout waiting for frame (${Math.round(timeoutMs)} ms)`));
-        }, rem);
+        return false;
       };
-      check();
+
+      if (tryPop()) {
+        return;
+      }
+
+      if (timeoutMs <= 0) {
+        fail(new Error(`Timeout waiting for frame (${Math.round(timeoutMs)} ms)`));
+        return;
+      }
+
+      const onFrameWake = (): void => {
+        if (settled) return;
+        if (tryPop()) return;
+        this.frameWaiter = onFrameWake;
+        armIdleTimer();
+      };
+
+      this.frameWaiter = onFrameWake;
+      this.chunkActivityListener = armIdleTimer;
+      armIdleTimer();
+      deadlineTimer = setTimeout(() => {
+        fail(new Error(`Timeout waiting for frame (${Math.round(timeoutMs)} ms)`));
+      }, timeoutMs);
     });
   }
 
@@ -248,6 +361,7 @@ export class ZeeTweakLink {
       return await fn();
     } finally {
       this.frameWaiter = null;
+      this.chunkActivityListener = null;
       this.parser.reset();
       this.activeMode = "passive";
     }
@@ -509,14 +623,16 @@ export class ZeeTweakLink {
       let duplicates = 0;
       let outOfOrder = 0;
       let stallRetries = 0;
-      const tAck = ackTimeoutMs(this.transport.baudRate, frameSize);
 
       while (received < total) {
+        const hidden = this.isPageHidden();
+        const tAck = ackTimeoutMs(this.transport.baudRate, frameSize, stallRetries, hidden);
+        const tMidIdle = midFrameIdleTimeoutMs(this.transport.baudRate, stallRetries, hidden);
         let frame: ParsedFrame;
         try {
-          frame = await this.waitFrame(tAck, true);
+          frame = await this.waitFrame(tAck, true, tMidIdle);
         } catch (err) {
-          if (stallRetries < 3) {
+          if (stallRetries < MAX_STALL_RETRIES) {
             stallRetries++;
             crcRetries++;
             this.parser.reset();

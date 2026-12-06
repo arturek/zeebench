@@ -85,9 +85,9 @@ export const SUPPORTED_BAUD_RATES = [
 
 export const AUTO_BAUD_PROBE_ORDER = [
   115200,
+  1500000,
   1000000,
   2000000,
-  1500000,
   921600,
   460800,
 ] as const;
@@ -137,11 +137,12 @@ export class FrameParser {
   private queue: ParsedFrame[] = [];
   private lastFeedAt = 0;
   private readonly nowMs: () => number;
-  private readonly staleTimeoutMs: number;
+  private readonly getStaleTimeoutMs: () => number;
 
-  constructor(options?: { nowMs?: () => number; staleTimeoutMs?: number }) {
+  constructor(options?: { nowMs?: () => number; staleTimeoutMs?: number | (() => number) }) {
     this.nowMs = options?.nowMs ?? (() => performance.now());
-    this.staleTimeoutMs = options?.staleTimeoutMs ?? 150;
+    const stale = options?.staleTimeoutMs ?? 150;
+    this.getStaleTimeoutMs = typeof stale === "function" ? stale : () => stale;
   }
 
   get bufferedBytes(): number {
@@ -161,7 +162,7 @@ export class FrameParser {
   feed(chunk: Uint8Array): void {
     if (chunk.length === 0) return;
     const now = this.nowMs();
-    if (this.buf.length > 0 && now - this.lastFeedAt > this.staleTimeoutMs) {
+    if (this.buf.length > 0 && now - this.lastFeedAt > this.getStaleTimeoutMs()) {
       this.buf = new Uint8Array(0);
     }
     this.lastFeedAt = now;

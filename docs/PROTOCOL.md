@@ -41,14 +41,18 @@ Hardware-verified register values:
 | `115200` | `0xCC83` | 0.16% | Scope boot default |
 | `460800` | `0xF383` | 0.16% | Supported (`fact=0, div=13`) |
 | `921600` | `0xF387` | 0.16% | Supported |
-| `1000000` | `0xFA83` | 0.00% | Verified live |
-| `1500000` | `0xFC83` | 0.00% | Supported |
-| `2000000` | `0xFD83` | 0.00% | Verified live (~510–560 ms for 60k dual-ch FPGA capture) |
+| `1000000` | `0xFA83` | 0.00% | Verified live — lowest retries (`1/421` on 430 KB flash in `7.3 s`; live FPGA `1.30 FPS`) |
+| `1500000` | `0xFC83` | 0.00% | Verified live (**default** — highest throughput: 430 KB flash in `6.9 s`, `10/421` retries; live FPGA `1.53 FPS` / `~653 ms`) |
+| `2000000` | `0xFD83` | 0.00% | Verified live — higher CH340 32 B RX FIFO overrun rate (`29/421` retries on 430 KB flash in `9.4 s`; live FPGA `0.95 FPS`) |
 
-### Pipelined 32×32 B Bulk IN Reader
-Two USB traps solved by pipelining **32 concurrent `32`-byte (`epIn.packetSize`) `transferIn` URBs** in strict FIFO order:
-1. **FIFO overrun at 1–2 Mbps:** A single `transferIn` loop introduces 1–3 ms JS/IPC gaps that overflow the CH340 RX FIFO.
+### Pipelined 64×32 B Bulk IN Reader & Adaptive Stall Recovery
+Two USB traps solved by pipelining **64 concurrent `32`-byte (`epIn.packetSize`) `transferIn` URBs** in strict FIFO order:
+1. **FIFO overrun at 1–2 Mbps:** A single `transferIn` loop introduces 1–3 ms JS/IPC gaps that overflow the CH340 32-byte RX FIFO (which fills in `160 µs` at 2 Mbps vs `213 µs` at 1.5 Mbps and `320 µs` at 1 Mbps).
 2. **Missing ZLP on exact 32-byte multiples:** CH340 does not emit a Zero-Length Packet when a frame's wire length (`payload + 10 B`) is an exact multiple of 32 bytes (e.g., 64 B, 512 B, 608 B), causing large `transferIn(epIn, 2048)` calls to stall indefinitely in WinUSB.
+
+When a USB bus hiccup still drops bytes mid-frame, `ZeeTweakLink` uses visibility-aware recovery:
+- **Foreground tabs:** detects mid-frame stalls after `~80 ms` of silence once synced on `[0xA5, 0x5A]` (attempt 0) and backs off per-frame ACK timeouts (`200 → 400 → 800 → 1000 → 1000 ms` at 1–2 Mbps).
+- **Hidden/background tabs (`document.visibilityState === "hidden"`):** disables fast mid-frame detection and uses conservative `1000 ms` ACK/parser stale timeouts so browser timer throttling never triggers spurious NAKs or aborts.
 
 ---
 

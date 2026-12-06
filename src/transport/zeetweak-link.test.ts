@@ -19,7 +19,11 @@ import {
 } from "../protocol/frame.ts";
 import { calcCh340Divisor, type Ch340Divisor } from "./ch340-math.ts";
 import type { ByteTransport } from "./ch340.ts";
-import { ZeeTweakLink } from "./zeetweak-link.ts";
+import {
+  ZeeTweakLink,
+  ackTimeoutMs,
+  midFrameIdleTimeoutMs,
+} from "./zeetweak-link.ts";
 
 class MockTransport implements ByteTransport {
   baudRate = 115200;
@@ -190,7 +194,7 @@ describe("ZeeTweakLink", () => {
     link.dispose();
   });
 
-  it("recovers from a truncated DATA frame via timeout NAK retransmission", async () => {
+  it("recovers quickly from a truncated DATA frame in a foreground tab via mid-frame idle NAK", async () => {
     const transport = new MockTransport();
     transport.baudRate = 2000000;
     const payload = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
@@ -218,11 +222,101 @@ describe("ZeeTweakLink", () => {
       }
     };
 
-    const link = new ZeeTweakLink(transport);
+    const link = new ZeeTweakLink(transport, { isPageHidden: () => false });
     const res = await link.captureLcdScreenshot();
     expect(Array.from(res.data)).toEqual(Array.from(payload));
     expect(res.crcRetries).toBe(1);
+    expect(res.elapsedMs).toBeLessThan(400);
     link.dispose();
+  });
+
+  it("uses conservative timeouts in hidden/background tabs without false mid-frame NAKs", async () => {
+    const transport = new MockTransport();
+    transport.baudRate = 2000000;
+    const payload = new Uint8Array([11, 22, 33, 44, 55, 66, 77, 88]);
+
+    transport.onHostFrame = (frame) => {
+      if (frame.type === FRAME_LCD_SCREENSHOT) {
+        const begin = new Uint8Array(10);
+        const dv = new DataView(begin.buffer);
+        dv.setUint8(0, FRAME_OK);
+        dv.setUint16(1, frame.seq, true);
+        dv.setUint8(3, FRAME_CONTAINER_LCD_SCREENSHOT);
+        dv.setUint16(4, 16, true);
+        dv.setUint32(6, payload.length, true);
+        queueMicrotask(() => transport.emitRx(packFrame(FRAME_LCD_SHOT_BEGIN, frame.seq, begin)));
+      } else if (frame.type === FRAME_DATA_ACK) {
+        const pkt = packFrame(FRAME_DATA, 0, payload);
+        // Split the frame across a 160 ms background-tab pause (> 80 ms foreground idle limit)
+        queueMicrotask(() => transport.emitRx(pkt.subarray(0, 6)));
+        setTimeout(() => transport.emitRx(pkt.subarray(6)), 160);
+      }
+    };
+
+    const link = new ZeeTweakLink(transport, { isPageHidden: () => true });
+    const res = await link.captureLcdScreenshot();
+    expect(Array.from(res.data)).toEqual(Array.from(payload));
+    expect(res.crcRetries).toBe(0);
+    link.dispose();
+  });
+
+  it("resets the mid-frame idle timer while chunks continue trickling in", async () => {
+    const transport = new MockTransport();
+    transport.baudRate = 2000000;
+    const payload = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
+
+    transport.onHostFrame = (frame) => {
+      if (frame.type === FRAME_LCD_SCREENSHOT) {
+        const begin = new Uint8Array(10);
+        const dv = new DataView(begin.buffer);
+        dv.setUint8(0, FRAME_OK);
+        dv.setUint16(1, frame.seq, true);
+        dv.setUint8(3, FRAME_CONTAINER_LCD_SCREENSHOT);
+        dv.setUint16(4, 16, true);
+        dv.setUint32(6, payload.length, true);
+        queueMicrotask(() => transport.emitRx(packFrame(FRAME_LCD_SHOT_BEGIN, frame.seq, begin)));
+      } else if (frame.type === FRAME_DATA_ACK) {
+        const pkt = packFrame(FRAME_DATA, 0, payload);
+        // Deliver 4 slices spaced 35 ms apart (105 ms total > 80 ms idle timeout)
+        const parts = [
+          pkt.subarray(0, 4),
+          pkt.subarray(4, 8),
+          pkt.subarray(8, 12),
+          pkt.subarray(12),
+        ];
+        parts.forEach((part, idx) => {
+          setTimeout(() => transport.emitRx(part), idx * 35);
+        });
+      }
+    };
+
+    const link = new ZeeTweakLink(transport, { isPageHidden: () => false });
+    const res = await link.captureLcdScreenshot();
+    expect(Array.from(res.data)).toEqual(Array.from(payload));
+    expect(res.crcRetries).toBe(0);
+    link.dispose();
+  });
+
+  it("scales ackTimeoutMs and midFrameIdleTimeoutMs by baud, attempt, and tab visibility", () => {
+    // 2M foreground escalates: 200 -> 400 -> 800 -> 1000
+    expect(ackTimeoutMs(2000000, 1024, 0, false)).toBe(200);
+    expect(ackTimeoutMs(2000000, 1024, 1, false)).toBe(400);
+    expect(ackTimeoutMs(2000000, 1024, 2, false)).toBe(800);
+    expect(ackTimeoutMs(2000000, 1024, 3, false)).toBe(1000);
+
+    // 115200 foreground scales above 200 ms to fit wire time (~90 ms)
+    expect(ackTimeoutMs(115200, 1024, 0, false)).toBeGreaterThanOrEqual(340);
+    expect(ackTimeoutMs(115200, 1024, 2, false)).toBe(1000);
+
+    // Hidden tab always uses conservative ceiling (>= 1000 ms)
+    expect(ackTimeoutMs(2000000, 1024, 0, true)).toBe(1000);
+    expect(ackTimeoutMs(115200, 1024, 0, true)).toBe(1000);
+
+    // Mid-frame idle timeout only active on foreground attempt 0
+    expect(midFrameIdleTimeoutMs(2000000, 0, false)).toBe(80);
+    expect(midFrameIdleTimeoutMs(115200, 0, false)).toBeGreaterThan(80);
+    expect(midFrameIdleTimeoutMs(2000000, 1, false)).toBeNull();
+    expect(midFrameIdleTimeoutMs(2000000, 0, true)).toBeNull();
   });
 
   it("syncAndUpgradeBaud detects 115200 on fresh boot and upgrades to 2M, or stays at 2M if already set", async () => {
