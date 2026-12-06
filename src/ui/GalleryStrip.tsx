@@ -1,5 +1,6 @@
 import { useRef } from "react";
 import { getSampleCount, type CaptureItem } from "../model/capture.ts";
+import type { LegalTab } from "./LegalModal.tsx";
 
 export interface GalleryStripProps {
   captures: readonly CaptureItem[];
@@ -22,6 +23,7 @@ export interface GalleryStripProps {
   onExportCsv: () => void;
   onToggleBeep: (val: boolean) => void;
   onToggleLog: () => void;
+  onOpenLegal: (tab: LegalTab) => void;
 }
 
 function tagFor(cap: CaptureItem): { label: string; cls: string; detail: string } {
@@ -150,6 +152,28 @@ export function GalleryStrip(props: GalleryStripProps) {
           <button onClick={props.onToggleLog}>
             {props.logOpen ? "Hide Log" : "Diagnostic Log"}
           </button>
+          <div className="sep" />
+          <div className="legal-footer-links">
+            <button
+              type="button"
+              className="ghost legal-link-btn"
+              title="Use at your own risk — view Disclaimer & Terms of Use"
+              onClick={() => props.onOpenLegal("disclaimer")}
+            >
+              Disclaimer
+            </button>
+            <span className="stage-welcome-sep" aria-hidden="true">
+              ·
+            </span>
+            <button
+              type="button"
+              className="ghost legal-link-btn"
+              title="Local storage & Cloudflare Web Analytics privacy notice"
+              onClick={() => props.onOpenLegal("privacy")}
+            >
+              Privacy
+            </button>
+          </div>
         </div>
       </div>
     </footer>

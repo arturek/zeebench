@@ -47,6 +47,16 @@ pnpm run build      # Production build to dist/
 - [Protocol & Hardware Notes](docs/PROTOCOL.md)
 - [Third-Party Notices](THIRD_PARTY_NOTICES.md)
 
+## Disclaimer
+
+`zeebench` is provided **"AS IS"** under the MIT License without warranty of any kind. **You use this software entirely at your own risk** and are solely responsible for any hardware damage, bricked devices, driver/USB issues, measurement inaccuracies, electrical hazards, or data loss. Do not rely on `zeebench` for safety-critical or high-voltage verification. `zeebench` is an independent open-source project and is not affiliated with or endorsed by Zeeweii, WinnerMicro, WCH, or Cloudflare.
+
+## Privacy
+
+- **100% client-side:** All WebUSB traffic, oscilloscope captures, DMM readings, and flash backups are processed locally in your browser and are never uploaded to any server.
+- **Browser-local storage only:** UI settings (`localStorage`) and saved captures (`IndexedDB`) remain on your device and can be cleared anytime from **Disclaimer / Privacy → Clear Local Browser Data**.
+- **Cloudflare hosting & Cloudflare Web Analytics:** The hosted app (`zeebench.oritio.com`) is served via Cloudflare and uses cookie-less, privacy-first **Cloudflare Web Analytics** for aggregate page views and performance telemetry (no tracking cookies, no cross-site tracking or fingerprinting). Standard edge HTTP request metadata is processed by Cloudflare under the [Cloudflare Privacy Policy](https://www.cloudflare.com/privacypolicy/). Full notice: `/privacy.html`.
+
 ## License
 
 Licensed under the **MIT License** — see [LICENSE](LICENSE).

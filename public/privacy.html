@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <title>Disclaimer &amp; Privacy Notice — zeebench</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b0f14;
+      --surface: #131922;
+      --surface-alt: #0f141c;
+      --border: #263040;
+      --row-border: #1b2330;
+      --text: #e6edf3;
+      --brand-text: #f0f6fc;
+      --brand-accent: #e8e800;
+      --muted: #8b949e;
+      --accent: #388bfd;
+      --notice-bg: rgba(210, 153, 34, 0.12);
+      --notice-border: #d29922;
+      --notice-text: #f3d28a;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    }
+
+    :root[data-theme="light"] {
+      color-scheme: light;
+      --bg: #f1f5f9;
+      --surface: #ffffff;
+      --surface-alt: #f8fafc;
+      --border: #cbd5e1;
+      --row-border: #e2e8f0;
+      --text: #0f172a;
+      --brand-text: #0f172a;
+      --brand-accent: #b45309;
+      --muted: #475569;
+      --accent: #2563eb;
+      --notice-bg: #fef3c7;
+      --notice-border: #b45309;
+      --notice-text: #78350f;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 24px 16px 48px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      font-size: 14px;
+      line-height: 1.55;
+    }
+
+    .wrap {
+      max-width: 780px;
+      margin: 0 auto;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 14px;
+      margin-bottom: 18px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand {
+      font-size: 1.2rem;
+      font-weight: 700;
+      color: var(--brand-text);
+      text-decoration: none;
+    }
+
+    .brand span {
+      color: var(--brand-accent);
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 13px;
+    }
+
+    a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+
+    a:hover {
+      text-decoration: underline;
+    }
+
+    h1 {
+      margin: 0 0 6px;
+      font-size: 1.5rem;
+      color: var(--brand-text);
+    }
+
+    .subtitle {
+      margin: 0 0 18px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .banner {
+      padding: 10px 14px;
+      margin-bottom: 18px;
+      border-radius: 8px;
+      border: 1px solid var(--notice-border);
+      background: var(--notice-bg);
+      color: var(--notice-text);
+      font-size: 13px;
+    }
+
+    section {
+      margin-bottom: 16px;
+      padding: 16px 18px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+
+    h2 {
+      margin: 0 0 10px;
+      font-size: 1.05rem;
+      color: var(--brand-text);
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--row-border);
+    }
+
+    h3 {
+      margin: 14px 0 6px;
+      font-size: 0.94rem;
+      color: var(--brand-text);
+    }
+
+    p {
+      margin: 0 0 10px;
+    }
+
+    p:last-child,
+    ul:last-child {
+      margin-bottom: 0;
+    }
+
+    ul {
+      margin: 0 0 10px;
+      padding-left: 20px;
+    }
+
+    li {
+      margin-bottom: 6px;
+    }
+
+    code {
+      font-family: var(--mono);
+      font-size: 12.5px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: var(--surface-alt);
+      border: 1px solid var(--row-border);
+    }
+
+    footer {
+      margin-top: 24px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
+    }
+  </style>
+  <script>
+    (function () {
+      try {
+        var raw = localStorage.getItem("zeebench:settings:v1");
+        var mode = raw ? (JSON.parse(raw).themeMode || "dark") : "auto";
+        if (mode === "light" || (mode === "auto" && window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches)) {
+          document.documentElement.dataset.theme = "light";
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <a class="brand" href="/">zee<span>bench</span></a>
+      <nav class="nav-links" aria-label="Page navigation">
+        <a href="#disclaimer">Disclaimer &amp; Terms</a>
+        <a href="#privacy">Privacy &amp; Analytics</a>
+        <a href="/">← Back to Workbench</a>
+      </nav>
+    </header>
+
+    <h1>Disclaimer, Terms of Use &amp; Privacy Notice</h1>
+    <p class="subtitle">Applies to zeebench (<code>https://zeebench.oritio.com/</code>) · Open-source MIT License</p>
+
+    <div class="banner">
+      <strong>Use at Your Own Risk:</strong> <code>zeebench</code> is provided <strong>&ldquo;AS IS&rdquo;</strong>
+      without warranty of any kind. You are solely responsible for any hardware damage, bricked devices,
+      measurement inaccuracies, electrical hazards, or data loss resulting from using this tool.
+    </div>
+
+    <section id="disclaimer">
+      <h2>Disclaimer &amp; Terms of Use</h2>
+
+      <h3>1. User Responsibility &amp; Limitation of Liability</h3>
+      <p>
+        <code>zeebench</code> is free, open-source software licensed under the
+        <a href="https://github.com/arturek/zeebench/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a>.
+        The software is provided without warranty of any kind, express or implied, including merchantability,
+        fitness for a particular purpose, or non-infringement. In no event shall the authors or contributors be
+        liable for any claim, damages, or other liability arising out of or in connection with the software.
+      </p>
+
+      <h3>2. Hardware, USB Drivers &amp; Firmware Flashing</h3>
+      <ul>
+        <li>
+          <strong>WebUSB &amp; Host Drivers:</strong> Connecting hardware via WebUSB or replacing USB drivers
+          (for example, installing WinUSB with Zadig on Windows) is performed at your own risk.
+        </li>
+        <li>
+          <strong>Flash Reads &amp; Experimental Firmware Flasher:</strong> Reading flash memory or using the
+          experimental W806 XMODEM-1K flasher can render an oscilloscope unbootable or erase settings/calibration
+          if interrupted, misconfigured, or used with an incompatible firmware image. You are solely responsible
+          for backing up persistent flash and verifying firmware compatibility before flashing.
+        </li>
+      </ul>
+
+      <h3>3. Electrical Safety &amp; Measurement Accuracy</h3>
+      <ul>
+        <li>
+          <strong>Not Certified Test Equipment:</strong> Waveforms, FFT/THD/SFDR calculations, math channels,
+          cursors, protocol decodes, and DMM readouts may contain software bugs, ADC quantization limits, or
+          calibration discrepancies.
+        </li>
+        <li>
+          <strong>No Safety-Critical Use:</strong> Never rely on <code>zeebench</code> for high-voltage safety
+          verification, mains isolation checks, medical, automotive, avionics, or life/property-critical decisions.
+          Always follow proper electrical safety procedures and verify critical measurements with calibrated equipment.
+        </li>
+      </ul>
+
+      <h3>4. No Affiliation</h3>
+      <p>
+        <code>zeebench</code> is an independent community project and is not affiliated with, endorsed by, or
+        sponsored by Zeeweii, WinnerMicro, WCH (Nanjing Qinheng Microelectronics), or Cloudflare. All trademarks
+        and product names belong to their respective owners.
+      </p>
+    </section>
+
+    <section id="privacy">
+      <h2>Privacy Notice</h2>
+
+      <h3>1. 100% Client-Side Processing</h3>
+      <p>
+        <code>zeebench</code> executes entirely inside your browser. All WebUSB device communication,
+        oscilloscope captures, LCD screenshots, DMM readings, flash backups, and <code>.fls</code> files stay
+        locally on your device and are <strong>never uploaded</strong> to any server. The application has no user
+        accounts, no backend database, and no advertising or cross-site tracking scripts.
+      </p>
+
+      <h3>2. Cloudflare Hosting &amp; Cloudflare Web Analytics</h3>
+      <ul>
+        <li>
+          <strong>Cloudflare Web Analytics (Cookie-less):</strong> The hosted site uses Cloudflare Web Analytics
+          to gather privacy-first, aggregate usage and performance metrics (Core Web Vitals). Cloudflare Web
+          Analytics does <strong>not</strong> set tracking cookies, does <strong>not</strong> use
+          <code>localStorage</code> for tracking, does <strong>not</strong> fingerprint browsers, and does
+          <strong>not</strong> track users across websites. Only aggregated statistics (page path, referrer,
+          country/region, browser/OS family, and load timings) are collected.
+        </li>
+        <li>
+          <strong>Cloudflare Edge Infrastructure:</strong> Static assets are delivered through Cloudflare. As part
+          of standard web hosting, security, and DDoS mitigation, Cloudflare processes standard HTTP request
+          metadata (such as IP address, user-agent, requested path, and timestamp) at its network edge under the
+          <a href="https://www.cloudflare.com/privacypolicy/" target="_blank" rel="noopener noreferrer">Cloudflare Privacy Policy</a>.
+        </li>
+      </ul>
+
+      <h3>3. Browser-Local Storage</h3>
+      <p>
+        <code>zeebench</code> uses strictly functional browser storage on your own device so your workspace
+        persists across reloads:
+      </p>
+      <ul>
+        <li>
+          <code>localStorage["zeebench:settings:v1"]</code> — UI preferences (baud rate, theme, custom trace
+          colors, Math/Protocol/FFT configuration, pinned metrics, and UI tour state).
+        </li>
+        <li>
+          <code>IndexedDB ("zeebench-v1")</code> — Waveform and LCD captures saved to your local gallery.
+        </li>
+      </ul>
+      <p>
+        You can delete all locally stored settings and captures at any time using
+        <strong>Disclaimer &amp; Privacy → Privacy &amp; Analytics → Clear Local Browser Data</strong> inside the
+        app, or through your browser&apos;s site-data settings.
+      </p>
+
+      <h3>4. External Links &amp; Contact</h3>
+      <p>
+        External links (such as GitHub or Zadig) are governed by their own privacy policies. For privacy or legal
+        questions, please open an issue at
+        <a href="https://github.com/arturek/zeebench/issues" target="_blank" rel="noopener noreferrer">github.com/arturek/zeebench</a>.
+      </p>
+    </section>
+
+    <footer>
+      <span>zeebench · MIT License</span>
+      <span><a href="https://github.com/arturek/zeebench" target="_blank" rel="noopener noreferrer">GitHub Repository</a></span>
+    </footer>
+  </div>
+</body>
+</html>

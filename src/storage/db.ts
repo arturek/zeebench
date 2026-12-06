@@ -189,3 +189,25 @@ export async function deleteCaptureFromDb(id: string): Promise<void> {
     // Graceful no-op
   }
 }
+
+export async function clearAllCapturesFromDb(): Promise<void> {
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_CAPTURES, "readwrite");
+      tx.objectStore(STORE_CAPTURES).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error("Failed clearing captures"));
+    });
+  } catch {
+    // Graceful no-op
+  }
+}
+
+export function clearSavedSettings(): void {
+  try {
+    localStorage.removeItem(SETTINGS_KEY);
+  } catch {
+    // Ignore storage access errors
+  }
+}

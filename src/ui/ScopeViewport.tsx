@@ -43,6 +43,7 @@ import {
   type ViewMode,
 } from "../plot/scope-canvas.ts";
 import { ChannelColorPicker } from "./ChannelColorPicker.tsx";
+import type { LegalTab } from "./LegalModal.tsx";
 import { PinnedMetricsBar } from "./PinnedMetricsBar.tsx";
 import { ZoomMinimap } from "./ZoomMinimap.tsx";
 
@@ -88,6 +89,7 @@ export interface ScopeViewportProps {
   onCaptureLcd: () => void;
   onStartTour: () => void;
   onOpenDemos: () => void;
+  onOpenLegal: (tab: LegalTab) => void;
   onPlotModeChange: (mode: PlotMode) => void;
   onToggleXySwapAxes: () => void;
   onFftConfigChange: (next: FftConfig) => void;
@@ -896,6 +898,24 @@ export function ScopeViewport(props: ScopeViewportProps) {
                 Or drop <code>.zwcap</code> · <code>.bin</code> · <code>.txt</code> ·{" "}
                 <code>.zwshot</code> · <code>.zwdump</code> · <code>.zwflsh</code> ·{" "}
                 <code>.fls</code> onto this grid
+              </div>
+              <div className="stage-welcome-legal">
+                Provided &ldquo;as is&rdquo; — use at your own risk · Runs locally in your browser ·{" "}
+                <button
+                  type="button"
+                  className="legal-inline-btn"
+                  onClick={() => props.onOpenLegal("disclaimer")}
+                >
+                  Disclaimer
+                </button>{" "}
+                ·{" "}
+                <button
+                  type="button"
+                  className="legal-inline-btn"
+                  onClick={() => props.onOpenLegal("privacy")}
+                >
+                  Privacy &amp; Analytics
+                </button>
               </div>
             </div>
           </div>

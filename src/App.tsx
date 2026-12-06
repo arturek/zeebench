@@ -71,6 +71,9 @@ import { renderCapturePngBlob, type CursorState } from "./plot/scope-canvas.ts";
 import { toHex } from "./protocol/bytes.ts";
 import { playCaptureBeep } from "./storage/audio.ts";
 import {
+  DEFAULT_SETTINGS,
+  clearAllCapturesFromDb,
+  clearSavedSettings,
   deleteCaptureFromDb,
   loadCapturesFromDb,
   loadSettings,
@@ -89,6 +92,7 @@ import { ConnectionBar, type PollMode } from "./ui/ConnectionBar.tsx";
 import { DiagnosticDrawer, type LogEntry } from "./ui/DiagnosticDrawer.tsx";
 import { DmmView } from "./ui/DmmView.tsx";
 import { GalleryStrip } from "./ui/GalleryStrip.tsx";
+import { LegalModal, type LegalTab } from "./ui/LegalModal.tsx";
 import { MeasurementPanel } from "./ui/MeasurementPanel.tsx";
 import { ScopeViewport } from "./ui/ScopeViewport.tsx";
 import {
@@ -231,6 +235,7 @@ export function App() {
 
   // Tools modal state (Flash Backup + Experimental Firmware Flasher + Demo Traces)
   const [toolsTab, setToolsTab] = useState<ToolsTab | null>(null);
+  const [legalTab, setLegalTab] = useState<LegalTab | null>(null);
   const [supportsFlashBackup, setSupportsFlashBackup] = useState<boolean | null>(null);
   const [flashProgress, setFlashProgress] = useState<{ received: number; total: number } | null>(
     null,
@@ -1705,12 +1710,25 @@ export function App() {
   const handleStartTour = useCallback(() => {
     if (flashingActive) return;
     setToolsTab(null);
+    setLegalTab(null);
     if (dmmViewOpen && !dmmStreaming) {
       setDmmViewOpen(false);
     }
     setSettings((s) => (s.tourSeen ? s : { ...s, tourSeen: true }));
     setTourOpen(true);
   }, [dmmStreaming, dmmViewOpen, flashingActive]);
+
+  const handleClearLocalData = useCallback(async () => {
+    await clearAllCapturesFromDb();
+    clearSavedSettings();
+    setCaptures([]);
+    setSelectedId(null);
+    setLivePreview(null);
+    setDeletedUndo(null);
+    setSettings({ ...DEFAULT_SETTINGS });
+    setStatusText("Cleared local browser settings and saved captures");
+    appendLog("Cleared localStorage settings and IndexedDB saved captures.", "info");
+  }, [appendLog]);
 
   return (
     <div className="app-shell">
@@ -1818,6 +1836,7 @@ export function App() {
             onCaptureLcd={() => void handleCaptureLcd()}
             onStartTour={handleStartTour}
             onOpenDemos={() => setToolsTab("demos")}
+            onOpenLegal={(tab) => setLegalTab(tab)}
             onPlotModeChange={setPlotMode}
             onToggleXySwapAxes={() => setXySwapAxes((v) => !v)}
             onFftConfigChange={(fft) => setSettings((s) => ({ ...s, fft }))}
@@ -1924,6 +1943,7 @@ export function App() {
         onExportCsv={handleExportCsv}
         onToggleBeep={(beepOnCapture) => setSettings((s) => ({ ...s, beepOnCapture }))}
         onToggleLog={() => setLogOpen((v) => !v)}
+        onOpenLegal={(tab) => setLegalTab(tab)}
       />
 
       {logOpen && (
@@ -2005,6 +2025,15 @@ export function App() {
           onLoadUartDemo={handleLoadUartDemo}
           onLoadI2cDemo={handleLoadI2cDemo}
           onLoadFftDemo={handleLoadFftDemo}
+        />
+      )}
+
+      {legalTab !== null && (
+        <LegalModal
+          initialTab={legalTab}
+          savedCaptureCount={captures.length}
+          onClose={() => setLegalTab(null)}
+          onClearLocalData={handleClearLocalData}
         />
       )}
 
