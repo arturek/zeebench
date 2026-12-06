@@ -15,10 +15,15 @@ const DB_NAME = "zeebench-v1";
 const STORE_CAPTURES = "captures";
 const SETTINGS_KEY = "zeebench:settings:v1";
 
+export type ThemeMode = "dark" | "light" | "auto";
+
 export interface AppSettings {
   initialBaud: number;
   targetBaud: number;
   autoBaudOnConnect: boolean;
+  themeMode: ThemeMode;
+  ch1Color: string | null;
+  ch2Color: string | null;
   deviceVariant: DeviceVariant;
   viewMode: ViewMode;
   showScales: boolean;
@@ -33,6 +38,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   initialBaud: 115200,
   targetBaud: 2000000,
   autoBaudOnConnect: true,
+  themeMode: "dark",
+  ch1Color: null,
+  ch2Color: null,
   deviceVariant: "dso3d12",
   viewMode: "line",
   showScales: true,

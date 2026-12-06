@@ -6,6 +6,7 @@ import {
   interpolateSincCurve,
   shadePhosphorRgba,
 } from "./dsp.ts";
+import { getScopePalette, parseHexColor } from "./scope-canvas.ts";
 
 describe("Clean-room DSP: Blackman-sinc interpolation & Phosphor density", () => {
   it("preserves exact integer sample values and unity DC gain in blackmanSincAt", () => {
@@ -47,5 +48,26 @@ describe("Clean-room DSP: Blackman-sinc interpolation & Phosphor density", () =>
       if ((rgba[i] ?? 0) > 0) lit++;
     }
     expect(lit).toBeGreaterThan(100);
+  });
+
+  it("parses custom hex trace colors and overrides theme palette RGB for phosphor", () => {
+    expect(parseHexColor("#22c55e")).toEqual([34, 197, 94]);
+    expect(parseHexColor("#f0a")).toEqual([255, 0, 170]);
+    expect(parseHexColor("not-a-color")).toBeNull();
+
+    const darkDefault = getScopePalette("dark");
+    const lightDefault = getScopePalette("light");
+    expect(darkDefault.ch1).not.toBe(lightDefault.ch1);
+
+    const custom = getScopePalette("dark", "#22c55e", "#ec4899");
+    expect(custom.ch1).toBe("#22c55e");
+    expect(custom.ch1Rgb).toEqual([34, 197, 94]);
+    expect(custom.ch2).toBe("#ec4899");
+    expect(custom.ch2Rgb).toEqual([236, 72, 153]);
+
+    // Invalid custom hex gracefully falls back to theme default
+    const fallback = getScopePalette("light", "invalid", null);
+    expect(fallback.ch1).toBe(lightDefault.ch1);
+    expect(fallback.ch2).toBe(lightDefault.ch2);
   });
 });

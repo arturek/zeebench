@@ -21,6 +21,7 @@ import {
   type PlotRect,
   type ViewMode,
 } from "../plot/scope-canvas.ts";
+import { ChannelColorPicker } from "./ChannelColorPicker.tsx";
 import { PinnedMetricsBar } from "./PinnedMetricsBar.tsx";
 import { ZoomMinimap } from "./ZoomMinimap.tsx";
 
@@ -37,6 +38,9 @@ export interface ScopeViewportProps {
   showDeviceX: boolean;
   showDeviceY: boolean;
   useVisibleSlice: boolean;
+  theme: "dark" | "light";
+  ch1Color: string | null;
+  ch2Color: string | null;
   cursors: CursorState;
   rxBytes: number;
   statusText: string;
@@ -44,6 +48,8 @@ export interface ScopeViewportProps {
   onCursorsChange: (next: CursorState) => void;
   onToggleCh1: (val: boolean) => void;
   onToggleCh2: (val: boolean) => void;
+  onCh1ColorChange: (color: string | null) => void;
+  onCh2ColorChange: (color: string | null) => void;
   onToggleDeviceX: (val: boolean) => void;
   onToggleDeviceY: (val: boolean) => void;
   onViewModeChange: (mode: ViewMode) => void;
@@ -274,6 +280,9 @@ export function ScopeViewport(props: ScopeViewportProps) {
       useVisibleSlice,
       cursors,
       hoveredCursor,
+      theme: props.theme,
+      ch1Color: props.ch1Color,
+      ch2Color: props.ch2Color,
     });
   }, [
     isLcd,
@@ -290,6 +299,9 @@ export function ScopeViewport(props: ScopeViewportProps) {
     useVisibleSlice,
     cursors,
     hoveredCursor,
+    props.theme,
+    props.ch1Color,
+    props.ch2Color,
   ]);
 
   const localPoint = (clientX: number, clientY: number): { x: number; y: number } => {
@@ -545,6 +557,9 @@ export function ScopeViewport(props: ScopeViewportProps) {
           showCh2={showCh2}
           useVisibleSlice={useVisibleSlice}
           cursors={cursors}
+          theme={props.theme}
+          ch1Color={props.ch1Color}
+          ch2Color={props.ch2Color}
           onViewChange={props.onViewChange}
         />
       )}
@@ -661,24 +676,42 @@ export function ScopeViewport(props: ScopeViewportProps) {
           </div>
         ) : (
         <div className="ctrl-group">
-          <label className="check-label">
-            <input
-              type="checkbox"
-              checked={showCh1}
+          <div className="ch-toggle-group">
+            <label className="check-label">
+              <input
+                type="checkbox"
+                checked={showCh1}
+                disabled={isLcd}
+                onChange={(e) => props.onToggleCh1(e.target.checked)}
+              />
+              <span className="ch1-dot">CH1</span>
+            </label>
+            <ChannelColorPicker
+              channel="CH1"
+              value={props.ch1Color}
+              theme={props.theme}
               disabled={isLcd}
-              onChange={(e) => props.onToggleCh1(e.target.checked)}
+              onChange={props.onCh1ColorChange}
             />
-            <span className="ch1-dot">CH1</span>
-          </label>
-          <label className={`check-label ${!capture?.ch2 || isLcd ? "disabled" : ""}`}>
-            <input
-              type="checkbox"
-              checked={showCh2}
-              disabled={!capture?.ch2 || isLcd}
-              onChange={(e) => props.onToggleCh2(e.target.checked)}
+          </div>
+          <div className="ch-toggle-group">
+            <label className={`check-label ${!capture?.ch2 || isLcd ? "disabled" : ""}`}>
+              <input
+                type="checkbox"
+                checked={showCh2}
+                disabled={!capture?.ch2 || isLcd}
+                onChange={(e) => props.onToggleCh2(e.target.checked)}
+              />
+              <span className="ch2-dot">CH2</span>
+            </label>
+            <ChannelColorPicker
+              channel="CH2"
+              value={props.ch2Color}
+              theme={props.theme}
+              disabled={isLcd}
+              onChange={props.onCh2ColorChange}
             />
-            <span className="ch2-dot">CH2</span>
-          </label>
+          </div>
 
           <div className="sep" />
 

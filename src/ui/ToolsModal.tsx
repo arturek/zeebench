@@ -187,15 +187,7 @@ export function ToolsModal(props: ToolsModalProps) {
             )}
 
             {props.flashError && (
-              <div
-                className="notice-banner"
-                style={{
-                  borderColor: "#da3633",
-                  background: "rgba(248, 81, 73, 0.14)",
-                  color: "#ffb4ae",
-                  marginBottom: 10,
-                }}
-              >
+              <div className="notice-banner error" style={{ marginBottom: 10 }}>
                 <span>
                   <strong>Error:</strong> {props.flashError}
                 </span>
@@ -419,16 +411,7 @@ export function ToolsModal(props: ToolsModalProps) {
                 )}
 
                 {props.flsReport.errors.map((err, i) => (
-                  <div
-                    key={i}
-                    className="notice-banner"
-                    style={{
-                      borderColor: "#da3633",
-                      background: "rgba(248, 81, 73, 0.14)",
-                      color: "#ffb4ae",
-                      marginBottom: 6,
-                    }}
-                  >
+                  <div key={i} className="notice-banner error" style={{ marginBottom: 6 }}>
                     <span>
                       <strong>Refused:</strong> {err}
                     </span>
@@ -542,15 +525,7 @@ export function ToolsModal(props: ToolsModalProps) {
               )}
 
               {props.flsFlashError && (
-                <div
-                  className="notice-banner"
-                  style={{
-                    borderColor: "#da3633",
-                    background: "rgba(248, 81, 73, 0.14)",
-                    color: "#ffb4ae",
-                    marginTop: 8,
-                  }}
-                >
+                <div className="notice-banner error" style={{ marginTop: 8 }}>
                   <span>
                     <strong>Flash Error:</strong> {props.flsFlashError}
                   </span>

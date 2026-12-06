@@ -73,6 +73,9 @@ export interface ScopeRenderOptions {
   useVisibleSlice: boolean;
   cursors: CursorState;
   hoveredCursor?: HoveredCursor | null;
+  theme?: "dark" | "light";
+  ch1Color?: string | null;
+  ch2Color?: string | null;
 }
 
 export const CH1_COLOR = "#e8e800";
@@ -81,6 +84,151 @@ export const CH1_RGB: readonly [number, number, number] = [232, 232, 0];
 export const CH2_RGB: readonly [number, number, number] = [34, 211, 238];
 export const MEAS_CURSOR_COLOR = "#f472b6";
 export const DEVICE_CURSOR_COLOR = "#4ade80";
+
+export interface TraceColorPreset {
+  name: string;
+  hex: string;
+}
+
+export const TRACE_COLOR_PRESETS: readonly TraceColorPreset[] = [
+  { name: "Yellow (Classic CH1)", hex: "#e8e800" },
+  { name: "Amber", hex: "#d97706" },
+  { name: "Orange", hex: "#f97316" },
+  { name: "Red", hex: "#ef4444" },
+  { name: "Magenta", hex: "#ec4899" },
+  { name: "Violet", hex: "#a855f7" },
+  { name: "Blue", hex: "#3b82f6" },
+  { name: "Sky", hex: "#0284c7" },
+  { name: "Cyan (Classic CH2)", hex: "#22d3ee" },
+  { name: "Teal", hex: "#14b8a6" },
+  { name: "Green (CRT)", hex: "#22c55e" },
+  { name: "Lime", hex: "#84cc16" },
+];
+
+export function parseHexColor(hex: string | null | undefined): readonly [number, number, number] | null {
+  if (!hex) return null;
+  const trimmed = hex.trim();
+  const m6 = /^#([0-9a-fA-F]{6})$/.exec(trimmed);
+  if (m6) {
+    const n = Number.parseInt(m6[1]!, 16);
+    return [(n >> 16) & 0xff, (n >> 8) & 0xff, n & 0xff];
+  }
+  const m3 = /^#([0-9a-fA-F]{3})$/.exec(trimmed);
+  if (m3) {
+    const s = m3[1]!;
+    return [
+      Number.parseInt(s[0]! + s[0]!, 16),
+      Number.parseInt(s[1]! + s[1]!, 16),
+      Number.parseInt(s[2]! + s[2]!, 16),
+    ];
+  }
+  return null;
+}
+
+interface ScopePalette {
+  outerBg: string;
+  screenBg: string;
+  grid: string;
+  centerAxis: string;
+  ticks: string;
+  border: string;
+  ch1: string;
+  ch2: string;
+  ch1Rgb: readonly [number, number, number];
+  ch2Rgb: readonly [number, number, number];
+  cursor: string;
+  cursorActive: string;
+  cursorText: string;
+  cursorFill: string;
+  deviceCursor: string;
+  timeLabel: string;
+  pillBg: string;
+  pillBorder: string;
+  pillText: string;
+  zoomBorder: string;
+  zoomText: string;
+  emptyBg: string;
+  emptyBorder: string;
+  emptyTitle: string;
+  emptySub: string;
+  markerStroke: string;
+}
+
+const DARK_PALETTE: ScopePalette = {
+  outerBg: "#0a0e14",
+  screenBg: "#06090d",
+  grid: "#1c2430",
+  centerAxis: "#334155",
+  ticks: "#475569",
+  border: "#334155",
+  ch1: CH1_COLOR,
+  ch2: CH2_COLOR,
+  ch1Rgb: CH1_RGB,
+  ch2Rgb: CH2_RGB,
+  cursor: MEAS_CURSOR_COLOR,
+  cursorActive: "#fbcfe8",
+  cursorText: "#0b0f14",
+  cursorFill: "rgba(244, 114, 182, 0.09)",
+  deviceCursor: DEVICE_CURSOR_COLOR,
+  timeLabel: "#94a3b8",
+  pillBg: "rgba(15, 23, 42, 0.88)",
+  pillBorder: "rgba(244, 114, 182, 0.65)",
+  pillText: "#fbcfe8",
+  zoomBorder: "#388bfd",
+  zoomText: "#93c5fd",
+  emptyBg: "rgba(15, 23, 42, 0.92)",
+  emptyBorder: "#3b4c63",
+  emptyTitle: "#e6edf3",
+  emptySub: "#94a3b8",
+  markerStroke: "#0b0f14",
+};
+
+const LIGHT_PALETTE: ScopePalette = {
+  outerBg: "#f8fafc",
+  screenBg: "#ffffff",
+  grid: "#e2e8f0",
+  centerAxis: "#94a3b8",
+  ticks: "#94a3b8",
+  border: "#cbd5e1",
+  ch1: "#d97706",
+  ch2: "#0284c7",
+  ch1Rgb: [217, 119, 6],
+  ch2Rgb: [2, 132, 199],
+  cursor: "#db2777",
+  cursorActive: "#be185d",
+  cursorText: "#ffffff",
+  cursorFill: "rgba(219, 39, 119, 0.08)",
+  deviceCursor: "#16a34a",
+  timeLabel: "#475569",
+  pillBg: "rgba(255, 255, 255, 0.94)",
+  pillBorder: "rgba(219, 39, 119, 0.55)",
+  pillText: "#9d174d",
+  zoomBorder: "#2563eb",
+  zoomText: "#1d4ed8",
+  emptyBg: "rgba(255, 255, 255, 0.95)",
+  emptyBorder: "#cbd5e1",
+  emptyTitle: "#0f172a",
+  emptySub: "#475569",
+  markerStroke: "#ffffff",
+};
+
+export function getScopePalette(
+  theme: "dark" | "light" = "dark",
+  ch1Color?: string | null,
+  ch2Color?: string | null,
+): ScopePalette {
+  const base = theme === "light" ? LIGHT_PALETTE : DARK_PALETTE;
+  const rgb1 = parseHexColor(ch1Color);
+  const rgb2 = parseHexColor(ch2Color);
+  if (!rgb1 && !rgb2) return base;
+  return {
+    ...base,
+    ch1: rgb1 && ch1Color ? ch1Color : base.ch1,
+    ch1Rgb: rgb1 ?? base.ch1Rgb,
+    ch2: rgb2 && ch2Color ? ch2Color : base.ch2,
+    ch2Rgb: rgb2 ?? base.ch2Rgb,
+  };
+}
 
 export function computePlotRect(width: number, height: number, showScales: boolean): PlotRect {
   const left = showScales ? 64 : 16;
@@ -275,19 +423,20 @@ export function renderScopeCanvas(
   opts: ScopeRenderOptions,
 ): PlotRect {
   const { capture, scale, view, viewMode, showCh1, showCh2, showScales } = opts;
+  const pal = getScopePalette(opts.theme, opts.ch1Color, opts.ch2Color);
   const rect = computePlotRect(width, height, showScales);
 
   // Outer background
-  ctx.fillStyle = "#0a0e14";
+  ctx.fillStyle = pal.outerBg;
   ctx.fillRect(0, 0, width, height);
 
   // Plot screen background
-  ctx.fillStyle = "#06090d";
+  ctx.fillStyle = pal.screenBg;
   ctx.fillRect(rect.left, rect.top, rect.width, rect.height);
 
   // 12x8 graticule grid
   ctx.lineWidth = 1;
-  ctx.strokeStyle = "#1c2430";
+  ctx.strokeStyle = pal.grid;
   ctx.beginPath();
   for (let i = 0; i <= HORIZONTAL_DIVS; i++) {
     const x = Math.round(rect.left + (i / HORIZONTAL_DIVS) * rect.width) + 0.5;
@@ -304,7 +453,7 @@ export function renderScopeCanvas(
   // Center axes
   const midX = Math.round(rect.left + rect.width / 2) + 0.5;
   const midY = Math.round(rect.top + rect.height / 2) + 0.5;
-  ctx.strokeStyle = "#334155";
+  ctx.strokeStyle = pal.centerAxis;
   ctx.beginPath();
   ctx.moveTo(midX, rect.top);
   ctx.lineTo(midX, rect.bottom);
@@ -313,7 +462,7 @@ export function renderScopeCanvas(
   ctx.stroke();
 
   // Subtle sub-division ticks along center axes
-  ctx.strokeStyle = "#475569";
+  ctx.strokeStyle = pal.ticks;
   ctx.beginPath();
   for (let i = 1; i < HORIZONTAL_DIVS * 5; i++) {
     const x = rect.left + (i / (HORIZONTAL_DIVS * 5)) * rect.width;
@@ -357,8 +506,8 @@ export function renderScopeCanvas(
         getSlice(capture.ch2, capture, opts.useVisibleSlice),
         view,
         viewMode,
-        CH2_COLOR,
-        CH2_RGB,
+        pal.ch2,
+        pal.ch2Rgb,
       );
     }
     if (showCh1 && capture.ch1) {
@@ -368,8 +517,8 @@ export function renderScopeCanvas(
         getSlice(capture.ch1, capture, opts.useVisibleSlice),
         view,
         viewMode,
-        CH1_COLOR,
-        CH1_RGB,
+        pal.ch1,
+        pal.ch1Rgb,
       );
     }
   }
@@ -377,8 +526,8 @@ export function renderScopeCanvas(
   // Green read-only device cursors (from scopeState)
   const st = capture?.scopeState ?? null;
   if (st) {
-    ctx.strokeStyle = DEVICE_CURSOR_COLOR;
-    ctx.fillStyle = DEVICE_CURSOR_COLOR;
+    ctx.strokeStyle = pal.deviceCursor;
+    ctx.fillStyle = pal.deviceCursor;
     ctx.lineWidth = 1;
     ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
 
@@ -422,7 +571,7 @@ export function renderScopeCanvas(
     const sx2 = axisToScreen(view.x, cursors.x2);
     const x1 = rect.left + sx1 * rect.width;
     const x2 = rect.left + sx2 * rect.width;
-    ctx.fillStyle = "rgba(244, 114, 182, 0.09)";
+    ctx.fillStyle = pal.cursorFill;
     ctx.fillRect(Math.min(x1, x2), rect.top, Math.abs(x2 - x1), rect.height);
 
     for (const [which, label, sx, px, unitX] of [
@@ -431,7 +580,7 @@ export function renderScopeCanvas(
     ] as const) {
       if (sx < 0 || sx > 1) continue;
       const active = hoveredCursor?.xWhich === which;
-      ctx.strokeStyle = active ? "#fbcfe8" : MEAS_CURSOR_COLOR;
+      ctx.strokeStyle = active ? pal.cursorActive : pal.cursor;
       ctx.lineWidth = active ? 2 : 1.25;
       ctx.setLineDash(active ? [] : [6, 4]);
       const snappedX = Math.round(px) + 0.5;
@@ -446,11 +595,11 @@ export function renderScopeCanvas(
       const tag = `${label} ${formatTime(unitX * totalTimeS)}`;
       const tw = ctx.measureText(tag).width + 8;
       const hx = Math.max(rect.left + 2, Math.min(rect.right - tw - 2, px - tw / 2));
-      ctx.fillStyle = active ? "#f472b6" : "rgba(244, 114, 182, 0.85)";
+      ctx.fillStyle = active ? pal.cursorActive : pal.cursor;
       ctx.beginPath();
       ctx.roundRect(hx, rect.top + 2, tw, 15, 3);
       ctx.fill();
-      ctx.fillStyle = "#0b0f14";
+      ctx.fillStyle = pal.cursorText;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(tag, hx + tw / 2, rect.top + 10);
@@ -471,15 +620,15 @@ export function renderScopeCanvas(
           if (sy < 0 || sy > 1) return;
           const py = rect.top + sy * rect.height;
           ctx.fillStyle = fill;
-          ctx.strokeStyle = "#0b0f14";
+          ctx.strokeStyle = pal.markerStroke;
           ctx.lineWidth = 1.5;
           ctx.beginPath();
           ctx.arc(px, py, 4, 0, Math.PI * 2);
           ctx.fill();
           ctx.stroke();
         };
-        drawMarker(capture.ch2, showCh2, scale.vPerDivCh2, scale.vOffCh2, CH2_COLOR);
-        drawMarker(capture.ch1, showCh1, scale.vPerDivCh1, scale.vOffCh1, CH1_COLOR);
+        drawMarker(capture.ch2, showCh2, scale.vPerDivCh2, scale.vOffCh2, pal.ch2);
+        drawMarker(capture.ch1, showCh1, scale.vPerDivCh1, scale.vOffCh1, pal.ch1);
       }
     }
   }
@@ -489,7 +638,7 @@ export function renderScopeCanvas(
     const sy2 = axisToScreen(view.y, cursors.y2);
     const y1 = rect.top + sy1 * rect.height;
     const y2 = rect.top + sy2 * rect.height;
-    ctx.fillStyle = "rgba(244, 114, 182, 0.09)";
+    ctx.fillStyle = pal.cursorFill;
     ctx.fillRect(rect.left, Math.min(y1, y2), rect.width, Math.abs(y2 - y1));
 
     for (const [which, label, sy, py, unitY] of [
@@ -498,7 +647,7 @@ export function renderScopeCanvas(
     ] as const) {
       if (sy < 0 || sy > 1) continue;
       const active = hoveredCursor?.yWhich === which;
-      ctx.strokeStyle = active ? "#fbcfe8" : MEAS_CURSOR_COLOR;
+      ctx.strokeStyle = active ? pal.cursorActive : pal.cursor;
       ctx.lineWidth = active ? 2 : 1.25;
       ctx.setLineDash(active ? [] : [6, 4]);
       const snappedY = Math.round(py) + 0.5;
@@ -514,11 +663,11 @@ export function renderScopeCanvas(
       const tag = `${label} ${formatVolts(v1)}`;
       const tw = ctx.measureText(tag).width + 8;
       const hy = Math.max(rect.top + 2, Math.min(rect.bottom - 17, py - 7.5));
-      ctx.fillStyle = active ? "#f472b6" : "rgba(244, 114, 182, 0.85)";
+      ctx.fillStyle = active ? pal.cursorActive : pal.cursor;
       ctx.beginPath();
       ctx.roundRect(rect.left + 2, hy, tw, 15, 3);
       ctx.fill();
-      ctx.fillStyle = "#0b0f14";
+      ctx.fillStyle = pal.cursorText;
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
       ctx.fillText(tag, rect.left + 6, hy + 8);
@@ -528,7 +677,7 @@ export function renderScopeCanvas(
   ctx.restore();
 
   // Plot border
-  ctx.strokeStyle = "#334155";
+  ctx.strokeStyle = pal.border;
   ctx.lineWidth = 1;
   ctx.strokeRect(rect.left + 0.5, rect.top + 0.5, rect.width - 1, rect.height - 1);
 
@@ -541,7 +690,7 @@ export function renderScopeCanvas(
       const sy = axisToScreen(view.y, unitY);
       if (sy >= 0 && sy <= 1) {
         const ty = rect.top + sy * rect.height;
-        ctx.fillStyle = st.triggerSource === "CH2" ? CH2_COLOR : CH1_COLOR;
+        ctx.fillStyle = st.triggerSource === "CH2" ? pal.ch2 : pal.ch1;
         ctx.beginPath();
         ctx.moveTo(rect.right, ty);
         ctx.lineTo(rect.right + 8, ty - 4);
@@ -559,7 +708,7 @@ export function renderScopeCanvas(
 
     // CH1 Voltage labels (left)
     if (showCh1) {
-      ctx.fillStyle = CH1_COLOR;
+      ctx.fillStyle = pal.ch1;
       ctx.textAlign = "right";
       for (let j = 0; j <= VERTICAL_DIVS; j += 2) {
         const sy = j / VERTICAL_DIVS;
@@ -571,7 +720,7 @@ export function renderScopeCanvas(
 
     // CH2 Voltage labels (right)
     if (showCh2 && capture?.ch2) {
-      ctx.fillStyle = CH2_COLOR;
+      ctx.fillStyle = pal.ch2;
       ctx.textAlign = "left";
       for (let j = 0; j <= VERTICAL_DIVS; j += 2) {
         const sy = j / VERTICAL_DIVS;
@@ -582,7 +731,7 @@ export function renderScopeCanvas(
     }
 
     // Time labels (bottom)
-    ctx.fillStyle = "#94a3b8";
+    ctx.fillStyle = pal.timeLabel;
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
     const totalTimeS = (scale.tPerDivMs / 1000) * HORIZONTAL_DIVS;
@@ -603,14 +752,14 @@ export function renderScopeCanvas(
     const tw = ctx.measureText(label).width;
     const bx = rect.right - tw - 18;
     const by = rect.top + 8;
-    ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
-    ctx.strokeStyle = "#388bfd";
+    ctx.fillStyle = pal.pillBg;
+    ctx.strokeStyle = pal.zoomBorder;
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.roundRect(bx, by, tw + 12, 20, 4);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = "#93c5fd";
+    ctx.fillStyle = pal.zoomText;
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
     ctx.fillText(label, bx + 6, by + 10);
@@ -668,13 +817,13 @@ export function renderScopeCanvas(
     const bh = lines.length * 16 + 8;
     const bx = rect.right - bw - 8;
     const by = rect.bottom - bh - 8;
-    ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
-    ctx.strokeStyle = "rgba(244, 114, 182, 0.65)";
+    ctx.fillStyle = pal.pillBg;
+    ctx.strokeStyle = pal.pillBorder;
     ctx.beginPath();
     ctx.roundRect(bx, by, bw, bh, 4);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = "#fbcfe8";
+    ctx.fillStyle = pal.pillText;
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
     lines.forEach((l, idx) => {
@@ -696,8 +845,8 @@ export function renderScopeCanvas(
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
 
-    ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
-    ctx.strokeStyle = "#3b4c63";
+    ctx.fillStyle = pal.emptyBg;
+    ctx.strokeStyle = pal.emptyBorder;
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.roundRect(cx - cardW / 2, cy - cardH / 2, cardW, cardH, 8);
@@ -706,11 +855,11 @@ export function renderScopeCanvas(
 
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillStyle = "#e6edf3";
+    ctx.fillStyle = pal.emptyTitle;
     ctx.font = "600 14px system-ui, -apple-system, Segoe UI, sans-serif";
     ctx.fillText(title, cx, cy - 10, cardW - 20);
 
-    ctx.fillStyle = "#94a3b8";
+    ctx.fillStyle = pal.emptySub;
     ctx.font = "12px system-ui, -apple-system, Segoe UI, sans-serif";
     ctx.fillText(sub, cx, cy + 12, cardW - 20);
   }

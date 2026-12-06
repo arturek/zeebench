@@ -12,9 +12,7 @@ import {
   type PlotView,
 } from "../plot/decimate.ts";
 import {
-  CH1_COLOR,
-  CH2_COLOR,
-  MEAS_CURSOR_COLOR,
+  getScopePalette,
   type CursorState,
 } from "../plot/scope-canvas.ts";
 
@@ -25,6 +23,9 @@ export interface ZoomMinimapProps {
   showCh2: boolean;
   useVisibleSlice: boolean;
   cursors: CursorState;
+  theme: "dark" | "light";
+  ch1Color?: string | null;
+  ch2Color?: string | null;
   onViewChange: (next: PlotView) => void;
 }
 
@@ -106,6 +107,9 @@ export function ZoomMinimap({
   showCh2,
   useVisibleSlice,
   cursors,
+  theme,
+  ch1Color,
+  ch2Color,
   onViewChange,
 }: ZoomMinimapProps) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -145,10 +149,12 @@ export function ZoomMinimap({
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
+    const pal = getScopePalette(theme, ch1Color, ch2Color);
+
     // Background + center line
-    ctx.fillStyle = "#06090d";
+    ctx.fillStyle = pal.screenBg;
     ctx.fillRect(0, 0, width, height);
-    ctx.strokeStyle = "#1e2733";
+    ctx.strokeStyle = pal.grid;
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(0, Math.round(height / 2) + 0.5);
@@ -157,15 +163,15 @@ export function ZoomMinimap({
 
     // Full capture traces
     if (showCh2 && capture.ch2) {
-      drawMiniTrace(ctx, width, height, getSlice(capture.ch2, capture, useVisibleSlice), CH2_COLOR);
+      drawMiniTrace(ctx, width, height, getSlice(capture.ch2, capture, useVisibleSlice), pal.ch2);
     }
     if (showCh1 && capture.ch1) {
-      drawMiniTrace(ctx, width, height, getSlice(capture.ch1, capture, useVisibleSlice), CH1_COLOR);
+      drawMiniTrace(ctx, width, height, getSlice(capture.ch1, capture, useVisibleSlice), pal.ch1);
     }
 
     // Pink measurement cursor markers in full overview
     if (cursors.xEnabled) {
-      ctx.strokeStyle = MEAS_CURSOR_COLOR;
+      ctx.strokeStyle = pal.cursor;
       ctx.lineWidth = 1;
       for (const cx of [cursors.x1, cursors.x2]) {
         const px = Math.round(cx * width) + 0.5;
@@ -185,7 +191,7 @@ export function ZoomMinimap({
     const boxH = Math.max(4, vy1 - vy0);
 
     // Dim everything outside the visible viewport box
-    ctx.fillStyle = "rgba(6, 9, 13, 0.68)";
+    ctx.fillStyle = theme === "light" ? "rgba(15, 23, 42, 0.22)" : "rgba(6, 9, 13, 0.68)";
     ctx.fillRect(0, 0, vx0, height);
     ctx.fillRect(vx0 + boxW, 0, Math.max(0, width - (vx0 + boxW)), height);
     ctx.fillRect(vx0, 0, boxW, vy0);
@@ -194,10 +200,10 @@ export function ZoomMinimap({
     // Highlight box border + subtle fill
     ctx.fillStyle = "rgba(56, 139, 253, 0.14)";
     ctx.fillRect(vx0, vy0, boxW, boxH);
-    ctx.strokeStyle = "#388bfd";
+    ctx.strokeStyle = pal.zoomBorder;
     ctx.lineWidth = 1.5;
     ctx.strokeRect(vx0 + 0.75, vy0 + 0.75, Math.max(2, boxW - 1.5), Math.max(2, boxH - 1.5));
-  }, [width, height, capture, view, showCh1, showCh2, useVisibleSlice, cursors]);
+  }, [width, height, capture, view, showCh1, showCh2, useVisibleSlice, cursors, theme, ch1Color, ch2Color]);
 
   const jumpToPoint = (px: number, py: number, baseView: PlotView): PlotView => {
     const ux = Math.max(0, Math.min(1, px / Math.max(1, width)));

@@ -36,6 +36,7 @@ import {
   saveCaptureToDb,
   saveSettings,
   type AppSettings,
+  type ThemeMode,
 } from "./storage/db.ts";
 import { Ch340WebUsbTransport, isWebUsbSupported } from "./transport/ch340.ts";
 import {
@@ -103,6 +104,45 @@ export function App() {
   const [statusText, setStatusText] = useState("Ready");
   const [showWinUsbHelp, setShowWinUsbHelp] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
+  const [systemLight, setSystemLight] = useState<boolean>(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(prefers-color-scheme: light)").matches
+      : false,
+  );
+
+  const themeMode: ThemeMode = settings.themeMode ?? "dark";
+  const effectiveTheme: "dark" | "light" =
+    themeMode === "auto" ? (systemLight ? "light" : "dark") : themeMode;
+  const ch1Color = settings.ch1Color ?? null;
+  const ch2Color = settings.ch2Color ?? null;
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(prefers-color-scheme: light)");
+    const onChange = (e: MediaQueryListEvent): void => setSystemLight(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = effectiveTheme;
+  }, [effectiveTheme]);
+
+  useEffect(() => {
+    const root = document.documentElement.style;
+    if (ch1Color) root.setProperty("--ch1", ch1Color);
+    else root.removeProperty("--ch1");
+    if (ch2Color) root.setProperty("--ch2", ch2Color);
+    else root.removeProperty("--ch2");
+  }, [ch1Color, ch2Color]);
+
+  const handleCycleTheme = useCallback(() => {
+    setSettings((s) => {
+      const cur = s.themeMode ?? "dark";
+      const next: ThemeMode = cur === "dark" ? "light" : cur === "light" ? "auto" : "dark";
+      return { ...s, themeMode: next };
+    });
+  }, []);
 
   // Tools modal state (Flash Backup + Experimental Firmware Flasher + Demo Traces)
   const [toolsTab, setToolsTab] = useState<ToolsTab | null>(null);
@@ -683,6 +723,9 @@ export function App() {
       showDeviceY,
       useVisibleSlice: settings.useVisibleSlice,
       cursors,
+      theme: effectiveTheme,
+      ch1Color,
+      ch2Color,
     });
   };
 
@@ -899,6 +942,7 @@ export function App() {
         currentBaud={currentBaud}
         targetBaud={settings.targetBaud}
         autoBaudOnConnect={settings.autoBaudOnConnect ?? true}
+        themeMode={themeMode}
         deviceVariant={settings.deviceVariant}
         pollMode={pollMode}
         liveFps={liveFps}
@@ -908,6 +952,7 @@ export function App() {
         onToggleAutoBaud={(autoBaudOnConnect) =>
           setSettings((s) => ({ ...s, autoBaudOnConnect }))
         }
+        onCycleTheme={handleCycleTheme}
         onVariantChange={(deviceVariant) => setSettings((s) => ({ ...s, deviceVariant }))}
         onConnect={() => void handleConnect()}
         onReconnect={() => void handleReconnect()}
@@ -937,6 +982,9 @@ export function App() {
           showDeviceX={showDeviceX}
           showDeviceY={showDeviceY}
           useVisibleSlice={settings.useVisibleSlice}
+          theme={effectiveTheme}
+          ch1Color={ch1Color}
+          ch2Color={ch2Color}
           cursors={cursors}
           rxBytes={rxBytes}
           statusText={statusText}
@@ -946,6 +994,8 @@ export function App() {
           onCursorsChange={setCursors}
           onToggleCh1={setShowCh1}
           onToggleCh2={setShowCh2}
+          onCh1ColorChange={(next) => setSettings((s) => ({ ...s, ch1Color: next }))}
+          onCh2ColorChange={(next) => setSettings((s) => ({ ...s, ch2Color: next }))}
           onToggleDeviceX={setShowDeviceX}
           onToggleDeviceY={setShowDeviceY}
           onViewModeChange={(viewMode) => setSettings((s) => ({ ...s, viewMode }))}
