@@ -224,4 +224,53 @@ describe("ZeeTweakLink", () => {
     expect(res.crcRetries).toBe(1);
     link.dispose();
   });
+
+  it("syncAndUpgradeBaud detects 115200 on fresh boot and upgrades to 2M, or stays at 2M if already set", async () => {
+    const transport = new MockTransport();
+    let scopeBaud = 115200;
+
+    transport.onHostFrame = (frame) => {
+      if (transport.baudRate !== scopeBaud) return;
+      if (frame.type === FRAME_HELLO) {
+        const p = new Uint8Array(9);
+        const dv = new DataView(p.buffer);
+        dv.setUint8(0, 1);
+        dv.setUint32(5, CAP_FLASH, true);
+        queueMicrotask(() => transport.emitRx(packFrame(FRAME_INFO, frame.seq, p)));
+      } else if (frame.type === FRAME_SET_BAUD) {
+        const target = new DataView(frame.payload.buffer, frame.payload.byteOffset).getUint32(
+          0,
+          true,
+        );
+        queueMicrotask(() => {
+          transport.emitRx(packFrame(FRAME_BAUD_STATUS, frame.seq, new Uint8Array([FRAME_OK])));
+          scopeBaud = target;
+        });
+      }
+    };
+
+    const link = new ZeeTweakLink(transport);
+    // Fresh boot at 115200 -> upgrades to 2M
+    const first = await link.syncAndUpgradeBaud(2000000, undefined, 40);
+    expect(first.detected).toBe(true);
+    expect(first.baud).toBe(2000000);
+    expect(first.info?.supportsFlashBackup).toBe(true);
+
+    // Simulate page reload: host reopens at 115200 while scope is still at 2M
+    transport.baudRate = 115200;
+    const second = await link.syncAndUpgradeBaud(2000000, undefined, 40);
+    expect(second.detected).toBe(true);
+    expect(second.baud).toBe(2000000);
+    link.dispose();
+  });
+
+  it("syncAndUpgradeBaud falls back to 115200 for stock firmware (no HELLO reply)", async () => {
+    const transport = new MockTransport();
+    const link = new ZeeTweakLink(transport);
+    const res = await link.syncAndUpgradeBaud(2000000, undefined, 15);
+    expect(res.detected).toBe(false);
+    expect(res.baud).toBe(115200);
+    expect(transport.baudRate).toBe(115200);
+    link.dispose();
+  });
 });

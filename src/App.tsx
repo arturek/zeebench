@@ -301,13 +301,42 @@ export function App() {
       setConnected(true);
       setDeviceLabel(transport.deviceLabel);
       setCurrentBaud(transport.baudRate);
-      setStatusText(`Connected (${transport.deviceLabel})`);
+      setStatusText("Auto-detecting scope baud...");
 
       const dt = (performance.now() - t0).toFixed(1);
       appendLog(
         `WebUSB connected in ${dt} ms! ${transport.deviceLabel}, chipVer=[${transport.chipVersion}], reg 0x1312=0x${divisor.val.toString(16).padStart(4, "0")}`,
         "ok",
       );
+
+      if ((settingsRef.current.autoBaudOnConnect ?? true) === false) {
+        setStatusText(`Connected (${transport.deviceLabel}) @ ${transport.baudRate}`);
+        return;
+      }
+
+      // Auto-detect current scope baud and upgrade to preferred targetBaud on ZeeTweak 5.x
+      const target = settingsRef.current.targetBaud;
+      const sync = await link.syncAndUpgradeBaud(target, (rate) => {
+        setCurrentBaud(rate);
+        setStatusText(`Auto-baud probing ${rate >= 1_000_000 ? `${rate / 1_000_000}M` : rate}...`);
+      });
+      setCurrentBaud(sync.baud);
+      if (sync.detected && sync.info) {
+        setSupportsFlashBackup(sync.info.supportsFlashBackup);
+        const baudStr = sync.baud >= 1_000_000 ? `${sync.baud / 1_000_000}M` : `${sync.baud}`;
+        setStatusText(`Ready · ZeeTweak v${sync.info.version} @ ${baudStr}`);
+        appendLog(
+          `Auto-baud ready at ${baudStr} baud (proto v${sync.info.version}, caps=0x${sync.info.caps.toString(16)}, flash backup: ${sync.info.supportsFlashBackup ? "YES" : "no"}).`,
+          "ok",
+        );
+      } else {
+        setSupportsFlashBackup(null);
+        setStatusText(`Connected @ 115200 (passive / stock mode)`);
+        appendLog(
+          "No ZeeTweak 5.x HELLO reply — staying at 115200 baud for stock/Gallery passive capture.",
+          "info",
+        );
+      }
     },
     [appendLog, handlePassivePayload],
   );
@@ -858,12 +887,16 @@ export function App() {
         deviceLabel={deviceLabel}
         currentBaud={currentBaud}
         targetBaud={settings.targetBaud}
+        autoBaudOnConnect={settings.autoBaudOnConnect ?? true}
         deviceVariant={settings.deviceVariant}
         pollMode={pollMode}
         liveFps={liveFps}
         hasLivePreview={livePreview !== null}
         showWinUsbHelp={showWinUsbHelp}
         onTargetBaudChange={(targetBaud) => setSettings((s) => ({ ...s, targetBaud }))}
+        onToggleAutoBaud={(autoBaudOnConnect) =>
+          setSettings((s) => ({ ...s, autoBaudOnConnect }))
+        }
         onVariantChange={(deviceVariant) => setSettings((s) => ({ ...s, deviceVariant }))}
         onConnect={() => void handleConnect()}
         onReconnect={() => void handleReconnect()}

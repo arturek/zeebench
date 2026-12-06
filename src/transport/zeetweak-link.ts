@@ -360,19 +360,61 @@ export class ZeeTweakLink {
   async autoDetectBaud(
     rates: readonly number[] = AUTO_BAUD_PROBE_ORDER,
     onProbe?: (rate: number) => void,
+    probeTimeoutMs = 220,
   ): Promise<{ baud: number; info: ScopeInfo }> {
     for (const rate of rates) {
       onProbe?.(rate);
       await this.transport.setBaud(rate);
-      await sleep(30);
+      await sleep(25);
       try {
-        const info = await this.hello(1, 250);
+        const info = await this.hello(1, probeTimeoutMs);
         return { baud: rate, info };
       } catch {
         // Try next rate
       }
     }
     throw new Error("No HELLO reply at any tested baud rate (is the scope on ZeeTweak 5.x?)");
+  }
+
+  /**
+   * Auto-detect the scope's current baud rate on connect and upgrade in-place
+   * to `preferredBaud` if ZeeTweak 5.x is detected. Falls back cleanly to
+   * 115200 baud for stock firmware (passive capture mode).
+   */
+  async syncAndUpgradeBaud(
+    preferredBaud: number,
+    onProbe?: (rate: number) => void,
+    probeTimeoutMs = 200,
+  ): Promise<{ detected: boolean; baud: number; info: ScopeInfo | null }> {
+    // Check boot default (115200) and preferred baud first for fastest connect
+    const probeOrder: number[] = [];
+    for (const r of [115200, preferredBaud, ...AUTO_BAUD_PROBE_ORDER]) {
+      if (!probeOrder.includes(r)) probeOrder.push(r);
+    }
+
+    let found: { baud: number; info: ScopeInfo } | null = null;
+    try {
+      found = await this.autoDetectBaud(probeOrder, onProbe, probeTimeoutMs);
+    } catch {
+      // Stock firmware or disconnected protocol: restore 115200 for passive capture
+      await this.transport.setBaud(115200);
+      return { detected: false, baud: 115200, info: null };
+    }
+
+    if (found.baud === preferredBaud) {
+      return { detected: true, baud: found.baud, info: found.info };
+    }
+
+    try {
+      const res = await this.negotiateBaud(preferredBaud);
+      return {
+        detected: true,
+        baud: res.baud,
+        info: res.info ?? found.info,
+      };
+    } catch {
+      return { detected: true, baud: this.transport.baudRate, info: found.info };
+    }
   }
 
   async fetchContainer(

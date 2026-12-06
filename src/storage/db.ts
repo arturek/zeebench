@@ -17,6 +17,7 @@ const SETTINGS_KEY = "zeebench:settings:v1";
 export interface AppSettings {
   initialBaud: number;
   targetBaud: number;
+  autoBaudOnConnect: boolean;
   deviceVariant: DeviceVariant;
   viewMode: ViewMode;
   showScales: boolean;
@@ -28,6 +29,7 @@ export interface AppSettings {
 export const DEFAULT_SETTINGS: AppSettings = {
   initialBaud: 115200,
   targetBaud: 2000000,
+  autoBaudOnConnect: true,
   deviceVariant: "dso3d12",
   viewMode: "line",
   showScales: true,

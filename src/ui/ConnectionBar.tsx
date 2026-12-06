@@ -13,12 +13,14 @@ export interface ConnectionBarProps {
   deviceLabel: string;
   currentBaud: number;
   targetBaud: number;
+  autoBaudOnConnect: boolean;
   deviceVariant: DeviceVariant;
   pollMode: PollMode;
   liveFps: number | null;
   hasLivePreview: boolean;
   showWinUsbHelp: boolean;
   onTargetBaudChange: (baud: number) => void;
+  onToggleAutoBaud: (enabled: boolean) => void;
   onVariantChange: (variant: DeviceVariant) => void;
   onConnect: () => void;
   onReconnect: () => void;
@@ -68,8 +70,8 @@ export function ConnectionBar(props: ConnectionBarProps) {
           <span className={`badge ${connected ? "ok" : ""}`}>
             {connected ? `Connected · ${deviceLabel}` : "Disconnected"}
           </span>
-          <span className={`badge ${connected ? "ok" : ""}`}>
-            Baud: {connected ? fmtBaud(currentBaud) : "—"}
+          <span className={`badge ${connected ? (currentBaud >= 1_000_000 ? "ok" : "warn") : ""}`}>
+            Active: {connected ? fmtBaud(currentBaud) : "—"}
           </span>
           {pollMode && (
             <span className="badge live">
@@ -105,16 +107,28 @@ export function ConnectionBar(props: ConnectionBarProps) {
           <div className="sep" />
 
           <select
-            aria-label="Target baud rate"
+            aria-label="Preferred baud rate"
+            title="Preferred baud rate (auto-negotiated on connect for ZeeTweak 5.x)"
             value={targetBaud}
             onChange={(e) => props.onTargetBaudChange(Number(e.target.value))}
           >
             {SUPPORTED_BAUD_RATES.map((rate) => (
               <option key={rate} value={rate}>
-                {fmtBaud(rate)} baud
+                Target: {fmtBaud(rate)}
               </option>
             ))}
           </select>
+          <label
+            className="check-label"
+            title="Automatically detect scope baud and upgrade to Target baud on connect (disable for silent 115200 stock/passive mode)"
+          >
+            <input
+              type="checkbox"
+              checked={props.autoBaudOnConnect}
+              onChange={(e) => props.onToggleAutoBaud(e.target.checked)}
+            />
+            Auto-baud
+          </label>
           <button disabled={!canCmd} onClick={props.onSwitchBaud}>
             Switch Baud
           </button>
