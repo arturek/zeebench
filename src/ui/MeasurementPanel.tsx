@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { computeCursorGatedMeasurements } from "../dsp/gated.ts";
 import {
   MATH_FILTERS,
@@ -111,6 +111,27 @@ export function MeasurementPanel({
   onCursorsChange,
 }: MeasurementPanelProps) {
   const [copiedTag, setCopiedTag] = useState<string | null>(null);
+  const enabledMathCount = mathChannels.filter((m) => m.enabled).length;
+  const anyMathEnabled = enabledMathCount > 0;
+  const [mathOpen, setMathOpen] = useState<boolean>(() => anyMathEnabled);
+  const [protocolOpen, setProtocolOpen] = useState<boolean>(() => protocolConfig.enabled);
+
+  const prevMathEnabledRef = useRef(anyMathEnabled);
+  useEffect(() => {
+    if (anyMathEnabled && !prevMathEnabledRef.current) {
+      setMathOpen(true);
+    }
+    prevMathEnabledRef.current = anyMathEnabled;
+  }, [anyMathEnabled]);
+
+  const prevProtocolEnabledRef = useRef(protocolConfig.enabled);
+  useEffect(() => {
+    if (protocolConfig.enabled && !prevProtocolEnabledRef.current) {
+      setProtocolOpen(true);
+    }
+    prevProtocolEnabledRef.current = protocolConfig.enabled;
+  }, [protocolConfig.enabled]);
+
   const copyTextWithFeedback = (text: string, tag: string): void => {
     if (!text) return;
     void navigator.clipboard?.writeText(text).then(() => {
@@ -391,22 +412,39 @@ export function MeasurementPanel({
 
       {/* Software Math Channels */}
       {!isXy && (
-      <section className="panel-section">
+      <section className={`panel-section ${mathOpen ? "" : "collapsed"}`}>
         <h3>
-          <span className="math-dot">
-            {mathChannels.length > 1 ? `Math Channels (${mathChannels.length})` : "Math Channel"}
-          </span>
           <button
             type="button"
-            className="math-add-btn"
-            disabled={mathChannels.length >= MAX_MATH_CHANNELS}
-            title={`Add another math waveform (up to ${MAX_MATH_CHANNELS})`}
-            onClick={onAddMathChannel}
+            className="panel-toggle-btn"
+            aria-expanded={mathOpen}
+            title={mathOpen ? "Collapse Math panel" : "Expand Math panel"}
+            onClick={() => setMathOpen((v) => !v)}
           >
-            + Add
+            <span className="panel-chevron" aria-hidden="true">
+              {mathOpen ? "▾" : "▸"}
+            </span>
+            <span className="math-dot">
+              {mathChannels.length > 1 ? `Math Channels (${mathChannels.length})` : "Math Channel"}
+            </span>
+            {!mathOpen && enabledMathCount > 0 && (
+              <span className="panel-collapsed-badge">{enabledMathCount} on</span>
+            )}
           </button>
+          {mathOpen && (
+            <button
+              type="button"
+              className="math-add-btn"
+              disabled={mathChannels.length >= MAX_MATH_CHANNELS}
+              title={`Add another math waveform (up to ${MAX_MATH_CHANNELS})`}
+              onClick={onAddMathChannel}
+            >
+              + Add
+            </button>
+          )}
         </h3>
 
+        {mathOpen && (
         <div className="math-list">
           {mathChannels.map((mc, idx) => {
             const trace = traceById.get(mc.id) ?? null;
@@ -654,26 +692,48 @@ export function MeasurementPanel({
             );
           })}
         </div>
+        )}
       </section>
       )}
 
       {/* Protocol Decoder (UART / I²C / SPI / PWM — works on raw & Gallery captures) */}
       {!isXy && (
-        <section className="panel-section">
+        <section className={`panel-section ${protocolOpen ? "" : "collapsed"}`}>
           <h3>
-            <span className="ch2-dot">Protocol Decoder</span>
+            <button
+              type="button"
+              className="panel-toggle-btn"
+              aria-expanded={protocolOpen}
+              title={protocolOpen ? "Collapse Protocol Decoder panel" : "Expand Protocol Decoder panel"}
+              onClick={() => setProtocolOpen((v) => !v)}
+            >
+              <span className="panel-chevron" aria-hidden="true">
+                {protocolOpen ? "▾" : "▸"}
+              </span>
+              <span className="ch2-dot">Protocol Decoder</span>
+              {!protocolOpen && protocolConfig.enabled && (
+                <span className="panel-collapsed-badge">
+                  {protocolConfig.protocol.toUpperCase()}
+                  {protocolResult ? ` · ${protocolResult.items.length}` : ""}
+                </span>
+              )}
+            </button>
             <label className="check-label" style={{ textTransform: "none", letterSpacing: 0 }}>
               <input
                 type="checkbox"
                 checked={protocolConfig.enabled}
-                onChange={(e) =>
-                  onProtocolConfigChange({ ...protocolConfig, enabled: e.target.checked })
-                }
+                onChange={(e) => {
+                  const enabled = e.target.checked;
+                  if (enabled) setProtocolOpen(true);
+                  onProtocolConfigChange({ ...protocolConfig, enabled });
+                }}
               />
               On
             </label>
           </h3>
 
+          {protocolOpen && (
+          <>
           <div className="math-grid">
             <span>Proto</span>
             <select
@@ -1040,6 +1100,8 @@ export function MeasurementPanel({
                 </>
               )}
             </div>
+          )}
+          </>
           )}
         </section>
       )}
