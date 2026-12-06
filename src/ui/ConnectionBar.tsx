@@ -430,21 +430,68 @@ export function ConnectionBar(props: ConnectionBarProps) {
                 DSO3D12 while keeping the COM port usable with other tools). Prefer Zadig/WinUSB
                 instead? Switch transport to <strong>WebUSB</strong>.
               </span>
+            ) : hostPlatform === "macos" ? (
+              <span>
+                <strong>macOS Web Serial setup:</strong> Works directly with the built-in CH340
+                driver (<code>cu.usbserial*</code>). (macOS&apos;s built-in{" "}
+                <code>AppleUSBCHCOM</code> driver locks the USB interface, so Web Serial is
+                recommended over WebUSB on macOS.)
+              </span>
             ) : (
               <span>
-                <strong>Web Serial setup ({hostPlatform === "macos" ? "macOS" : "Linux/Desktop"}):</strong>{" "}
-                Works directly with the standard CH340 serial port (<code>cu.usbserial*</code> /{" "}
-                <code>/dev/ttyUSB*</code>) with no Zadig/WinUSB needed. On Linux, ensure your user
-                is in the <code>dialout</code> (or <code>uucp</code>) group.
+                <strong>Linux Web Serial setup:</strong> Works with the standard kernel{" "}
+                <code>ch341</code> serial driver (<code>/dev/ttyUSB*</code>); ensure your user is in
+                the <code>dialout</code> (or <code>uucp</code>) group. If opening/switching baud
+                still powers off the DSO3D12, you can optionally switch to <strong>WebUSB</strong>{" "}
+                after unbinding <code>ch341</code> (see{" "}
+                <a
+                  href="https://github.com/arturek/zeebench#platform-setup"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  README Platform Setup
+                </a>
+                ).
               </span>
             )
           ) : (
             <span>
-              <strong>WebUSB setup{hostPlatform === "windows" ? " (Windows)" : ""}:</strong>{" "}
+              <strong>
+                WebUSB setup
+                {hostPlatform === "windows"
+                  ? " (Windows)"
+                  : hostPlatform === "linux"
+                    ? " (Linux — optional)"
+                    : hostPlatform === "macos"
+                      ? " (macOS)"
+                      : ""}
+                :
+              </strong>{" "}
               {hostPlatform === "android" ? (
                 <>
                   Connect your CH340 scope via USB-OTG in Chrome for Android — no driver install
                   required.
+                </>
+              ) : hostPlatform === "linux" ? (
+                <>
+                  The Linux kernel <code>ch341</code> driver locks the CH340 interface by default.
+                  To use direct WebUSB (avoids DTR/RTS power-off and switches baud in-place), unload
+                  it temporarily with <code>sudo rmmod ch341</code> (with USB device access via udev{" "}
+                  <code>TAG+=&quot;uaccess&quot;</code>) or add the optional udev unbind rule in{" "}
+                  <a
+                    href="https://github.com/arturek/zeebench#linux"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    README → Linux
+                  </a>
+                  . Otherwise switch back to <strong>Web Serial</strong>.
+                </>
+              ) : hostPlatform === "macos" ? (
+                <>
+                  macOS&apos;s built-in <code>AppleUSBCHCOM</code> driver claims CH340 devices and
+                  blocks WebUSB <code>claimInterface()</code>. Switch to <strong>Web Serial</strong>{" "}
+                  for macOS.
                 </>
               ) : (
                 <>

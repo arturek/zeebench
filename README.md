@@ -21,18 +21,20 @@ Browser-based **Web Serial / WebUSB** oscilloscope workbench for **Zeeweii** han
 - **Live USB capture:** Chrome / Edge over `https://` or `http://127.0.0.1` via **Web Serial** (desktop Windows, macOS, Linux) or **WebUSB** (desktop & Android USB-OTG).
 - **Offline viewing & export:** All modern browsers (Chrome, Edge, Firefox, Safari).
 
-## Windows Setup (CH340 Driver Options)
+## Platform Setup
+
+### Windows
 
 On Windows, opening a CH340 COM port normally pulses DTR/RTS, which triggers the DSO3D12's power/reset circuit. Choose whichever setup fits your workflow:
 
-### Option A — Web Serial (Default on Desktop, Keeps COM Port)
+#### Option A — Web Serial (Default on Desktop, Keeps COM Port)
 
 1. Install the latest official WCH **CH341SER** driver (https://www.wch-ic.com/downloads/CH341SER_ZIP.html).
 2. Open **Device Manager → Ports (COM & LPT) → USB-SERIAL CH340 → Properties**.
 3. Go to **Port Settings → Advanced** and check **Disable ModemHandShake**.
 4. Click **OK** (replug or reboot if prompted), then connect in `zeebench` with **Web Serial**.
 
-### Option B — Direct WebUSB (Zadig WinUSB, In-Place Baud Switching)
+#### Option B — Direct WebUSB (Optional, Zadig WinUSB, In-Place Baud Switching)
 
 1. Download and open **Zadig** (https://zadig.akeo.ie/).
 2. Enable **Options → List All Devices**.
@@ -41,6 +43,44 @@ On Windows, opening a CH340 COM port normally pulses DTR/RTS, which triggers the
 5. Switch the transport selector in `zeebench` to **WebUSB**.
 
 *(To revert back to a COM port later: Device Manager → Ports/USB devices → Update driver → Browse my computer → Let me pick → `USB-SERIAL CH340`.)*
+
+### Linux
+
+#### Option A — Web Serial (Default)
+
+Works directly with the kernel `ch341` driver (`/dev/ttyUSB*`). Make sure your user has serial port permissions:
+
+```bash
+sudo usermod -aG dialout "$USER"   # or 'uucp' on Arch-based distros, then log out/in
+```
+
+#### Option B — Direct WebUSB (Optional, Avoids `ch341` DTR/RTS Power-Off)
+
+Linux's kernel `ch341` driver locks the USB interface (blocking WebUSB `claimInterface()`) and can also pulse DTR/RTS when opening `/dev/ttyUSB*`. To use direct **WebUSB** instead:
+
+1. **Quick test (until reboot):**
+   ```bash
+   sudo rmmod ch341
+   ```
+2. **Automatic udev rule** (grants Chrome access and unbinds `ch341` for CH340 `1a86:7523` on plug-in) — save as `/etc/udev/rules.d/50-ch340-webusb.rules`:
+   ```udev
+   SUBSYSTEM=="usb", ATTR{idVendor}=="1a86", ATTR{idProduct}=="7523", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+   ACTION=="bind", SUBSYSTEM=="usb", DRIVER=="ch341", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7523", RUN+="/bin/sh -c 'echo $kernel > /sys/bus/usb/drivers/ch341/unbind'"
+   ```
+   Then reload and replug the scope:
+   ```bash
+   sudo udevadm control --reload-rules && sudo udevadm trigger
+   ```
+   *(Remove the file and reload rules to restore `/dev/ttyUSB*` for serial tools.)*
+3. Switch the transport selector in `zeebench` to **WebUSB**.
+
+### macOS
+
+Use the default **Web Serial** transport (`cu.usbserial*`). Modern macOS ships the built-in `AppleUSBCHCOM` driver, which claims CH340 interfaces and prevents WebUSB `claimInterface()`.
+
+### Android (USB-OTG)
+
+Use the default **WebUSB** transport in Chrome for Android — connect via a USB-OTG cable/adapter with no driver installation required.
 
 ## Development
 

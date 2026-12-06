@@ -1107,7 +1107,11 @@ export function App() {
       if (activeTransportMode === "webusb" && /claim|access|denied|protected/i.test(msg)) {
         setShowWinUsbHelp(true);
         appendLog(
-          "Hint: On Windows, use Zadig (Options -> List All Devices -> USB Serial 1A86:7523 -> WinUSB), or switch transport to Web Serial with 'Disable ModemHandShake'.",
+          hostPlatform === "linux"
+            ? "Hint: On Linux, the kernel ch341 driver claims CH340 by default. Run 'sudo rmmod ch341' (with udev uaccess rule) to use WebUSB, or switch transport to Web Serial."
+            : hostPlatform === "macos"
+              ? "Hint: On macOS, the built-in AppleUSBCHCOM driver locks CH340 interfaces. Switch transport to Web Serial."
+              : "Hint: On Windows, use Zadig (Options -> List All Devices -> USB Serial 1A86:7523 -> WinUSB), or switch transport to Web Serial with 'Disable ModemHandShake'.",
           "warn",
         );
       } else if (
