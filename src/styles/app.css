@@ -1606,3 +1606,176 @@ button.ghost:hover:not(:disabled) {
   padding: 3px 6px;
   font-size: 11px;
 }
+
+/* Protocol Decoder sidebar preview & clickable packet list */
+.proto-src-row {
+  display: flex;
+  gap: 4px;
+}
+
+.proto-src-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.proto-src-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex: 1;
+  padding: 3px 6px;
+  font-size: 11px;
+  font-family: var(--mono);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+
+.proto-src-btn.active-src {
+  border-color: var(--accent);
+  background: var(--btn-hover);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.proto-src-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.proto-src-sep {
+  opacity: 0.55;
+}
+
+.ch-swatch {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  border: 1px solid rgba(128, 128, 128, 0.45);
+  flex-shrink: 0;
+}
+
+.proto-preview {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 6px;
+  margin-bottom: 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--card-bg);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.proto-preview span {
+  flex: 1;
+  min-width: 0;
+  max-height: 54px;
+  overflow-y: auto;
+  word-break: break-all;
+}
+
+.proto-preview button {
+  padding: 1px 6px;
+  font-size: 10px;
+  flex-shrink: 0;
+}
+
+.proto-copy-bar {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+
+.proto-copy-bar button {
+  flex: 1;
+  padding: 2px 5px;
+  font-size: 10.5px;
+}
+
+.proto-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 152px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.proto-row-wrap {
+  display: flex;
+  align-items: center;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  border-left: 3px solid var(--ch2);
+  background: var(--card-bg);
+}
+
+.proto-row-wrap:hover {
+  border-color: var(--accent);
+}
+
+.proto-row-wrap.kind-start {
+  border-left-color: var(--ok);
+}
+
+.proto-row-wrap.kind-stop {
+  border-left-color: var(--err);
+}
+
+.proto-row-wrap.kind-addr {
+  border-left-color: var(--accent);
+}
+
+.proto-row-wrap.kind-nack,
+.proto-row-wrap.kind-error {
+  border-left-color: var(--warn);
+}
+
+.proto-row-wrap.kind-pwm {
+  border-left-color: var(--math);
+}
+
+.proto-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2px 5px;
+  border: none;
+  background: transparent;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+}
+
+.proto-row-main:hover {
+  background: transparent;
+}
+
+.proto-row-copy {
+  padding: 1px 5px;
+  font-size: 11px;
+  line-height: 1.2;
+  flex-shrink: 0;
+}
+
+.proto-time {
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.proto-val {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

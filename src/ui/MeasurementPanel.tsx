@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { computeCursorGatedMeasurements } from "../dsp/gated.ts";
 import {
   MATH_FILTERS,
@@ -16,6 +16,18 @@ import {
   type MathOp,
   type MathScaleMode,
 } from "../dsp/math.ts";
+import {
+  UART_STANDARD_BAUDS,
+  formatDecodedForCopy,
+  type DecodeChannel,
+  type DecodedCopyFormat,
+  type ProtocolDecodeConfig,
+  type ProtocolDecodeResult,
+  type ProtocolKind,
+  type SpiBitOrder,
+  type SpiMode,
+  type UartParity,
+} from "../dsp/protocol-decode.ts";
 import {
   formatPhaseRelation,
   xyUnitXToVolts,
@@ -58,6 +70,8 @@ export interface MeasurementPanelProps {
   theme: "dark" | "light";
   mathChannels: readonly MathChannelConfig[];
   mathTraces: readonly ComputedMathTrace[];
+  protocolConfig: ProtocolDecodeConfig;
+  protocolResult: ProtocolDecodeResult | null;
   cursors: CursorState;
   pinnedMetrics: readonly MetricKey[];
   onTogglePinnedMetric: (key: MetricKey) => void;
@@ -66,6 +80,8 @@ export interface MeasurementPanelProps {
   onUpdateMathChannel: (id: string, next: MathChannelConfig) => void;
   onAddMathChannel: () => void;
   onRemoveMathChannel: (id: string) => void;
+  onProtocolConfigChange: (next: ProtocolDecodeConfig) => void;
+  onFocusTimeRange: (startUnitX: number, endUnitX: number) => void;
   onCursorsChange: (next: CursorState) => void;
 }
 
@@ -80,6 +96,8 @@ export function MeasurementPanel({
   theme,
   mathChannels,
   mathTraces,
+  protocolConfig,
+  protocolResult,
   cursors,
   pinnedMetrics,
   onTogglePinnedMetric,
@@ -88,8 +106,19 @@ export function MeasurementPanel({
   onUpdateMathChannel,
   onAddMathChannel,
   onRemoveMathChannel,
+  onProtocolConfigChange,
+  onFocusTimeRange,
   onCursorsChange,
 }: MeasurementPanelProps) {
+  const [copiedTag, setCopiedTag] = useState<string | null>(null);
+  const copyTextWithFeedback = (text: string, tag: string): void => {
+    if (!text) return;
+    void navigator.clipboard?.writeText(text).then(() => {
+      setCopiedTag(tag);
+      setTimeout(() => setCopiedTag((prev) => (prev === tag ? null : prev)), 1400);
+    });
+  };
+
   const readonly = scale.fromMetadata;
   const totalTimeS = (scale.tPerDivMs / 1000) * HORIZONTAL_DIVS;
   const t1S = cursors.x1 * totalTimeS;
@@ -626,6 +655,393 @@ export function MeasurementPanel({
           })}
         </div>
       </section>
+      )}
+
+      {/* Protocol Decoder (UART / I²C / SPI / PWM — works on raw & Gallery captures) */}
+      {!isXy && (
+        <section className="panel-section">
+          <h3>
+            <span className="ch2-dot">Protocol Decoder</span>
+            <label className="check-label" style={{ textTransform: "none", letterSpacing: 0 }}>
+              <input
+                type="checkbox"
+                checked={protocolConfig.enabled}
+                onChange={(e) =>
+                  onProtocolConfigChange({ ...protocolConfig, enabled: e.target.checked })
+                }
+              />
+              On
+            </label>
+          </h3>
+
+          <div className="math-grid">
+            <span>Proto</span>
+            <select
+              aria-label="Protocol type"
+              value={protocolConfig.protocol}
+              onChange={(e) =>
+                onProtocolConfigChange({
+                  ...protocolConfig,
+                  enabled: true,
+                  protocol: e.target.value as ProtocolKind,
+                })
+              }
+            >
+              <option value="uart">UART (Serial)</option>
+              <option value="i2c">I²C (SCL / SDA)</option>
+              <option value="spi">SPI (CLK / DATA)</option>
+              <option value="pwm">PWM (Duty / Freq)</option>
+            </select>
+
+            <span>Source</span>
+            {protocolConfig.protocol === "i2c" || protocolConfig.protocol === "spi" ? (
+              <div className="proto-src-stack" role="radiogroup" aria-label="Protocol source channels">
+                {(["ch1", "ch2"] as const).map((clkCh) => {
+                  const active = protocolConfig.channel === clkCh;
+                  const clkLabel = protocolConfig.protocol === "i2c" ? "SCL" : "CLK";
+                  const dataLabel = protocolConfig.protocol === "i2c" ? "SDA" : "DATA";
+                  const firstCh = clkCh === "ch1" ? "CH1" : "CH2";
+                  const secondCh = clkCh === "ch1" ? "CH2" : "CH1";
+                  const firstVar = clkCh === "ch1" ? "var(--ch1)" : "var(--ch2)";
+                  const secondVar = clkCh === "ch1" ? "var(--ch2)" : "var(--ch1)";
+                  return (
+                    <button
+                      key={clkCh}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      className={`proto-src-btn ${active ? "active-src" : ""}`}
+                      onClick={() =>
+                        onProtocolConfigChange({ ...protocolConfig, channel: clkCh as DecodeChannel })
+                      }
+                    >
+                      <span className="proto-src-pair">
+                        <span className="ch-swatch" style={{ background: firstVar }} />
+                        <span>
+                          {firstCh}={clkLabel}
+                        </span>
+                      </span>
+                      <span className="proto-src-sep">·</span>
+                      <span className="proto-src-pair">
+                        <span className="ch-swatch" style={{ background: secondVar }} />
+                        <span>
+                          {secondCh}={dataLabel}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="proto-src-row" role="radiogroup" aria-label="Protocol source channel">
+                {(["ch1", "ch2"] as const).map((ch) => {
+                  const active = protocolConfig.channel === ch;
+                  return (
+                    <button
+                      key={ch}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      className={`proto-src-btn ${active ? "active-src" : ""}`}
+                      onClick={() =>
+                        onProtocolConfigChange({ ...protocolConfig, channel: ch as DecodeChannel })
+                      }
+                    >
+                      <span
+                        className="ch-swatch"
+                        style={{ background: ch === "ch1" ? "var(--ch1)" : "var(--ch2)" }}
+                      />
+                      <span>{ch.toUpperCase()}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {protocolConfig.protocol === "uart" && (
+              <>
+                <span>Baud</span>
+                <select
+                  aria-label="UART baud rate"
+                  value={protocolConfig.uartAutoBaud ? "auto" : String(protocolConfig.uartBaud)}
+                  onChange={(e) => {
+                    if (e.target.value === "auto") {
+                      onProtocolConfigChange({ ...protocolConfig, uartAutoBaud: true });
+                    } else {
+                      const b = Number.parseInt(e.target.value, 10);
+                      if (Number.isFinite(b) && b > 0) {
+                        onProtocolConfigChange({
+                          ...protocolConfig,
+                          uartAutoBaud: false,
+                          uartBaud: b,
+                        });
+                      }
+                    }
+                  }}
+                >
+                  <option value="auto">
+                    Auto
+                    {protocolResult?.detectedBaud
+                      ? ` (${protocolResult.detectedBaud.toLocaleString()})`
+                      : ""}
+                  </option>
+                  {UART_STANDARD_BAUDS.map((b) => (
+                    <option key={b} value={String(b)}>
+                      {b.toLocaleString()}
+                    </option>
+                  ))}
+                </select>
+
+                <span>Frame</span>
+                <div className="math-inline">
+                  <select
+                    aria-label="UART parity"
+                    value={protocolConfig.uartParity}
+                    onChange={(e) =>
+                      onProtocolConfigChange({
+                        ...protocolConfig,
+                        uartParity: e.target.value as UartParity,
+                      })
+                    }
+                  >
+                    <option value="none">8N1</option>
+                    <option value="even">8E1</option>
+                    <option value="odd">8O1</option>
+                  </select>
+                  <select
+                    aria-label="UART idle polarity"
+                    value={protocolConfig.uartIdleHigh ? "high" : "low"}
+                    onChange={(e) =>
+                      onProtocolConfigChange({
+                        ...protocolConfig,
+                        uartIdleHigh: e.target.value === "high",
+                      })
+                    }
+                  >
+                    <option value="high">Idle High</option>
+                    <option value="low">Inverted</option>
+                  </select>
+                </div>
+              </>
+            )}
+
+            {protocolConfig.protocol === "spi" && (
+              <>
+                <span>SPI</span>
+                <div className="math-inline">
+                  <select
+                    aria-label="SPI mode"
+                    value={String(protocolConfig.spiMode)}
+                    onChange={(e) =>
+                      onProtocolConfigChange({
+                        ...protocolConfig,
+                        spiMode: Number.parseInt(e.target.value, 10) as SpiMode,
+                      })
+                    }
+                  >
+                    <option value="0">Mode 0 (Rise)</option>
+                    <option value="1">Mode 1 (Fall)</option>
+                    <option value="2">Mode 2 (Fall)</option>
+                    <option value="3">Mode 3 (Rise)</option>
+                  </select>
+                  <select
+                    aria-label="SPI bit order"
+                    value={protocolConfig.spiBitOrder}
+                    onChange={(e) =>
+                      onProtocolConfigChange({
+                        ...protocolConfig,
+                        spiBitOrder: e.target.value as SpiBitOrder,
+                      })
+                    }
+                  >
+                    <option value="msb">MSB</option>
+                    <option value="lsb">LSB</option>
+                  </select>
+                </div>
+              </>
+            )}
+
+            <span>Thr</span>
+            <div className="math-inline">
+              <label className="check-label">
+                <input
+                  type="checkbox"
+                  checked={protocolConfig.autoThreshold}
+                  onChange={(e) => {
+                    const autoThreshold = e.target.checked;
+                    if (!autoThreshold && protocolResult) {
+                      onProtocolConfigChange({
+                        ...protocolConfig,
+                        autoThreshold: false,
+                        thresholdCh1V: protocolResult.thresholdCh1V ?? protocolConfig.thresholdCh1V,
+                        thresholdCh2V: protocolResult.thresholdCh2V ?? protocolConfig.thresholdCh2V,
+                      });
+                    } else {
+                      onProtocolConfigChange({ ...protocolConfig, autoThreshold });
+                    }
+                  }}
+                />
+                Auto
+              </label>
+              {protocolConfig.autoThreshold ? (
+                <span className="status-mono">
+                  {protocolResult?.thresholdCh1V !== null && protocolResult?.thresholdCh1V !== undefined
+                    ? `1:${formatVolts(protocolResult.thresholdCh1V)}`
+                    : ""}
+                  {protocolResult?.thresholdCh1V !== null &&
+                  protocolResult?.thresholdCh2V !== null &&
+                  protocolResult
+                    ? " "
+                    : ""}
+                  {protocolResult?.thresholdCh2V !== null && protocolResult?.thresholdCh2V !== undefined
+                    ? `2:${formatVolts(protocolResult.thresholdCh2V)}`
+                    : ""}
+                </span>
+              ) : (
+                <>
+                  <input
+                    type="number"
+                    step="any"
+                    aria-label="CH1 threshold voltage"
+                    title="CH1 logic threshold (V)"
+                    value={Number(protocolConfig.thresholdCh1V.toPrecision(3))}
+                    onChange={(e) => {
+                      const v = Number.parseFloat(e.target.value);
+                      if (Number.isFinite(v)) {
+                        onProtocolConfigChange({ ...protocolConfig, thresholdCh1V: v });
+                      }
+                    }}
+                  />
+                  {(protocolConfig.protocol === "i2c" ||
+                    protocolConfig.protocol === "spi" ||
+                    protocolConfig.channel === "ch2") && (
+                    <input
+                      type="number"
+                      step="any"
+                      aria-label="CH2 threshold voltage"
+                      title="CH2 logic threshold (V)"
+                      value={Number(protocolConfig.thresholdCh2V.toPrecision(3))}
+                      onChange={(e) => {
+                        const v = Number.parseFloat(e.target.value);
+                        if (Number.isFinite(v)) {
+                          onProtocolConfigChange({ ...protocolConfig, thresholdCh2V: v });
+                        }
+                      }}
+                    />
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+
+          {protocolResult && (
+            <div style={{ marginTop: 7 }}>
+              <div className="readout-row status-mono" style={{ marginBottom: 4 }}>
+                <span>{protocolResult.summary}</span>
+                {protocolResult.fromEnvelope && (
+                  <span title="Decoded from 300-column 2048 B Gallery screenshot">300px GAL</span>
+                )}
+              </div>
+
+              {protocolResult.warning && (
+                <div className="meta-note" style={{ marginBottom: 4 }}>
+                  {protocolResult.warning}
+                </div>
+              )}
+
+              {protocolResult.textPreview && (
+                <div className="proto-preview" title="Decoded text / hex sequence">
+                  <span>{protocolResult.textPreview}</span>
+                  <button
+                    type="button"
+                    className="ghost"
+                    title="Copy preview text"
+                    onClick={() =>
+                      copyTextWithFeedback(protocolResult.textPreview ?? "", "preview")
+                    }
+                  >
+                    {copiedTag === "preview" ? "Copied ✓" : "Copy"}
+                  </button>
+                </div>
+              )}
+
+              {protocolResult.items.length > 0 && (
+                <>
+                  <div className="proto-copy-bar">
+                    <button
+                      type="button"
+                      title="Copy decoded values to clipboard"
+                      onClick={() =>
+                        copyTextWithFeedback(
+                          formatDecodedForCopy(protocolResult, "values" satisfies DecodedCopyFormat),
+                          "values",
+                        )
+                      }
+                    >
+                      {copiedTag === "values" ? "Copied ✓" : "Copy Values"}
+                    </button>
+                    {protocolResult.protocol !== "pwm" && (
+                      <button
+                        type="button"
+                        title="Copy decoded bytes as space-separated hex"
+                        onClick={() =>
+                          copyTextWithFeedback(
+                            formatDecodedForCopy(protocolResult, "hex" satisfies DecodedCopyFormat),
+                            "hex",
+                          )
+                        }
+                      >
+                        {copiedTag === "hex" ? "Copied ✓" : "Copy Hex"}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      title="Copy full timestamped decode table (TSV)"
+                      onClick={() =>
+                        copyTextWithFeedback(
+                          formatDecodedForCopy(protocolResult, "table" satisfies DecodedCopyFormat),
+                          "table",
+                        )
+                      }
+                    >
+                      {copiedTag === "table" ? "Copied ✓" : "Copy Table"}
+                    </button>
+                  </div>
+
+                  <div className="proto-list" role="list" aria-label="Decoded packets">
+                    {protocolResult.items.slice(0, 120).map((item) => (
+                      <div key={item.index} className={`proto-row-wrap kind-${item.kind}`}>
+                        <button
+                          type="button"
+                          className="proto-row-main"
+                          title="Click to zoom viewport onto this packet"
+                          onClick={() => onFocusTimeRange(item.startUnitX, item.endUnitX)}
+                        >
+                          <span className="proto-time">{formatTime(item.startTimeS)}</span>
+                          <span className="proto-val">{item.detail}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="ghost proto-row-copy"
+                          aria-label={`Copy ${item.label}`}
+                          title={`Copy "${item.label}"`}
+                          onClick={() => copyTextWithFeedback(item.label, `item-${item.index}`)}
+                        >
+                          {copiedTag === `item-${item.index}` ? "✓" : "⧉"}
+                        </button>
+                      </div>
+                    ))}
+                    {protocolResult.items.length > 120 && (
+                      <div className="meta-note">
+                        Showing first 120 of {protocolResult.items.length} decoded events.
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+        </section>
       )}
 
       {/* Interactive Measurement Cursors */}

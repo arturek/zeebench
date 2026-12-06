@@ -10,6 +10,11 @@ import {
   type MathChannelConfig,
 } from "../dsp/math.ts";
 import {
+  DEFAULT_PROTOCOL_CONFIG,
+  normalizeProtocolConfig,
+  type ProtocolDecodeConfig,
+} from "../dsp/protocol-decode.ts";
+import {
   DEFAULT_MANUAL_SCALE,
   type CaptureItem,
   type ManualScale,
@@ -32,6 +37,7 @@ export interface AppSettings {
   ch1Color: string | null;
   ch2Color: string | null;
   mathChannels: MathChannelConfig[];
+  protocol: ProtocolDecodeConfig;
   deviceVariant: DeviceVariant;
   viewMode: ViewMode;
   envelopeStyle: EnvelopeStyle;
@@ -51,6 +57,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   ch1Color: null,
   ch2Color: null,
   mathChannels: DEFAULT_MATH_CHANNELS.map((c) => ({ ...c })),
+  protocol: { ...DEFAULT_PROTOCOL_CONFIG },
   deviceVariant: "dso3d12",
   viewMode: "line",
   envelopeStyle: "band",
@@ -89,6 +96,7 @@ export function loadSettings(): AppSettings {
       ...DEFAULT_SETTINGS,
       ...parsed,
       mathChannels,
+      protocol: normalizeProtocolConfig(parsed.protocol),
       manualScale: {
         ...DEFAULT_MANUAL_SCALE,
         ...(parsed.manualScale ?? {}),

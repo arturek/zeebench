@@ -64,6 +64,8 @@ export interface ToolsModalProps {
   onLoadPhosphorDemo: () => void;
   onLoadSincDemo: () => void;
   onLoadXyDemo: () => void;
+  onLoadUartDemo: () => void;
+  onLoadI2cDemo: () => void;
 }
 
 function hex32(v: number): string {
@@ -973,7 +975,7 @@ export function ToolsModal(props: ToolsModalProps) {
               </button>
             </div>
 
-            <div className="panel-section">
+            <div className="panel-section" style={{ marginBottom: 10 }}>
               <h3>3. XY (Lissajous) Mode &amp; Phase Inspection</h3>
               <p className="hint-text">
                 <strong>What it does:</strong> Plots <strong>CH1</strong> on the horizontal axis
@@ -988,6 +990,23 @@ export function ToolsModal(props: ToolsModalProps) {
               <button className="primary" onClick={props.onLoadXyDemo}>
                 Load XY Lissajous Demo (switches to XY + Phosphor)
               </button>
+            </div>
+
+            <div className="panel-section">
+              <h3>4. Protocol Decoders (UART · I²C · SPI · PWM)</h3>
+              <p className="hint-text">
+                <strong>What it does:</strong> Thresholds CH1/CH2 into digital edges (on both 60k
+                FPGA captures and 300-px Gallery screenshots) and renders decoded hex/ASCII packet
+                bubbles directly on the waveform with click-to-zoom packet inspection.
+              </p>
+              <div className="ctrl-group">
+                <button className="primary" onClick={props.onLoadUartDemo}>
+                  Load UART 115.2k + PWM Demo
+                </button>
+                <button className="primary" onClick={props.onLoadI2cDemo}>
+                  Load I²C 100kHz Demo
+                </button>
+              </div>
             </div>
           </div>
         )}

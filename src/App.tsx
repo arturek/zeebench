@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  createI2cDemoCapture,
   createPhosphorDemoCapture,
   createSincDemoCapture,
+  createUartDemoCapture,
   createXyLissajousDemoCapture,
 } from "./dsp/demo-traces.ts";
 import {
@@ -12,6 +14,11 @@ import {
   normalizeMathChannel,
   type MathChannelConfig,
 } from "./dsp/math.ts";
+import {
+  decodeCaptureProtocol,
+  normalizeProtocolConfig,
+  type ProtocolDecodeConfig,
+} from "./dsp/protocol-decode.ts";
 import { extractXyData, type PlotMode } from "./dsp/xy.ts";
 import {
   captureFromAscii,
@@ -172,6 +179,10 @@ export function App() {
     return DEFAULT_MATH_CHANNELS.map((c) => ({ ...c }));
   }, [settings.mathChannels]);
   const primaryMathColor = mathChannels[0]?.color ?? null;
+  const protocolConfig: ProtocolDecodeConfig = useMemo(
+    () => normalizeProtocolConfig(settings.protocol),
+    [settings.protocol],
+  );
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
@@ -328,6 +339,37 @@ export function App() {
   const mathTraces = useMemo(
     () => computeMathTraces(activeCapture, resolvedScale, mathChannels, settings.useVisibleSlice),
     [activeCapture, resolvedScale, mathChannels, settings.useVisibleSlice],
+  );
+
+  const protocolResult = useMemo(
+    () =>
+      plotMode === "yt"
+        ? decodeCaptureProtocol(
+            activeCapture,
+            resolvedScale,
+            protocolConfig,
+            settings.useVisibleSlice,
+          )
+        : null,
+    [plotMode, activeCapture, resolvedScale, protocolConfig, settings.useVisibleSlice],
+  );
+
+  const handleFocusTimeRange = useCallback(
+    (startUnitX: number, endUnitX: number) => {
+      if (!activeCapture) return;
+      const span = Math.max(0.015, endUnitX - startUnitX);
+      const pad = Math.max(span * 1.5, 0.02);
+      const mid = (startUnitX + endUnitX) / 2;
+      const targetSpan = Math.min(1, span + pad * 2);
+      const lo = Math.max(0, Math.min(1 - targetSpan, mid - targetSpan / 2));
+      const hi = Math.min(1, lo + targetSpan);
+      setPlotMode("yt");
+      setViewState({
+        captureId: activeCapture.id,
+        view: { x: { lo, hi }, y: activeView.y },
+      });
+    },
+    [activeCapture, activeView.y],
   );
 
   const handleUpdateMathChannel = useCallback((id: string, next: MathChannelConfig) => {
@@ -1100,6 +1142,7 @@ export function App() {
       ch1Color,
       ch2Color,
       mathTraces,
+      protocolResult,
     });
   };
 
@@ -1501,6 +1544,47 @@ export function App() {
     appendLog("Loaded 12k 60° phase-shift XY Lissajous demo trace.", "ok");
   };
 
+  const handleLoadUartDemo = (): void => {
+    const item = createUartDemoCapture();
+    addCapture(item, false);
+    setPlotMode("yt");
+    setSettings((s) => ({
+      ...s,
+      viewMode: "line",
+      protocol: {
+        ...normalizeProtocolConfig(s.protocol),
+        enabled: true,
+        protocol: "uart",
+        channel: "ch1",
+        uartAutoBaud: true,
+        autoThreshold: true,
+      },
+    }));
+    setToolsTab(null);
+    setStatusText("Loaded UART 115.2k + PWM demo (try switching Decoder to PWM on CH2!)");
+    appendLog("Loaded UART 115200 ('ZeeBench!') + PWM demo trace.", "ok");
+  };
+
+  const handleLoadI2cDemo = (): void => {
+    const item = createI2cDemoCapture();
+    addCapture(item, false);
+    setPlotMode("yt");
+    setSettings((s) => ({
+      ...s,
+      viewMode: "line",
+      protocol: {
+        ...normalizeProtocolConfig(s.protocol),
+        enabled: true,
+        protocol: "i2c",
+        channel: "ch1",
+        autoThreshold: true,
+      },
+    }));
+    setToolsTab(null);
+    setStatusText("Loaded I²C 100 kHz demo (CH1=SCL, CH2=SDA, Write 0x3C)");
+    appendLog("Loaded I²C 100 kHz demo trace (W 0x3C: 0x00 0xAF 0x42).", "ok");
+  };
+
   const handleTogglePinnedMetric = useCallback((key: MetricKey) => {
     setSettings((s) => {
       const current = s.pinnedMetrics ?? [...DEFAULT_PINNED_METRICS];
@@ -1606,11 +1690,19 @@ export function App() {
             ch2Color={ch2Color}
             mathChannels={mathChannels}
             mathTraces={mathTraces}
+            protocolConfig={protocolConfig}
+            protocolResult={protocolResult}
             cursors={cursors}
             rxBytes={rxBytes}
             statusText={statusText}
             onPlotModeChange={setPlotMode}
             onToggleXySwapAxes={() => setXySwapAxes((v) => !v)}
+            onToggleProtocol={(enabled) =>
+              setSettings((s) => ({
+                ...s,
+                protocol: { ...normalizeProtocolConfig(s.protocol), enabled },
+              }))
+            }
             onViewChange={(view) =>
               setViewState({ captureId: activeCapture?.id ?? null, view })
             }
@@ -1656,6 +1748,8 @@ export function App() {
             theme={effectiveTheme}
             mathChannels={mathChannels}
             mathTraces={mathTraces}
+            protocolConfig={protocolConfig}
+            protocolResult={protocolResult}
             cursors={cursors}
             pinnedMetrics={settings.pinnedMetrics ?? DEFAULT_PINNED_METRICS}
             onTogglePinnedMetric={handleTogglePinnedMetric}
@@ -1664,6 +1758,8 @@ export function App() {
             onUpdateMathChannel={handleUpdateMathChannel}
             onAddMathChannel={handleAddMathChannel}
             onRemoveMathChannel={handleRemoveMathChannel}
+            onProtocolConfigChange={(protocol) => setSettings((s) => ({ ...s, protocol }))}
+            onFocusTimeRange={handleFocusTimeRange}
             onCursorsChange={setCursors}
           />
         </main>
@@ -1771,6 +1867,8 @@ export function App() {
           onLoadPhosphorDemo={handleLoadPhosphorDemo}
           onLoadSincDemo={handleLoadSincDemo}
           onLoadXyDemo={handleLoadXyDemo}
+          onLoadUartDemo={handleLoadUartDemo}
+          onLoadI2cDemo={handleLoadI2cDemo}
         />
       )}
     </div>

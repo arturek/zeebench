@@ -5,6 +5,10 @@ import {
   type ComputedMathTrace,
   type MathChannelConfig,
 } from "../dsp/math.ts";
+import type {
+  ProtocolDecodeConfig,
+  ProtocolDecodeResult,
+} from "../dsp/protocol-decode.ts";
 import type { PlotMode, XyData } from "../dsp/xy.ts";
 import { getSampleCount, type CaptureItem, type ResolvedScale } from "../model/capture.ts";
 import type { MetricKey } from "../model/metrics.ts";
@@ -57,11 +61,14 @@ export interface ScopeViewportProps {
   ch2Color: string | null;
   mathChannels: readonly MathChannelConfig[];
   mathTraces: readonly ComputedMathTrace[];
+  protocolConfig: ProtocolDecodeConfig;
+  protocolResult: ProtocolDecodeResult | null;
   cursors: CursorState;
   rxBytes: number;
   statusText: string;
   onPlotModeChange: (mode: PlotMode) => void;
   onToggleXySwapAxes: () => void;
+  onToggleProtocol: (enabled: boolean) => void;
   onViewChange: (next: PlotView) => void;
   onXyViewChange: (next: PlotView) => void;
   onCursorsChange: (next: CursorState) => void;
@@ -346,6 +353,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
         ch1Color: props.ch1Color,
         ch2Color: props.ch2Color,
         mathTraces: props.mathTraces,
+        protocolResult: props.protocolResult,
       });
     }
   }, [
@@ -372,6 +380,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
     props.ch1Color,
     props.ch2Color,
     props.mathTraces,
+    props.protocolResult,
   ]);
 
   const localPoint = (clientX: number, clientY: number): { x: number; y: number } => {
@@ -894,6 +903,20 @@ export function ScopeViewport(props: ScopeViewportProps) {
               <option value="dot">View: Dot</option>
               <option value="smooth">View: Smooth</option>
             </select>
+          )}
+
+          {!isXy && (
+            <button
+              type="button"
+              className={props.protocolConfig.enabled ? "primary" : ""}
+              disabled={isLcd}
+              title={`Toggle Protocol Decoder (${props.protocolConfig.protocol.toUpperCase()}) — configure in right sidebar`}
+              onClick={() => props.onToggleProtocol(!props.protocolConfig.enabled)}
+            >
+              {props.protocolConfig.enabled
+                ? `Decode: ${props.protocolConfig.protocol.toUpperCase()}`
+                : "Decode"}
+            </button>
           )}
 
           <button

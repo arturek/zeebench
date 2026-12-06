@@ -10,6 +10,7 @@ import {
   unitYToMathValue,
   type ComputedMathTrace,
 } from "../dsp/math.ts";
+import type { DecodedItemKind, ProtocolDecodeResult } from "../dsp/protocol-decode.ts";
 import {
   extractXyData,
   screenByteToXyUnitX,
@@ -100,6 +101,7 @@ export interface ScopeRenderOptions {
   ch2Color?: string | null;
   mathColor?: string | null;
   mathTraces?: readonly ComputedMathTrace[];
+  protocolResult?: ProtocolDecodeResult | null;
 }
 
 export const CH1_COLOR = "#e8e800";
@@ -694,6 +696,144 @@ function drawMathTrace(
   ctx.stroke();
 }
 
+function protocolBubbleStyle(
+  kind: DecodedItemKind,
+  theme: "dark" | "light",
+): { fill: string; stroke: string; text: string } {
+  const dark = theme === "dark";
+  switch (kind) {
+    case "start":
+      return dark
+        ? { fill: "rgba(16, 185, 129, 0.28)", stroke: "#34d399", text: "#a7f3d0" }
+        : { fill: "rgba(16, 185, 129, 0.18)", stroke: "#059669", text: "#065f46" };
+    case "stop":
+      return dark
+        ? { fill: "rgba(239, 68, 68, 0.28)", stroke: "#f87171", text: "#fecaca" }
+        : { fill: "rgba(239, 68, 68, 0.16)", stroke: "#dc2626", text: "#991b1b" };
+    case "addr":
+      return dark
+        ? { fill: "rgba(59, 130, 246, 0.30)", stroke: "#60a5fa", text: "#dbeafe" }
+        : { fill: "rgba(37, 99, 235, 0.16)", stroke: "#2563eb", text: "#1e3a8a" };
+    case "nack":
+    case "error":
+      return dark
+        ? { fill: "rgba(245, 158, 11, 0.30)", stroke: "#fbbf24", text: "#fef3c7" }
+        : { fill: "rgba(217, 119, 6, 0.18)", stroke: "#d97706", text: "#78350f" };
+    case "pwm":
+      return dark
+        ? { fill: "rgba(168, 85, 247, 0.28)", stroke: "#c084fc", text: "#f3e8ff" }
+        : { fill: "rgba(124, 58, 237, 0.15)", stroke: "#7c3aed", text: "#4c1d95" };
+    default:
+      return dark
+        ? { fill: "rgba(6, 182, 212, 0.26)", stroke: "#22d3ee", text: "#cffafe" }
+        : { fill: "rgba(2, 132, 199, 0.15)", stroke: "#0284c7", text: "#0c4a6e" };
+  }
+}
+
+function drawProtocolOverlay(
+  ctx: CanvasRenderingContext2D,
+  rect: PlotRect,
+  result: ProtocolDecodeResult,
+  scale: ResolvedScale,
+  view: PlotView,
+  showCh1: boolean,
+  showCh2: boolean,
+  theme: "dark" | "light",
+  ch1Color: string,
+  ch2Color: string,
+): void {
+  // Subtle dotted threshold reference line(s)
+  const drawThresholdLine = (thrV: number | null, visible: boolean, vDiv: number, vOff: number, color: string) => {
+    if (thrV === null || !visible || vDiv <= 0) return;
+    const unitY = 0.5 - (thrV - vOff) / (VERTICAL_DIVS * vDiv);
+    const sy = axisToScreen(view.y, unitY);
+    if (sy < 0 || sy > 1) return;
+    const py = Math.round(rect.top + sy * rect.height) + 0.5;
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.globalAlpha = 0.32;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([2, 4]);
+    ctx.beginPath();
+    ctx.moveTo(rect.left, py);
+    ctx.lineTo(rect.right, py);
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  drawThresholdLine(result.thresholdCh1V, showCh1, scale.vPerDivCh1, scale.vOffCh1, ch1Color);
+  drawThresholdLine(result.thresholdCh2V, showCh2, scale.vPerDivCh2, scale.vOffCh2, ch2Color);
+
+  if (result.items.length === 0) return;
+
+  // Hexagonal logic-analyzer packet bubble lane near top of plot (below X1/X2 cursor pills)
+  const laneTop = rect.top + 22;
+  const laneH = 20;
+  const laneMidY = laneTop + laneH / 2;
+
+  ctx.save();
+  ctx.font = "600 10.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+
+  for (const item of result.items) {
+    if (item.endUnitX < view.x.lo || item.startUnitX > view.x.hi) continue;
+    let x0 = rect.left + axisToScreen(view.x, item.startUnitX) * rect.width;
+    let x1 = rect.left + axisToScreen(view.x, item.endUnitX) * rect.width;
+    if (item.kind === "start" || item.kind === "stop") {
+      const cx = (x0 + x1) / 2;
+      const minW = 16;
+      if (x1 - x0 < minW) {
+        x0 = cx - minW / 2;
+        x1 = cx + minW / 2;
+      }
+    }
+
+    const clampedX0 = Math.max(rect.left - 8, x0);
+    const clampedX1 = Math.min(rect.right + 8, Math.max(clampedX0 + 2, x1));
+    const w = clampedX1 - clampedX0;
+    const style = protocolBubbleStyle(item.kind, theme);
+
+    ctx.fillStyle = style.fill;
+    ctx.strokeStyle = style.stroke;
+    ctx.lineWidth = 1.1;
+
+    if (w >= 12) {
+      const tip = Math.min(4.5, w * 0.22);
+      ctx.beginPath();
+      ctx.moveTo(clampedX0 + tip, laneTop);
+      ctx.lineTo(clampedX1 - tip, laneTop);
+      ctx.lineTo(clampedX1, laneMidY);
+      ctx.lineTo(clampedX1 - tip, laneTop + laneH);
+      ctx.lineTo(clampedX0 + tip, laneTop + laneH);
+      ctx.lineTo(clampedX0, laneMidY);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else {
+      ctx.fillRect(clampedX0, laneTop + 1, Math.max(1.5, w), laneH - 2);
+    }
+
+    // Fit full label, else shortLabel, else skip text when zoomed way out
+    const visX0 = Math.max(rect.left, clampedX0);
+    const visX1 = Math.min(rect.right, clampedX1);
+    const visW = visX1 - visX0;
+    if (visW >= 14) {
+      let text = "";
+      if (ctx.measureText(item.label).width + 10 <= visW) {
+        text = item.label;
+      } else if (ctx.measureText(item.shortLabel).width + 6 <= visW) {
+        text = item.shortLabel;
+      }
+      if (text) {
+        ctx.fillStyle = style.text;
+        ctx.fillText(text, (visX0 + visX1) / 2, laneMidY + 0.5);
+      }
+    }
+  }
+  ctx.restore();
+}
+
 export function renderScopeCanvas(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -808,6 +948,22 @@ export function renderScopeCanvas(
       const mc = resolveMathTraceColor(mt.color, mt.slotIndex, theme);
       drawMathTrace(ctx, rect, mt, view, viewMode, mc.hex, mc.rgb);
     }
+  }
+
+  // Protocol decoder threshold lines & packet bubbles
+  if (opts.protocolResult) {
+    drawProtocolOverlay(
+      ctx,
+      rect,
+      opts.protocolResult,
+      scale,
+      view,
+      showCh1,
+      showCh2,
+      theme,
+      pal.ch1,
+      pal.ch2,
+    );
   }
 
   // Green read-only device cursors (from scopeState)

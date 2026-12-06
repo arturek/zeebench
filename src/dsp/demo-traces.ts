@@ -261,3 +261,209 @@ export function createXyLissajousDemoCapture(): CaptureItem {
     lcd: null,
   };
 }
+
+/**
+ * Dual-channel digital protocol demo:
+ *  - CH1: 115200 8N1 UART transmitting "ZeeBench!" (3.3 V logic)
+ *  - CH2: 5 kHz variable-duty PWM ramping 20% -> 80% (3.3 V logic)
+ */
+export function createUartDemoCapture(): CaptureItem {
+  const n = 6_000; // 1.2 ms total (100 µs/div) -> 5 MSa/s (0.2 µs/sample)
+  const totalTimeS = 1.2e-3;
+  const dt = totalTimeS / (n - 1);
+  const ch1 = new Uint8Array(n);
+  const ch2 = new Uint8Array(n);
+  const rand = mulberry32(115200);
+
+  const msg = "ZeeBench!";
+  const baud = 115200;
+  const bitS = 1 / baud;
+  const startOffsetS = 80e-6;
+  const byteGapS = 1.5 * bitS;
+
+  // Precompute UART bit timeline on CH1
+  const uartBits = new Uint8Array(n).fill(1); // idle high
+  let cursorS = startOffsetS;
+  for (let c = 0; c < msg.length; c++) {
+    const code = msg.charCodeAt(c);
+    // 1 start (0), 8 data bits LSB-first, 1 stop (1)
+    const bits = [0];
+    for (let b = 0; b < 8; b++) bits.push((code >> b) & 1);
+    bits.push(1);
+    for (let b = 0; b < bits.length; b++) {
+      const i0 = Math.max(0, Math.round((cursorS + b * bitS) / dt));
+      const i1 = Math.min(n, Math.round((cursorS + (b + 1) * bitS) / dt));
+      for (let i = i0; i < i1; i++) uartBits[i] = bits[b]!;
+    }
+    cursorS += bits.length * bitS + byteGapS;
+  }
+
+  // Build CH1 (upper half: +0.4V..+3.5V) and CH2 (lower half: -3.2V..-0.2V PWM)
+  for (let i = 0; i < n; i++) {
+    const t = i * dt;
+    const v1 = (uartBits[i] === 1 ? 3.3 : 0.0) + gaussian(rand) * 0.04;
+    ch1[i] = voltsToScreenByte(v1, 1.0);
+
+    const pwmPeriod = 200e-6; // 5 kHz -> 6 cycles
+    const cycIdx = Math.floor(t / pwmPeriod);
+    const phase = (t % pwmPeriod) / pwmPeriod;
+    const duty = Math.min(0.85, 0.2 + cycIdx * 0.12);
+    const v2 = (phase < duty ? -0.3 : -3.3) + gaussian(rand) * 0.04;
+    ch2[i] = voltsToScreenByte(v2, 1.0);
+  }
+
+  return {
+    id: makeId("demo_uart"),
+    kind: "fpga-dump",
+    title: "Demo: UART 115.2k + PWM (CH1/CH2)",
+    createdAt: new Date().toISOString(),
+    deviceModel: "zeebench Demo",
+    rawBytes: ch1.slice(),
+    ch1: { kind: "raw", samples: ch1 },
+    ch2: { kind: "raw", samples: ch2 },
+    visibleRange: null,
+    scopeState: {
+      timebaseLabel: "100µs",
+      timebaseNsPerDiv: 100_000,
+      sampleRateHz: 5_000_000,
+      bufferDepth: n,
+      triggerSource: "CH1",
+      triggerMode: "Normal",
+      triggerEdge: "Fall",
+      triggerLevelV: 1.65,
+      triggerDelayS: 0,
+      ch1: {
+        vdivV: 1.0,
+        coupling: "DC",
+        probe: "×1",
+        probeMode: 0,
+        vOffsetV: 0,
+        zeroVoltPixels: 0,
+        measurements: null,
+      },
+      ch2: {
+        vdivV: 1.0,
+        coupling: "DC",
+        probe: "×1",
+        probeMode: 0,
+        vOffsetV: 0,
+        zeroVoltPixels: 0,
+        measurements: null,
+      },
+      cursorsXEnable: false,
+      cursorsYEnable: false,
+      cursorX1Frac: 0.25,
+      cursorX2Frac: 0.75,
+      cursorY1Frac: 0.25,
+      cursorY2Frac: 0.75,
+      activeChannel: 0,
+    },
+    lcd: null,
+  };
+}
+
+/**
+ * Dual-channel 100 kHz I²C write demo (CH1 = SCL, CH2 = SDA):
+ *  START -> W 0x3C ACK -> 0x00 ACK -> 0xAF ACK -> 0x42 ACK -> STOP
+ */
+export function createI2cDemoCapture(): CaptureItem {
+  const n = 4_800; // 600 µs total (50 µs/div) -> 8 MSa/s
+  const ch1 = new Uint8Array(n);
+  const ch2 = new Uint8Array(n);
+  const scl = new Uint8Array(n).fill(1);
+  const sda = new Uint8Array(n).fill(1);
+  const rand = mulberry32(40033);
+
+  let pos = 300;
+  const setLevel = (len: number, c: 0 | 1, d: 0 | 1) => {
+    const end = Math.min(n, pos + len);
+    for (let i = pos; i < end; i++) {
+      scl[i] = c;
+      sda[i] = d;
+    }
+    pos = end;
+  };
+
+  // START: SDA falls while SCL high, then SCL falls
+  setLevel(40, 1, 0);
+  setLevel(40, 0, 0);
+
+  const sendByte = (byteVal: number, ack: 0 | 1) => {
+    for (let b = 7; b >= 0; b--) {
+      const bit = ((byteVal >> b) & 1) as 0 | 1;
+      setLevel(22, 0, bit);
+      setLevel(44, 1, bit);
+      setLevel(22, 0, bit);
+    }
+    // 9th clock = ACK (0) / NACK (1)
+    setLevel(22, 0, ack);
+    setLevel(44, 1, ack);
+    setLevel(22, 0, ack);
+    setLevel(30, 0, 0);
+  };
+
+  sendByte((0x3c << 1) | 0, 0); // Write 0x3C + ACK
+  sendByte(0x00, 0); // Register 0x00 + ACK
+  sendByte(0xaf, 0); // Display ON 0xAF + ACK
+  sendByte(0x42, 0); // Data 0x42 + ACK
+
+  // STOP: SCL rises while SDA low, then SDA rises
+  setLevel(40, 1, 0);
+  setLevel(120, 1, 1);
+
+  for (let i = 0; i < n; i++) {
+    const v1 = (scl[i] === 1 ? 3.2 : 0.4) + gaussian(rand) * 0.03;
+    const v2 = (sda[i] === 1 ? -0.4 : -3.2) + gaussian(rand) * 0.03;
+    ch1[i] = voltsToScreenByte(v1, 1.0);
+    ch2[i] = voltsToScreenByte(v2, 1.0);
+  }
+
+  return {
+    id: makeId("demo_i2c"),
+    kind: "fpga-dump",
+    title: "Demo: I²C 100kHz Write 0x3C (SCL/SDA)",
+    createdAt: new Date().toISOString(),
+    deviceModel: "zeebench Demo",
+    rawBytes: ch1.slice(),
+    ch1: { kind: "raw", samples: ch1 },
+    ch2: { kind: "raw", samples: ch2 },
+    visibleRange: null,
+    scopeState: {
+      timebaseLabel: "50µs",
+      timebaseNsPerDiv: 50_000,
+      sampleRateHz: 8_000_000,
+      bufferDepth: n,
+      triggerSource: "CH2",
+      triggerMode: "Normal",
+      triggerEdge: "Fall",
+      triggerLevelV: -1.8,
+      triggerDelayS: 0,
+      ch1: {
+        vdivV: 1.0,
+        coupling: "DC",
+        probe: "×1",
+        probeMode: 0,
+        vOffsetV: 0,
+        zeroVoltPixels: 0,
+        measurements: null,
+      },
+      ch2: {
+        vdivV: 1.0,
+        coupling: "DC",
+        probe: "×1",
+        probeMode: 0,
+        vOffsetV: 0,
+        zeroVoltPixels: 0,
+        measurements: null,
+      },
+      cursorsXEnable: false,
+      cursorsYEnable: false,
+      cursorX1Frac: 0.25,
+      cursorX2Frac: 0.75,
+      cursorY1Frac: 0.25,
+      cursorY2Frac: 0.75,
+      activeChannel: 0,
+    },
+    lcd: null,
+  };
+}
