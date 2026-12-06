@@ -15,6 +15,7 @@ import {
   distinctValues,
   isUnitAxis,
   panAxis,
+  resizeAxisEdge,
   smoothSamples,
   zoomAxisAt,
 } from "./decimate.ts";
@@ -54,6 +55,23 @@ describe("Plot decimation, zoom/pan, and scale isolation", () => {
     const panned = panAxis(zoomedIn, 10, X_LIMITS);
     expect(panned.hi).toBeCloseTo(1, 6);
     expect(panned.lo).toBeCloseTo(0.5, 6);
+
+    // Resize left/right edges while keeping opposite edge fixed and enforcing minSpan/limits
+    const widenedLeft = resizeAxisEdge({ lo: 0.3, hi: 0.7 }, "lo", 0.1, 0.05, X_LIMITS);
+    expect(widenedLeft.lo).toBeCloseTo(0.1, 6);
+    expect(widenedLeft.hi).toBeCloseTo(0.7, 6);
+
+    const clampedLeft = resizeAxisEdge({ lo: 0.3, hi: 0.7 }, "lo", 0.9, 0.05, X_LIMITS);
+    expect(clampedLeft.lo).toBeCloseTo(0.65, 6);
+    expect(clampedLeft.hi).toBeCloseTo(0.7, 6);
+
+    const widenedRight = resizeAxisEdge({ lo: 0.3, hi: 0.7 }, "hi", 1.2, 0.05, X_LIMITS);
+    expect(widenedRight.lo).toBeCloseTo(0.3, 6);
+    expect(widenedRight.hi).toBeCloseTo(1.0, 6);
+
+    const clampedRight = resizeAxisEdge({ lo: 0.3, hi: 0.7 }, "hi", 0.1, 0.05, X_LIMITS);
+    expect(clampedRight.lo).toBeCloseTo(0.3, 6);
+    expect(clampedRight.hi).toBeCloseTo(0.35, 6);
   });
 
   it("exports calibrated CSV using per-capture scale", () => {

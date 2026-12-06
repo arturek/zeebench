@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { mathValueToUnitY, type ComputedMathTrace } from "../dsp/math.ts";
-import type { CaptureItem, WaveformChannel } from "../model/capture.ts";
+import { getSampleCount, type CaptureItem, type WaveformChannel } from "../model/capture.ts";
 import {
   UNIT_VIEW,
   X_LIMITS,
@@ -10,6 +10,7 @@ import {
   columnSpansFloat,
   isUnitAxis,
   panAxis,
+  resizeAxisEdge,
   screenByteToUnitY,
   type PlotView,
 } from "../plot/decimate.ts";
@@ -146,6 +147,49 @@ function drawMiniMathTrace(
   ctx.stroke();
 }
 
+type DragMode = "move" | "resize-left" | "resize-right";
+type HoverZone = DragMode | "outside";
+
+const EDGE_HIT_PX = 7;
+
+function computeBoxBounds(
+  view: PlotView,
+  width: number,
+  height: number,
+): { vx0: number; vx1: number; boxW: number; vy0: number; boxH: number } {
+  const raw0 = Math.max(0, Math.min(width, view.x.lo * width));
+  const raw1 = Math.max(0, Math.min(width, view.x.hi * width));
+  const rawW = raw1 - raw0;
+  let vx0 = raw0;
+  let boxW = rawW;
+  if (rawW < 4) {
+    boxW = 4;
+    const mid = (raw0 + raw1) / 2;
+    vx0 = Math.max(0, Math.min(width - boxW, mid - boxW / 2));
+  }
+  const vx1 = vx0 + boxW;
+  const vy0 = Math.max(0, Math.min(height, view.y.lo * height));
+  const vy1 = Math.max(0, Math.min(height, view.y.hi * height));
+  const boxH = Math.max(4, vy1 - vy0);
+  return { vx0, vx1, boxW, vy0, boxH };
+}
+
+function hitTestMinimapX(px: number, view: PlotView, width: number, height: number): HoverZone {
+  const { vx0, vx1, boxW } = computeBoxBounds(view, width, height);
+  // Keep inner center grabbable for panning even when zoomed deeply into a narrow box
+  const innerHit = boxW <= 6 ? 0 : Math.min(EDGE_HIT_PX, Math.max(2, boxW * 0.28));
+  const onLeft = px >= vx0 - EDGE_HIT_PX && px <= vx0 + innerHit;
+  const onRight = px >= vx1 - innerHit && px <= vx1 + EDGE_HIT_PX;
+
+  if (onLeft && onRight) {
+    return Math.abs(px - vx0) <= Math.abs(px - vx1) ? "resize-left" : "resize-right";
+  }
+  if (onLeft) return "resize-left";
+  if (onRight) return "resize-right";
+  if (px > vx0 && px < vx1) return "move";
+  return "outside";
+}
+
 export function ZoomMinimap({
   capture,
   view,
@@ -162,15 +206,18 @@ export function ZoomMinimap({
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const dragRef = useRef<{
-    mode: "move" | "jump";
+    mode: DragMode;
     startX: number;
     startY: number;
     startView: PlotView;
+    edgeOffsetPx: number;
   } | null>(null);
   const viewRef = useRef(view);
   viewRef.current = view;
 
   const [width, setWidth] = useState(600);
+  const [hoverZone, setHoverZone] = useState<HoverZone>("outside");
+  const [activeDragMode, setActiveDragMode] = useState<DragMode | null>(null);
   const height = 42;
 
   useEffect(() => {
@@ -234,17 +281,12 @@ export function ZoomMinimap({
     }
 
     // Viewport highlight box
-    const vx0 = Math.max(0, Math.min(width, view.x.lo * width));
-    const vx1 = Math.max(0, Math.min(width, view.x.hi * width));
-    const vy0 = Math.max(0, Math.min(height, view.y.lo * height));
-    const vy1 = Math.max(0, Math.min(height, view.y.hi * height));
-    const boxW = Math.max(4, vx1 - vx0);
-    const boxH = Math.max(4, vy1 - vy0);
+    const { vx0, vx1, boxW, vy0, boxH } = computeBoxBounds(view, width, height);
 
     // Dim everything outside the visible viewport box
     ctx.fillStyle = theme === "light" ? "rgba(15, 23, 42, 0.22)" : "rgba(6, 9, 13, 0.68)";
     ctx.fillRect(0, 0, vx0, height);
-    ctx.fillRect(vx0 + boxW, 0, Math.max(0, width - (vx0 + boxW)), height);
+    ctx.fillRect(vx1, 0, Math.max(0, width - vx1), height);
     ctx.fillRect(vx0, 0, boxW, vy0);
     ctx.fillRect(vx0, vy0 + boxH, boxW, Math.max(0, height - (vy0 + boxH)));
 
@@ -254,6 +296,29 @@ export function ZoomMinimap({
     ctx.strokeStyle = pal.zoomBorder;
     ctx.lineWidth = 1.5;
     ctx.strokeRect(vx0 + 0.75, vy0 + 0.75, Math.max(2, boxW - 1.5), Math.max(2, boxH - 1.5));
+
+    // Left / right resize grab handles
+    const activeEdge = activeDragMode ?? hoverZone;
+    const handleH = Math.min(18, Math.max(8, boxH - 8));
+    const handleY = vy0 + (boxH - handleH) / 2;
+    const drawEdgeHandle = (edgeX: number, active: boolean): void => {
+      const hw = active ? 4 : 3;
+      const hx = Math.max(0, Math.min(width - hw, edgeX - hw / 2));
+      if (active) {
+        ctx.strokeStyle = pal.zoomText;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(edgeX, vy0);
+        ctx.lineTo(edgeX, vy0 + boxH);
+        ctx.stroke();
+      }
+      ctx.fillStyle = active ? pal.zoomText : pal.zoomBorder;
+      ctx.beginPath();
+      ctx.roundRect(hx, handleY, hw, handleH, 1.5);
+      ctx.fill();
+    };
+    drawEdgeHandle(vx0, activeEdge === "resize-left");
+    drawEdgeHandle(vx1, activeEdge === "resize-right");
   }, [
     width,
     height,
@@ -267,6 +332,8 @@ export function ZoomMinimap({
     ch1Color,
     ch2Color,
     mathTraces,
+    hoverZone,
+    activeDragMode,
   ]);
 
   const jumpToPoint = (px: number, py: number, baseView: PlotView): PlotView => {
@@ -282,6 +349,8 @@ export function ZoomMinimap({
     };
   };
 
+  const minXSpan = Math.min(1, 10 / Math.max(10, getSampleCount(capture)));
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>): void => {
     if (e.button !== 0) return;
     const canvas = canvasRef.current;
@@ -292,30 +361,80 @@ export function ZoomMinimap({
     const py = e.clientY - r.top;
     const cur = viewRef.current;
 
-    const vx0 = cur.x.lo * width;
-    const vx1 = cur.x.hi * width;
-    const insideX = px >= vx0 - 4 && px <= vx1 + 4;
-
-    if (insideX) {
-      dragRef.current = { mode: "move", startX: px, startY: py, startView: cur };
+    const zone = hitTestMinimapX(px, cur, width, height);
+    if (zone === "resize-left") {
+      dragRef.current = {
+        mode: "resize-left",
+        startX: px,
+        startY: py,
+        startView: cur,
+        edgeOffsetPx: cur.x.lo * width - px,
+      };
+      setActiveDragMode("resize-left");
+    } else if (zone === "resize-right") {
+      dragRef.current = {
+        mode: "resize-right",
+        startX: px,
+        startY: py,
+        startView: cur,
+        edgeOffsetPx: cur.x.hi * width - px,
+      };
+      setActiveDragMode("resize-right");
+    } else if (zone === "move") {
+      dragRef.current = {
+        mode: "move",
+        startX: px,
+        startY: py,
+        startView: cur,
+        edgeOffsetPx: 0,
+      };
+      setActiveDragMode("move");
     } else {
       const jumped = jumpToPoint(px, py, cur);
       viewRef.current = jumped;
       onViewChange(jumped);
-      dragRef.current = { mode: "move", startX: px, startY: py, startView: jumped };
+      dragRef.current = {
+        mode: "move",
+        startX: px,
+        startY: py,
+        startView: jumped,
+        edgeOffsetPx: 0,
+      };
+      setActiveDragMode("move");
     }
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>): void => {
-    const drag = dragRef.current;
-    if (!drag) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const r = canvas.getBoundingClientRect();
     const px = e.clientX - r.left;
     const py = e.clientY - r.top;
+    const drag = dragRef.current;
 
-    const dx = (px - drag.startX) / Math.max(1, width);
+    if (!drag) {
+      const nextZone = hitTestMinimapX(px, viewRef.current, width, height);
+      setHoverZone((prev) => (prev === nextZone ? prev : nextZone));
+      return;
+    }
+
+    const safeW = Math.max(1, width);
+    if (drag.mode === "resize-left" || drag.mode === "resize-right") {
+      const target = (px + drag.edgeOffsetPx) / safeW;
+      const nextX = resizeAxisEdge(
+        drag.startView.x,
+        drag.mode === "resize-left" ? "lo" : "hi",
+        target,
+        minXSpan,
+        X_LIMITS,
+      );
+      const next: PlotView = { ...drag.startView, x: nextX };
+      viewRef.current = next;
+      onViewChange(next);
+      return;
+    }
+
+    const dx = (px - drag.startX) / safeW;
     const dy = isUnitAxis(drag.startView.y) ? 0 : (py - drag.startY) / Math.max(1, height);
     const next: PlotView = {
       x: panAxis(drag.startView.x, dx, X_LIMITS),
@@ -327,7 +446,25 @@ export function ZoomMinimap({
 
   const handlePointerUp = (): void => {
     dragRef.current = null;
+    setActiveDragMode(null);
   };
+
+  const handlePointerLeave = (): void => {
+    if (!dragRef.current) {
+      setHoverZone("outside");
+    }
+  };
+
+  const canvasCursor =
+    activeDragMode === "resize-left" || activeDragMode === "resize-right"
+      ? "ew-resize"
+      : activeDragMode === "move"
+        ? "grabbing"
+        : hoverZone === "resize-left" || hoverZone === "resize-right"
+          ? "ew-resize"
+          : hoverZone === "move"
+            ? "grab"
+            : "pointer";
 
   const zoomParts: string[] = [];
   if (!isUnitAxis(view.x)) zoomParts.push(`X ×${(1 / axisSpan(view.x)).toFixed(1)}`);
@@ -350,11 +487,13 @@ export function ZoomMinimap({
         <canvas
           ref={canvasRef}
           className="minimap-canvas"
-          title="Click or drag viewport box to pan across full capture · Double-click to reset zoom"
+          style={{ cursor: canvasCursor }}
+          title="Drag viewport box to pan · Drag left/right edges to resize zoom · Click outside to jump · Double-click to reset zoom"
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
+          onPointerLeave={handlePointerLeave}
           onDoubleClick={() => onViewChange(UNIT_VIEW)}
         />
       </div>

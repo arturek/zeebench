@@ -241,6 +241,27 @@ export function panAxis(view: AxisView, delta: number, limits: AxisLimits): Axis
   return clampWithin(view.lo + delta, axisSpan(view), limits);
 }
 
+/**
+ * Resize an axis window by moving either its `lo` (left/top) or `hi` (right/bottom)
+ * edge to `target`, enforcing `minSpan` and `limits` while holding the opposite edge fixed.
+ */
+export function resizeAxisEdge(
+  view: AxisView,
+  edge: "lo" | "hi",
+  target: number,
+  minSpan: number,
+  limits: AxisLimits,
+): AxisView {
+  const maxSpan = limits.hi - limits.lo;
+  const effMin = Math.max(MIN_SPAN_FLOOR, Math.min(maxSpan, minSpan));
+  if (edge === "lo") {
+    const clampedLo = Math.max(limits.lo, Math.min(view.hi - effMin, target));
+    return { lo: clampedLo, hi: view.hi };
+  }
+  const clampedHi = Math.min(limits.hi, Math.max(view.lo + effMin, target));
+  return { lo: view.lo, hi: clampedHi };
+}
+
 /** Convert a screen-coordinate ADC byte (0..255) to unit Y (0 = top grid, 1 = bottom grid). */
 export function screenByteToUnitY(screenByte: number): number {
   return (screenByte - SCREEN_TOP_ADC) / SCREEN_HEIGHT_PX;
