@@ -37,6 +37,7 @@ import {
   captureFromZwShot,
   capturesToZwCapRecords,
   exportCaptureCsv,
+  getSampleCount,
   resolveCaptureScale,
   type CaptureItem,
 } from "./model/capture.ts";
@@ -77,6 +78,10 @@ import { parseZwEnv } from "./parsers/zwenv.ts";
 import { buildPersistManifest, parseZwFlash } from "./parsers/zwflsh.ts";
 import { parseZwShot } from "./parsers/zwshot.ts";
 import { UNIT_VIEW, type PlotView } from "./plot/decimate.ts";
+import {
+  PhosphorPersistenceAccumulator,
+  type PersistenceMode,
+} from "./plot/persistence.ts";
 import { renderCapturePngBlob, type CursorState } from "./plot/scope-canvas.ts";
 import { toHex } from "./protocol/bytes.ts";
 import { playCaptureBeep } from "./storage/audio.ts";
@@ -180,6 +185,11 @@ export function App() {
   livePreviewRef.current = livePreview;
   const pendingLivePreviewRef = useRef<CaptureItem | null>(null);
   const livePreviewRafRef = useRef<number | null>(null);
+  const persistenceAccRef = useRef<PhosphorPersistenceAccumulator>(
+    new PhosphorPersistenceAccumulator(),
+  );
+  const [persistenceFrameCount, setPersistenceFrameCount] = useState(0);
+  const [persistenceRevision, setPersistenceRevision] = useState(0);
   const [deletedUndo, setDeletedUndo] = useState<CaptureItem | null>(null);
 
   // Connection state
@@ -399,6 +409,10 @@ export function App() {
     if (typeof requestAnimationFrame !== "function") {
       pendingLivePreviewRef.current = null;
       setLivePreview(item);
+      setPersistenceFrameCount(persistenceAccRef.current.frameCount);
+      if (persistenceAccRef.current.frameCount > 0) {
+        setPersistenceRevision((r) => r + 1);
+      }
       return;
     }
     if (livePreviewRafRef.current !== null) return;
@@ -406,13 +420,91 @@ export function App() {
       livePreviewRafRef.current = null;
       const next = pendingLivePreviewRef.current;
       pendingLivePreviewRef.current = null;
-      if (next) setLivePreview(next);
+      if (next) {
+        setLivePreview(next);
+        const count = persistenceAccRef.current.frameCount;
+        setPersistenceFrameCount(count);
+        if (count > 0) {
+          setPersistenceRevision((r) => r + 1);
+        }
+      }
     });
   }, []);
 
   // Display / cursor / zoom state (view tied to capture id)
   const [plotMode, setPlotMode] = useState<PlotMode>("yt");
+  const plotModeRef = useRef<PlotMode>(plotMode);
+  plotModeRef.current = plotMode;
   const [xySwapAxes, setXySwapAxes] = useState(false);
+  const xySwapAxesRef = useRef(xySwapAxes);
+  xySwapAxesRef.current = xySwapAxes;
+
+  const clearPersistence = useCallback(() => {
+    const hadFrames = persistenceAccRef.current.frameCount > 0;
+    persistenceAccRef.current.clear();
+    if (hadFrames) {
+      setPersistenceFrameCount(0);
+      setPersistenceRevision((r) => r + 1);
+    }
+  }, []);
+
+  const accumulatePersistenceFrame = useCallback(
+    (item: CaptureItem, modeOverride?: PersistenceMode): number => {
+      const mode = modeOverride ?? settingsRef.current.persistenceMode ?? "off";
+      if (mode === "off" || item.kind === "lcd-screenshot") return 0;
+      const curPlot = plotModeRef.current;
+      if (curPlot !== "yt" && curPlot !== "xy") return 0;
+      const sc = resolveCaptureScale(item, settingsRef.current.manualScale);
+      const useSlice = settingsRef.current.useVisibleSlice;
+      const nowMs = performance.now();
+      if (curPlot === "xy") {
+        const swap = xySwapAxesRef.current;
+        const xy = extractXyData(item, sc, useSlice, swap);
+        const totalPts = getSampleCount(item);
+        const hasFull = Boolean(
+          item.visibleRange &&
+            (item.visibleRange.start > 0 || item.visibleRange.end < totalPts),
+        );
+        return persistenceAccRef.current.accumulateXy(
+          xy,
+          sc,
+          swap,
+          !useSlice && hasFull,
+          mode,
+          nowMs,
+        );
+      }
+      return persistenceAccRef.current.accumulateYt(item, sc, useSlice, mode, nowMs);
+    },
+    [],
+  );
+
+  const handlePersistenceModeChange = useCallback(
+    (nextMode: PersistenceMode) => {
+      setSettings((s) => ({ ...s, persistenceMode: nextMode }));
+      if (nextMode === "off") {
+        clearPersistence();
+        return;
+      }
+      // If user turns persistence on while viewing an active/frozen live waveform,
+      // seed frame #1 immediately so the very next sweep starts overlaying cleanly.
+      const curLive = livePreviewRef.current;
+      if (
+        curLive &&
+        curLive.kind !== "lcd-screenshot" &&
+        persistenceAccRef.current.frameCount === 0
+      ) {
+        const count = accumulatePersistenceFrame(curLive, nextMode);
+        setPersistenceFrameCount(count);
+        if (count > 0) {
+          setPersistenceRevision((r) => r + 1);
+        }
+      } else {
+        setPersistenceRevision((r) => r + 1);
+      }
+    },
+    [accumulatePersistenceFrame, clearPersistence],
+  );
   const [showCh1, setShowCh1] = useState(true);
   const [showCh2, setShowCh2] = useState(true);
   const [showDeviceX, setShowDeviceX] = useState(false);
@@ -509,6 +601,27 @@ export function App() {
     if (livePreview) return livePreview;
     return captures.find((c) => c.id === selectedId) ?? captures[captures.length - 1] ?? null;
   }, [livePreview, captures, selectedId]);
+
+  const hasLiveWaveform = Boolean(livePreview && livePreview.kind !== "lcd-screenshot");
+  useEffect(() => {
+    if (!hasLiveWaveform) {
+      clearPersistence();
+    }
+  }, [hasLiveWaveform, clearPersistence]);
+
+  useEffect(() => {
+    clearPersistence();
+  }, [plotMode, xySwapAxes, settings.useVisibleSlice, clearPersistence]);
+
+  const persistenceMode = settings.persistenceMode ?? "off";
+  const activePersistence =
+    hasLiveWaveform &&
+    activeCapture &&
+    livePreview &&
+    activeCapture.id === livePreview.id &&
+    (plotMode === "yt" || plotMode === "xy")
+      ? persistenceAccRef.current.getRenderData(plotMode, persistenceMode)
+      : null;
 
   const activeView =
     activeCapture && viewState.captureId === activeCapture.id ? viewState.view : UNIT_VIEW;
@@ -1274,6 +1387,7 @@ export function App() {
       const status = `FPGA CH1=${dump.rawCh1.length}${dump.rawCh2 ? ` CH2=${dump.rawCh2.length}` : ""} (${dump.scopeState.timebaseLabel}/div) in ${res.elapsedMs.toFixed(0)} ms`;
       if (updateStatus) setStatusText(status);
       if (live) {
+        accumulatePersistenceFrame(item);
         scheduleLivePreview(item);
       } else {
         addCapture(item, true);
@@ -1284,7 +1398,7 @@ export function App() {
       }
       return status;
     },
-    [addCapture, appendLog, scheduleLivePreview],
+    [accumulatePersistenceFrame, addCapture, appendLog, scheduleLivePreview],
   );
 
   const runEnvelopeCapture = useCallback(async (): Promise<string> => {
@@ -1296,9 +1410,10 @@ export function App() {
       return "Scope reports BUSY (waiting for trigger)";
     }
     const item = captureFromZwEnv(env, res.data, undefined, LIVE_ENV_PREVIEW_ID);
+    accumulatePersistenceFrame(item);
     scheduleLivePreview(item);
     return `Live ENV ${env.columns} cols${env.ch2Enabled ? " · 2-CH" : " · 1-CH"} (${env.scopeState.timebaseLabel}/div) in ${res.elapsedMs.toFixed(0)} ms`;
-  }, [scheduleLivePreview]);
+  }, [accumulatePersistenceFrame, scheduleLivePreview]);
 
   const handleCaptureLcd = async (): Promise<void> => {
     setBusy(true);
@@ -1429,6 +1544,9 @@ export function App() {
       if (pending) {
         livePreviewRef.current = pending;
         setLivePreview(pending);
+        const count = persistenceAccRef.current.frameCount;
+        setPersistenceFrameCount(count);
+        if (count > 0) setPersistenceRevision((r) => r + 1);
       }
 
       const secs = ((performance.now() - tStart) / 1000).toFixed(1);
@@ -1437,19 +1555,36 @@ export function App() {
         "dim",
       );
 
+      const shouldFreeze = freezeOnStopRef.current && !skipStopFullCaptureRef.current;
+      const hasActivePersistence =
+        (settingsRef.current.persistenceMode ?? "off") !== "off" &&
+        persistenceAccRef.current.frameCount >= 2;
       const shouldAutoFetchFull =
         mode === "fpga" &&
         usedFastEnvelope &&
         !hadError &&
         !skipStopFullCaptureRef.current &&
-        linkRef.current !== null;
-      const shouldFreeze = freezeOnStopRef.current && !skipStopFullCaptureRef.current;
+        linkRef.current !== null &&
+        (shouldFreeze || !hasActivePersistence);
       freezeOnStopRef.current = false;
       skipStopFullCaptureRef.current = false;
       pollActiveRef.current = null;
       setPollMode(null);
       setLiveActiveSubmode(null);
       setLiveFps(null);
+
+      if (hasActivePersistence && !shouldFreeze && mode === "fpga" && usedFastEnvelope && !hadError) {
+        const persistCount = persistenceAccRef.current.frameCount;
+        setPersistenceFrameCount(persistCount);
+        setPersistenceRevision((r) => r + 1);
+        setStatusText(
+          `Frozen persistence (${persistCount} sweeps) — click Clear or FPGA Capture for a single 60k sweep`,
+        );
+        appendLog(
+          `Kept frozen multi-frame persistence (${persistCount} sweeps); skipped auto 60k overwrite on Live stop.`,
+          "ok",
+        );
+      }
 
       try {
         if (shouldAutoFetchFull && linkRef.current) {
@@ -1469,8 +1604,11 @@ export function App() {
               );
             } else {
               const fullPreview = captureFromZwDump(dump, res.data, undefined, LIVE_FPGA_PREVIEW_ID);
+              const persistCount = accumulatePersistenceFrame(fullPreview);
               livePreviewRef.current = fullPreview;
               setLivePreview(fullPreview);
+              setPersistenceFrameCount(persistCount);
+              if (persistCount > 0) setPersistenceRevision((r) => r + 1);
               setStatusText(
                 `Frozen full 60k FPGA capture (${dump.rawCh1.length.toLocaleString()} pts, ${dump.scopeState.timebaseLabel}/div) in ${res.elapsedMs.toFixed(0)} ms`,
               );
@@ -1850,6 +1988,7 @@ export function App() {
       ch2Color,
       mathTraces,
       protocolResult,
+      persistence: activePersistence,
     });
   };
 
@@ -2615,6 +2754,10 @@ export function App() {
             fftView={activeFftView}
             viewMode={settings.viewMode}
             envelopeStyle={settings.envelopeStyle ?? "band"}
+            persistenceMode={persistenceMode}
+            persistence={activePersistence}
+            persistenceFrameCount={persistenceFrameCount}
+            persistenceRevision={persistenceRevision}
             canvasFontScale={settings.canvasFontScale ?? 1}
             showCh1={showCh1}
             showCh2={showCh2}
@@ -2682,6 +2825,8 @@ export function App() {
             onToggleDeviceY={setShowDeviceY}
             onViewModeChange={(viewMode) => setSettings((s) => ({ ...s, viewMode }))}
             onEnvelopeStyleChange={(envelopeStyle) => setSettings((s) => ({ ...s, envelopeStyle }))}
+            onPersistenceModeChange={handlePersistenceModeChange}
+            onClearPersistence={clearPersistence}
             onCanvasFontScaleChange={(canvasFontScale) =>
               setSettings((s) => ({ ...s, canvasFontScale }))
             }

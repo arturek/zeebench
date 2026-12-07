@@ -71,6 +71,13 @@ import {
   interpolateSincFloatCurve,
   shadePhosphorRgba,
 } from "./dsp.ts";
+import {
+  formatPersistenceShortLabel,
+  shadePersistenceRgba,
+  type PersistenceMode,
+  type PersistencePlane,
+  type PersistenceRenderData,
+} from "./persistence.ts";
 
 export type ViewMode = "line" | "dot" | "smooth" | "sinc" | "phosphor";
 export type EnvelopeStyle = "band" | "outline" | "mid" | "bars";
@@ -140,6 +147,7 @@ export interface ScopeRenderOptions {
   mathColor?: string | null;
   mathTraces?: readonly ComputedMathTrace[];
   protocolResult?: ProtocolDecodeResult | null;
+  persistence?: PersistenceRenderData | null;
   fontScale?: number;
   suppressEmptyHint?: boolean;
 }
@@ -423,6 +431,67 @@ function getSharedPhosphorCanvas(w: number, h: number): HTMLCanvasElement {
   if (sharedPhosphorCanvas.width !== w) sharedPhosphorCanvas.width = w;
   if (sharedPhosphorCanvas.height !== h) sharedPhosphorCanvas.height = h;
   return sharedPhosphorCanvas;
+}
+
+function drawPersistenceYtPlane(
+  ctx: CanvasRenderingContext2D,
+  rect: PlotRect,
+  plane: PersistencePlane,
+  view: PlotView,
+  rgb: readonly [number, number, number],
+  mode: PersistenceMode,
+  theme: "dark" | "light",
+): void {
+  if (plane.maxCount <= 0) return;
+  const rgba = shadePersistenceRgba(plane, rgb, mode, theme);
+  const off = getSharedPhosphorCanvas(plane.width, plane.height);
+  const offCtx = off.getContext("2d");
+  if (!offCtx) return;
+  const img = offCtx.createImageData(plane.width, plane.height);
+  img.data.set(rgba);
+  offCtx.putImageData(img, 0, 0);
+
+  // Align pixel centers (gx + 0.5, gy + 0.5) exactly with data coordinates [0..1] x [0..255]
+  const denomX = Math.max(1, plane.width - 1);
+  const dx0 = rect.left + axisToScreen(view.x, -0.5 / denomX) * rect.width;
+  const dx1 = rect.left + axisToScreen(view.x, (plane.width - 0.5) / denomX) * rect.width;
+  const dy0 = rect.top + axisToScreen(view.y, screenByteToUnitY(-0.5)) * rect.height;
+  const dy1 = rect.top + axisToScreen(view.y, screenByteToUnitY(plane.height - 0.5)) * rect.height;
+
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(off, dx0, dy0, dx1 - dx0, dy1 - dy0);
+  ctx.restore();
+}
+
+function drawPersistenceXyPlane(
+  ctx: CanvasRenderingContext2D,
+  rect: PlotRect,
+  plane: PersistencePlane,
+  view: PlotView,
+  rgb: readonly [number, number, number],
+  mode: PersistenceMode,
+  theme: "dark" | "light",
+): void {
+  if (plane.maxCount <= 0) return;
+  const rgba = shadePersistenceRgba(plane, rgb, mode, theme);
+  const off = getSharedPhosphorCanvas(plane.width, plane.height);
+  const offCtx = off.getContext("2d");
+  if (!offCtx) return;
+  const img = offCtx.createImageData(plane.width, plane.height);
+  img.data.set(rgba);
+  offCtx.putImageData(img, 0, 0);
+
+  // gx = 255 - xByte maps left (-4 div+) to right (+4 div+); gy = yByte maps top to bottom
+  const dx0 = rect.left + axisToScreen(view.x, screenByteToXyUnitX(plane.width - 0.5)) * rect.width;
+  const dx1 = rect.left + axisToScreen(view.x, screenByteToXyUnitX(-0.5)) * rect.width;
+  const dy0 = rect.top + axisToScreen(view.y, screenByteToUnitY(-0.5)) * rect.height;
+  const dy1 = rect.top + axisToScreen(view.y, screenByteToUnitY(plane.height - 0.5)) * rect.height;
+
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(off, dx0, dy0, dx1 - dx0, dy1 - dy0);
+  ctx.restore();
 }
 
 function drawTrace(
@@ -1014,30 +1083,59 @@ export function renderScopeCanvas(
   }
 
   // Traces (CH2 underneath CH1)
+  const ytPersist =
+    opts.persistence && opts.persistence.plotMode === "yt" && opts.persistence.frameCount >= 2
+      ? opts.persistence
+      : null;
+
   if (capture) {
     if (showCh2 && capture.ch2) {
-      drawTrace(
-        ctx,
-        rect,
-        getSlice(capture.ch2, capture, opts.useVisibleSlice),
-        view,
-        viewMode,
-        envelopeStyle,
-        pal.ch2,
-        pal.ch2Rgb,
-      );
+      if (ytPersist?.ch2) {
+        drawPersistenceYtPlane(
+          ctx,
+          rect,
+          ytPersist.ch2,
+          view,
+          pal.ch2Rgb,
+          ytPersist.mode,
+          theme,
+        );
+      } else {
+        drawTrace(
+          ctx,
+          rect,
+          getSlice(capture.ch2, capture, opts.useVisibleSlice),
+          view,
+          viewMode,
+          envelopeStyle,
+          pal.ch2,
+          pal.ch2Rgb,
+        );
+      }
     }
     if (showCh1 && capture.ch1) {
-      drawTrace(
-        ctx,
-        rect,
-        getSlice(capture.ch1, capture, opts.useVisibleSlice),
-        view,
-        viewMode,
-        envelopeStyle,
-        pal.ch1,
-        pal.ch1Rgb,
-      );
+      if (ytPersist?.ch1) {
+        drawPersistenceYtPlane(
+          ctx,
+          rect,
+          ytPersist.ch1,
+          view,
+          pal.ch1Rgb,
+          ytPersist.mode,
+          theme,
+        );
+      } else {
+        drawTrace(
+          ctx,
+          rect,
+          getSlice(capture.ch1, capture, opts.useVisibleSlice),
+          view,
+          viewMode,
+          envelopeStyle,
+          pal.ch1,
+          pal.ch1Rgb,
+        );
+      }
     }
     for (const mt of mathTraces) {
       const mc = resolveMathTraceColor(mt.color, mt.slotIndex, theme);
@@ -1309,28 +1407,50 @@ export function renderScopeCanvas(
     }
   }
 
-  // Zoom indicator badge
+  // Zoom indicator badge + Persistence badge (top-right inside plot)
+  let topRightBadgeY = rect.top + 8;
+  const topRightBadgeH = Math.round(20 * fs);
   if (!isUnitView(view)) {
     const parts: string[] = [];
     if (!isUnitAxis(view.x)) parts.push(`X ×${(1 / axisSpan(view.x)).toFixed(1)}`);
     if (!isUnitAxis(view.y)) parts.push(`Y ×${(1 / axisSpan(view.y)).toFixed(1)}`);
     const label = parts.join("  ");
     ctx.font = monoFont(11, fs, 600);
-    const badgeH = Math.round(20 * fs);
     const tw = ctx.measureText(label).width;
     const bx = rect.right - tw - 18;
-    const by = rect.top + 8;
+    const by = topRightBadgeY;
     ctx.fillStyle = pal.pillBg;
     ctx.strokeStyle = pal.zoomBorder;
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.roundRect(bx, by, tw + 12, badgeH, 4);
+    ctx.roundRect(bx, by, tw + 12, topRightBadgeH, 4);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = pal.zoomText;
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    ctx.fillText(label, bx + 6, by + badgeH / 2);
+    ctx.fillText(label, bx + 6, by + topRightBadgeH / 2);
+    topRightBadgeY += topRightBadgeH + 4;
+  }
+
+  if (ytPersist) {
+    const modeTag = formatPersistenceShortLabel(ytPersist.mode);
+    const label = `PERSIST ${modeTag} · ${ytPersist.frameCount} sweeps`;
+    ctx.font = monoFont(11, fs, 600);
+    const tw = ctx.measureText(label).width;
+    const bx = rect.right - tw - 18;
+    const by = topRightBadgeY;
+    ctx.fillStyle = pal.pillBg;
+    ctx.strokeStyle = pal.ch1;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, tw + 12, topRightBadgeH, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = pal.ch1;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, bx + 6, by + topRightBadgeH / 2);
   }
 
   // Math channel legend & vertical scale badges (stacked bottom-left inside plot)
@@ -1497,6 +1617,7 @@ export interface XyRenderOptions {
   theme?: "dark" | "light";
   ch1Color?: string | null;
   ch2Color?: string | null;
+  persistence?: PersistenceRenderData | null;
   fontScale?: number;
 }
 
@@ -1585,7 +1706,15 @@ export function renderXyCanvas(
     ctx.setLineDash([]);
   }
 
-  // Draw XY trace across all 5 view modes
+  // Draw XY trace across all 5 view modes (or multi-frame persistence cloud when active)
+  const xyPersist =
+    opts.persistence &&
+    opts.persistence.plotMode === "xy" &&
+    opts.persistence.frameCount >= 2 &&
+    opts.persistence.xy
+      ? opts.persistence
+      : null;
+
   if (xy && xy.count > 0) {
     const mapXByte = (raw: number): number =>
       rect.left + axisToScreen(view.x, screenByteToXyUnitX(raw)) * rect.width;
@@ -1595,7 +1724,17 @@ export function renderXyCanvas(
     const traceColor = pal.ch1;
     const traceRgb = pal.ch1Rgb;
 
-    if (viewMode === "phosphor") {
+    if (xyPersist?.xy) {
+      drawPersistenceXyPlane(
+        ctx,
+        rect,
+        xyPersist.xy,
+        view,
+        traceRgb,
+        xyPersist.mode,
+        theme,
+      );
+    } else if (viewMode === "phosphor") {
       const pw = Math.max(1, Math.floor(rect.width));
       const ph = Math.max(1, Math.floor(rect.height));
       const density = buildXyPhosphorDensity(xy.xBytes, xy.yBytes, view, pw, ph);
@@ -1795,28 +1934,50 @@ export function renderXyCanvas(
     );
   }
 
-  // Zoom badge (top-right inside plot)
+  // Zoom badge + Persistence badge (top-right inside plot)
+  let topRightBadgeY = rect.top + 8;
+  const topRightBadgeH = Math.round(20 * fs);
   if (!isUnitView(view)) {
     const parts: string[] = [];
     if (!isUnitAxis(view.x)) parts.push(`X ×${(1 / axisSpan(view.x)).toFixed(1)}`);
     if (!isUnitAxis(view.y)) parts.push(`Y ×${(1 / axisSpan(view.y)).toFixed(1)}`);
     const label = parts.join("  ");
     ctx.font = monoFont(11, fs, 600);
-    const badgeH = Math.round(20 * fs);
     const tw = ctx.measureText(label).width;
     const bx = rect.right - tw - 18;
-    const by = rect.top + 8;
+    const by = topRightBadgeY;
     ctx.fillStyle = pal.pillBg;
     ctx.strokeStyle = pal.zoomBorder;
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.roundRect(bx, by, tw + 12, badgeH, 4);
+    ctx.roundRect(bx, by, tw + 12, topRightBadgeH, 4);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = pal.zoomText;
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    ctx.fillText(label, bx + 6, by + badgeH / 2);
+    ctx.fillText(label, bx + 6, by + topRightBadgeH / 2);
+    topRightBadgeY += topRightBadgeH + 4;
+  }
+
+  if (xyPersist) {
+    const modeTag = formatPersistenceShortLabel(xyPersist.mode);
+    const label = `PERSIST ${modeTag} · ${xyPersist.frameCount} sweeps`;
+    ctx.font = monoFont(11, fs, 600);
+    const tw = ctx.measureText(label).width;
+    const bx = rect.right - tw - 18;
+    const by = topRightBadgeY;
+    ctx.fillStyle = pal.pillBg;
+    ctx.strokeStyle = pal.ch1;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, tw + 12, topRightBadgeH, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = pal.ch1;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, bx + 6, by + topRightBadgeH / 2);
   }
 
   // Compact XY phase/correlation badge (bottom-left inside plot)
@@ -2649,6 +2810,7 @@ export async function renderCapturePngBlob(
       theme: opts.theme,
       ch1Color: opts.ch1Color,
       ch2Color: opts.ch2Color,
+      persistence: opts.persistence,
       fontScale: opts.fontScale,
     });
   } else if (opts.plotMode === "fft") {

@@ -34,6 +34,11 @@ import {
   type PlotView,
 } from "../plot/decimate.ts";
 import {
+  PERSISTENCE_MODE_OPTIONS,
+  type PersistenceMode,
+  type PersistenceRenderData,
+} from "../plot/persistence.ts";
+import {
   CANVAS_FONT_SCALE_OPTIONS,
   computePlotRect,
   normalizeCanvasFontScale,
@@ -64,6 +69,10 @@ export interface ScopeViewportProps {
   fftView: PlotView;
   viewMode: ViewMode;
   envelopeStyle: EnvelopeStyle;
+  persistenceMode: PersistenceMode;
+  persistence: PersistenceRenderData | null;
+  persistenceFrameCount: number;
+  persistenceRevision: number;
   canvasFontScale: number;
   showCh1: boolean;
   showCh2: boolean;
@@ -115,6 +124,8 @@ export interface ScopeViewportProps {
   onToggleDeviceY: (val: boolean) => void;
   onViewModeChange: (mode: ViewMode) => void;
   onEnvelopeStyleChange: (style: EnvelopeStyle) => void;
+  onPersistenceModeChange: (mode: PersistenceMode) => void;
+  onClearPersistence: () => void;
   onCanvasFontScaleChange: (scale: number) => void;
   onToggleScales: (val: boolean) => void;
   onToggleBigReadouts: (val: boolean) => void;
@@ -147,6 +158,10 @@ export function ScopeViewport(props: ScopeViewportProps) {
     fftView,
     viewMode,
     envelopeStyle,
+    persistenceMode,
+    persistence,
+    persistenceFrameCount,
+    persistenceRevision,
     canvasFontScale,
     showCh1,
     showCh2,
@@ -443,6 +458,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
         theme: props.theme,
         ch1Color: props.ch1Color,
         ch2Color: props.ch2Color,
+        persistence,
         fontScale,
       });
     } else if (isFft) {
@@ -483,6 +499,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
         ch2Color: props.ch2Color,
         mathTraces: props.mathTraces,
         protocolResult: props.protocolResult,
+        persistence,
         fontScale,
         suppressEmptyHint: !capture || getSampleCount(capture) === 0,
       });
@@ -503,6 +520,8 @@ export function ScopeViewport(props: ScopeViewportProps) {
     fftView,
     viewMode,
     envelopeStyle,
+    persistence,
+    persistenceRevision,
     fontScale,
     showCh1,
     showCh2,
@@ -1219,6 +1238,34 @@ export function ScopeViewport(props: ScopeViewportProps) {
               <option value="dot">View: Dot</option>
               <option value="smooth">View: Smooth</option>
             </select>
+          )}
+
+          {!isFft && (
+            <>
+              <select
+                aria-label="Multi-frame phosphor persistence"
+                value={persistenceMode}
+                disabled={isLcd}
+                title="Multi-frame digital-phosphor persistence: overlays consecutive Live Waveform sweeps (Fast 0x12 or 60k 0x11) with decay or infinite hold"
+                onChange={(e) => props.onPersistenceModeChange(e.target.value as PersistenceMode)}
+              >
+                {PERSISTENCE_MODE_OPTIONS.map((opt) => (
+                  <option key={opt.mode} value={opt.mode}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              {persistenceMode !== "off" && (
+                <button
+                  type="button"
+                  disabled={isLcd || persistenceFrameCount === 0}
+                  title="Clear accumulated multi-frame persistence buffer"
+                  onClick={props.onClearPersistence}
+                >
+                  Clear{persistenceFrameCount > 0 ? ` (${persistenceFrameCount})` : ""}
+                </button>
+              )}
+            </>
           )}
 
           {!isXy && !isFft && (

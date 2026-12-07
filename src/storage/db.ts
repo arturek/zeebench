@@ -32,6 +32,10 @@ import {
 import { DEFAULT_PINNED_METRICS, type MetricKey } from "../model/metrics.ts";
 import type { DeviceVariant } from "../parsers/screenshot.ts";
 import {
+  normalizePersistenceMode,
+  type PersistenceMode,
+} from "../plot/persistence.ts";
+import {
   normalizeCanvasFontScale,
   type EnvelopeStyle,
   type ViewMode,
@@ -61,6 +65,7 @@ export interface AppSettings {
   deviceVariant: DeviceVariant;
   viewMode: ViewMode;
   envelopeStyle: EnvelopeStyle;
+  persistenceMode: PersistenceMode;
   canvasFontScale: number;
   showScales: boolean;
   showBigReadouts: boolean;
@@ -88,6 +93,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   deviceVariant: "dso3d12",
   viewMode: "line",
   envelopeStyle: "band",
+  persistenceMode: "off",
   canvasFontScale: 1,
   showScales: true,
   showBigReadouts: true,
@@ -128,6 +134,7 @@ export function loadSettings(): AppSettings {
       transportMode: normalizeTransportMode(parsed.transportMode),
       windowsMhsNoticeDismissed: Boolean(parsed.windowsMhsNoticeDismissed),
       liveWaveformMode: parsed.liveWaveformMode === "full" ? "full" : "fast",
+      persistenceMode: normalizePersistenceMode(parsed.persistenceMode),
       canvasFontScale: normalizeCanvasFontScale(parsed.canvasFontScale),
       mathChannels,
       protocol: normalizeProtocolConfig(parsed.protocol),

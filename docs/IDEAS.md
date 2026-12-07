@@ -15,7 +15,7 @@ Ideas for future improvements, grouped by whether they work with **existing ZeeT
 
 ### 2. Live Capture & Comparison
 - [ ] **Reference Waveform Overlay:** Pin any saved capture as a translucent ghost trace behind live or newly captured waveforms to compare before/after circuit changes.
-- [ ] **Multi-Frame Infinite Persistence:** Accumulate consecutive Live Waveform captures into the Phosphor density buffer to catch intermittent glitches or build eye-like envelopes.
+- [x] **Multi-Frame Infinite Persistence:** Accumulate consecutive Live Waveform captures into the Phosphor density buffer to catch intermittent glitches or build eye-like envelopes.
 - [ ] **Limit / Glitch Auto-Capture:** During Live Waveform or DMM mode, automatically save to Gallery (and optionally beep) whenever a signal crosses a user-defined threshold.
 
 ### 3. Hardware & Interop Conveniences

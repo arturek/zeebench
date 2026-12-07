@@ -1004,7 +1004,10 @@ export function ToolsModal(props: ToolsModalProps) {
                 <strong>What it does:</strong> Instead of drawing every sample at the same flat
                 brightness, Phosphor counts how often the signal hits each pixel. Dense signal cores
                 glow bright while Gaussian noise fades into a soft haze and rare glitch spikes stay
-                visible — just like a bench DPO oscilloscope.
+                visible — just like a bench DPO oscilloscope. During <strong>Live Waveform</strong>{" "}
+                streaming (both Fast 0x12 and 60k 0x11, in Y-T or XY), use the toolbar{" "}
+                <strong>Persist</strong> menu (<code>1 s</code>, <code>3 s</code>, <code>10 s</code>,
+                or <code>∞</code>) to overlay consecutive sweeps on top of each other.
               </p>
               <p className="hint-text">
                 <strong>Try it:</strong> Load the 60,000-sample noisy AM + glitch trace below, then

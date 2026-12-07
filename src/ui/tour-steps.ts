@@ -152,7 +152,7 @@ export const UI_TOUR_STEPS: readonly TourStep[] = [
       },
       {
         label: "Modes & Buffers",
-        text: "Pick Line, Phosphor, Sinc, Dot, or Smooth rendering, toggle Decode, XY, or FFT spectrum mode, show/hide Scales and top Readouts, or switch Screen Window to inspect the full FPGA buffer.",
+        text: "Pick Line, Phosphor, Sinc, Dot, or Smooth rendering, enable Multi-Frame Persist (1s/3s/10s/∞) to overlay live sweeps, toggle Decode, XY, or FFT spectrum mode, show/hide Scales and top Readouts, or switch Screen Window to inspect the full FPGA buffer.",
       },
     ],
     placement: "top",
