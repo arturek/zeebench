@@ -55,7 +55,7 @@ export interface ConnectionBarProps {
   onFreezeLive: () => void;
   onToggleMiniDmm: () => void;
   onToggleDmm: () => void;
-  onOpenTools: (tab: "gallery" | "flash" | "firmware" | "demos") => void;
+  onOpenTools: (tab: "arb" | "gallery" | "flash" | "firmware" | "demos") => void;
   onStartTour: () => void;
   onToggleWinUsbHelp: () => void;
 }
@@ -366,6 +366,12 @@ export function ConnectionBar(props: ConnectionBarProps) {
           </div>
           <div className="sep" />
           <div className="ctrl-group" data-tour="tools-controls">
+            <button
+              onClick={() => props.onOpenTools("arb")}
+              title="Draw, synthesize by math formula, or replay a captured trace into the signal generator (0x14 SET_GEN_WAVE)"
+            >
+              Arb Wave
+            </button>
             <button
               onClick={() => props.onOpenTools("gallery")}
               title="Read all saved Gallery waveforms from scope flash (0x17) or offline .zwflsh/.bin backups to preview and save images"

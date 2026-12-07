@@ -13,6 +13,7 @@ import {
   CAP_DMM,
   CAP_ENVELOPE,
   CAP_FLASH,
+  CAP_GEN_WAVE,
   DMM_FLAG_ENABLED,
   DMM_FLAG_FULLSCREEN,
   DMM_FLAG_VALID,
@@ -27,13 +28,22 @@ import {
   FRAME_ENVELOPE,
   FRAME_ENVELOPE_BEGIN,
   FRAME_ERROR,
+  FRAME_GEN_WAVE_STATUS,
   FRAME_HELLO,
   FRAME_INFO,
   FRAME_LCD_SCREENSHOT,
   FRAME_LCD_SHOT_BEGIN,
   FRAME_OK,
   FRAME_SET_BAUD,
+  FRAME_SET_GEN_WAVE,
   FRAME_UNKNOWN_TYPE,
+  GEN_STATUS_CUSTOM,
+  GEN_STATUS_ENABLED,
+  GEN_WAVE_FLAG_COMMIT,
+  GEN_WAVE_FLAG_DISABLE,
+  GEN_WAVE_FLAG_ENABLE,
+  GEN_WAVE_FLAG_RAW,
+  GEN_WAVE_FLAG_RESTORE,
   FrameParser,
   packFrame,
   type ParsedFrame,
@@ -145,16 +155,17 @@ describe("ZeeTweakLink", () => {
         dv.setUint8(0, 1);
         dv.setUint16(1, 64, true);
         dv.setUint16(3, 1024, true);
-        dv.setUint32(5, 0x8f | CAP_ENVELOPE | CAP_DMM, true);
+        dv.setUint32(5, 0x8f | CAP_ENVELOPE | CAP_DMM | CAP_GEN_WAVE, true);
         queueMicrotask(() => transport.emitRx(packFrame(FRAME_INFO, frame.seq, p)));
       }
     };
 
     const link = new ZeeTweakLink(transport);
     const info = await link.hello(1, 300);
-    expect(info.caps).toBe(0xbf);
+    expect(info.caps).toBe(0xff);
     expect(info.supportsEnvelope).toBe(true);
     expect(info.supportsDmm).toBe(true);
+    expect(info.supportsGenWave).toBe(true);
     expect(info.supportsFlashBackup).toBe(true);
     link.dispose();
   });
@@ -674,6 +685,106 @@ describe("ZeeTweakLink", () => {
     expect(order).toEqual([FRAME_ENVELOPE, FRAME_DMM_READ]);
     expect(parseZwEnv(envRes.data).tickMs).toBe(7777);
     expect(dmmRes.reading?.displayDigits).toBe("5.000");
+    link.dispose();
+  });
+
+  it("uploads a 256-byte arbitrary waveform in FIFO-safe 16-byte chunks and handles output/restore", async () => {
+    const transport = new MockTransport();
+    transport.baudRate = 1500000;
+    const staged = new Uint8Array(256);
+    let enabled = false;
+    let custom = false;
+    const seenPayloads: number[] = [];
+    const seenFlags: number[] = [];
+
+    const replyStatus = (seq: number) => {
+      const p = new Uint8Array(8);
+      const dv = new DataView(p.buffer);
+      dv.setUint8(0, FRAME_OK);
+      dv.setUint8(1, (enabled ? GEN_STATUS_ENABLED : 0) | (custom ? GEN_STATUS_CUSTOM : 0));
+      dv.setUint8(2, 6); // Sinc slot
+      dv.setUint8(3, 0);
+      dv.setUint32(4, 12345, true); // 1234.5 Hz
+      queueMicrotask(() => transport.emitRx(packFrame(FRAME_GEN_WAVE_STATUS, seq, p)));
+    };
+
+    transport.onHostFrame = (frame) => {
+      if (frame.type !== FRAME_SET_GEN_WAVE) return;
+      seenPayloads.push(frame.payload.length);
+      const off = frame.payload[0]!;
+      const flags = frame.payload[1]!;
+      seenFlags.push(flags);
+      const samples = frame.payload.subarray(2);
+      if (samples.length > 0) {
+        staged.set(samples, off);
+      }
+      if (flags & GEN_WAVE_FLAG_RESTORE) {
+        custom = false;
+        if (flags & GEN_WAVE_FLAG_ENABLE) enabled = true;
+        if (flags & GEN_WAVE_FLAG_DISABLE) enabled = false;
+      } else {
+        if (flags & GEN_WAVE_FLAG_COMMIT) custom = true;
+        if (flags & GEN_WAVE_FLAG_ENABLE) enabled = true;
+        if (flags & GEN_WAVE_FLAG_DISABLE) enabled = false;
+      }
+      replyStatus(frame.seq);
+    };
+
+    const link = new ZeeTweakLink(transport);
+    const q0 = await link.queryGenWaveStatus(300);
+    expect(q0.enabled).toBe(false);
+    expect(q0.customActive).toBe(false);
+    expect(q0.waveformIndex).toBe(6);
+    expect(q0.freqHz).toBeCloseTo(1234.5, 4);
+
+    const wave = new Uint8Array(256);
+    for (let i = 0; i < 256; i++) wave[i] = (i * 3) & 0xff;
+    const progress: number[] = [];
+    const stUp = await link.uploadGenWave(wave, {
+      enable: true,
+      raw: true,
+      timeoutMs: 300,
+      onProgress: (sent) => progress.push(sent),
+    });
+
+    expect(stUp.enabled).toBe(true);
+    expect(stUp.customActive).toBe(true);
+    expect(staged).toEqual(wave);
+    expect(progress).toHaveLength(16);
+    expect(progress[progress.length - 1]).toBe(256);
+    // Every chunk payload is 2 + 16 = 18 B -> 28 B on wire <= 32 B hardware FIFO
+    const uploadPayloads = seenPayloads.slice(1);
+    expect(uploadPayloads).toHaveLength(16);
+    expect(uploadPayloads.every((len) => len === 18)).toBe(true);
+    const uploadFlags = seenFlags.slice(1);
+    expect(uploadFlags.slice(0, 15).every((fl) => fl === 0)).toBe(true);
+    expect(uploadFlags[15]).toBe(GEN_WAVE_FLAG_COMMIT | GEN_WAVE_FLAG_ENABLE | GEN_WAVE_FLAG_RAW);
+
+    const stOff = await link.setGenWaveOutput(false, 300);
+    expect(stOff.enabled).toBe(false);
+    expect(stOff.customActive).toBe(true);
+
+    const stRestore = await link.restoreBuiltinGenWave({ enable: true, timeoutMs: 300 });
+    expect(stRestore.enabled).toBe(true);
+    expect(stRestore.customActive).toBe(false);
+
+    link.dispose();
+  });
+
+  it("rejects invalid uploadGenWave lengths and surfaces ScopeProtocolError on 0x14 failure", async () => {
+    const transport = new MockTransport();
+    transport.onHostFrame = (frame) => {
+      if (frame.type === FRAME_SET_GEN_WAVE) {
+        const err = new Uint8Array(4);
+        err[0] = FRAME_UNKNOWN_TYPE;
+        err[1] = FRAME_SET_GEN_WAVE;
+        queueMicrotask(() => transport.emitRx(packFrame(FRAME_ERROR, frame.seq, err)));
+      }
+    };
+
+    const link = new ZeeTweakLink(transport);
+    expect(() => link.uploadGenWave(new Uint8Array(128))).toThrow(RangeError);
+    await expect(link.queryGenWaveStatus(300)).rejects.toBeInstanceOf(ScopeProtocolError);
     link.dispose();
   });
 });

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { CaptureItem } from "../model/capture.ts";
 import {
   type FlashGalleryResult,
   type FlashGallerySlot,
@@ -16,8 +17,10 @@ import {
   W806_FLASH_BAUD_OPTIONS,
   type FlashProgress,
 } from "../transport/w806-flasher.ts";
+import type { GenWaveStatus } from "../transport/zeetweak-link.ts";
+import { ArbWaveTab } from "./ArbWaveTab.tsx";
 
-export type ToolsTab = "gallery" | "flash" | "firmware" | "demos";
+export type ToolsTab = "arb" | "gallery" | "flash" | "firmware" | "demos";
 
 export interface FlashBackupState {
   dump: ZwFlashDump;
@@ -37,6 +40,14 @@ export interface ToolsModalProps {
   ch1Color: string | null;
   ch2Color: string | null;
   supportsFlashBackup: boolean | null;
+  supportsGenWave: boolean | null;
+  activeCapture: CaptureItem | null;
+  useVisibleSlice: boolean;
+  cursorXRange: { start: number; end: number } | null;
+  genWaveStatus: GenWaveStatus | null;
+  genWaveBusy: boolean;
+  genWaveProgress: { sent: number; total: number } | null;
+  genWaveError: string | null;
   flashProgress: { received: number; total: number } | null;
   flashBackup: FlashBackupState | null;
   flashError: string | null;
@@ -49,6 +60,12 @@ export interface ToolsModalProps {
   flsFlashError: string | null;
   flashingActive: boolean;
   onClose: () => void;
+  onQueryGenWaveStatus: () => void;
+  onUploadGenWave: (samples: Uint8Array, opts: { enable: boolean; raw: boolean }) => void;
+  onSetGenWaveOutput: (enabled: boolean) => void;
+  onRestoreBuiltinGenWave: () => void;
+  onDownloadArbWaveBin: (samples: Uint8Array) => void;
+  onDownloadArbWaveCsv: (csv: string) => void;
   onStartGalleryRead: () => void;
   onInspectOfflineGallery: (file: File) => void;
   onOpenGallerySlot: (slot: FlashGallerySlot) => void;
@@ -266,6 +283,13 @@ export function ToolsModal(props: ToolsModalProps) {
         <div className="modal-header">
           <div className="modal-tabs">
             <button
+              className={tab === "arb" ? "primary" : ""}
+              disabled={props.flashingActive}
+              onClick={() => setTab("arb")}
+            >
+              Arb Wave (0x14)
+            </button>
+            <button
               className={tab === "gallery" ? "primary" : ""}
               disabled={props.flashingActive}
               onClick={() => setTab("gallery")}
@@ -298,6 +322,30 @@ export function ToolsModal(props: ToolsModalProps) {
             Close
           </button>
         </div>
+
+        {tab === "arb" && (
+          <ArbWaveTab
+            connected={props.connected}
+            busy={props.busy || props.flashingActive}
+            theme={props.theme}
+            ch1Color={props.ch1Color}
+            ch2Color={props.ch2Color}
+            supportsGenWave={props.supportsGenWave}
+            activeCapture={props.activeCapture}
+            useVisibleSlice={props.useVisibleSlice}
+            cursorXRange={props.cursorXRange}
+            genWaveStatus={props.genWaveStatus}
+            genWaveBusy={props.genWaveBusy}
+            genWaveProgress={props.genWaveProgress}
+            genWaveError={props.genWaveError}
+            onQueryStatus={props.onQueryGenWaveStatus}
+            onUploadWave={props.onUploadGenWave}
+            onSetOutput={props.onSetGenWaveOutput}
+            onRestoreBuiltin={props.onRestoreBuiltinGenWave}
+            onDownloadBin={props.onDownloadArbWaveBin}
+            onDownloadCsv={props.onDownloadArbWaveCsv}
+          />
+        )}
 
         {tab === "gallery" && (
           <div className="modal-body">

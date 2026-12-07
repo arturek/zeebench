@@ -39,9 +39,9 @@ Always run `npm run typecheck`, `npm test`, and `npm run build` before finishing
 - `src/protocol/` — ZeeTweak 5.x frame codec (`0x5A 0x57`), CRC-16/CCITT-FALSE, CRC-32, JAMCRC-32.
 - `src/parsers/` — Parsers/serializers for `.zwcap` (CBOR), `.zwdump`, `.zwshot`, `.zwflsh`, `.fls`, 2048 B Gallery screenshots, bulk Flash Gallery extractor (`flash-gallery.ts`), FS9922 DMM frames (`fs9922.ts`), stock ASCII dumps, ZIP archive builder (`zip.ts`), CSV export, and unit formatting.
 - `src/plot/` — HiDPI 2D canvas renderers for Y-T, XY, and FFT views (`scope-canvas.ts`), decimation/zoom axis math, Blackman-windowed Sinc & digital Phosphor DSP, PNG export.
-- `src/dsp/` — FFT Spectrum Analyzer (`fft.ts`), Math Channels (`math.ts`), XY Lissajous (`xy.ts`), Protocol Decoders (`protocol-decode.ts`), Cursor-Gated Measurements (`gated.ts`), and synthetic demo captures (`demo-traces.ts`).
+- `src/dsp/` — FFT Spectrum Analyzer (`fft.ts`), Math Channels (`math.ts`), XY Lissajous (`xy.ts`), Protocol Decoders (`protocol-decode.ts`), Cursor-Gated Measurements (`gated.ts`), Arbitrary Waveform Synthesis & Formula Parser (`arb-wave.ts`), and synthetic demo captures (`demo-traces.ts`).
 - `src/model/` — Capture types, scale resolution, auto-measurement definitions & fallback stats.
 - `src/storage/` — `localStorage` user settings, `IndexedDB` (`zeebench-v1`) capture gallery & data clearing helpers (`db.ts`), and Web Audio capture beep (`audio.ts`).
-- `src/ui/` — React components (`ConnectionBar`, `ScopeViewport`, `PinnedMetricsBar`, `ZoomMinimap`, `ChannelColorPicker`, `MeasurementPanel`, `DualRangeSlider`, `DmmView`, `GalleryStrip`, `DiagnosticDrawer`, `ToolsModal`, `LegalModal`, `UiTour` / `tour-steps.ts`).
+- `src/ui/` — React components (`ConnectionBar`, `ScopeViewport`, `PinnedMetricsBar`, `ZoomMinimap`, `ChannelColorPicker`, `MeasurementPanel`, `DualRangeSlider`, `DmmView`, `GalleryStrip`, `DiagnosticDrawer`, `ToolsModal`, `ArbWaveTab`, `LegalModal`, `UiTour` / `tour-steps.ts`).
 - `src/styles/` — Global stylesheet (`app.css`) with dark/light theme tokens.
 - `public/` — Static assets and theme-synced standalone pages (`dso3d12-help.html`, `privacy.html`).

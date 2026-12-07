@@ -19,6 +19,7 @@ export const FRAME_LCD_SCREENSHOT = 0x10;
 export const FRAME_FPGA_CAPTURE = 0x11;
 export const FRAME_ENVELOPE = 0x12;
 export const FRAME_DMM_READ = 0x13;
+export const FRAME_SET_GEN_WAVE = 0x14;
 export const FRAME_PERSIST = 0x17;
 export const FRAME_DATA_ACK = 0x40;
 export const FRAME_ABORT = 0x41;
@@ -30,6 +31,7 @@ export const FRAME_LCD_SHOT_BEGIN = 0x90;
 export const FRAME_FPGA_CAPTURE_BEGIN = 0x91;
 export const FRAME_ENVELOPE_BEGIN = 0x92;
 export const FRAME_DMM_DATA = 0x93;
+export const FRAME_GEN_WAVE_STATUS = 0x94;
 export const FRAME_PERSIST_BEGIN = 0x97;
 export const FRAME_DATA = 0xc0;
 export const FRAME_ERROR = 0xff;
@@ -44,12 +46,26 @@ export const FRAME_CONTAINER_ENVELOPE = 4;
 
 export const CAP_ENVELOPE = 0x10;
 export const CAP_DMM = 0x20;
+export const CAP_GEN_WAVE = 0x40;
 export const CAP_FLASH = 0x80;
 
 // Framed DMM reading (0x93) status flags
 export const DMM_FLAG_VALID = 0x01;
 export const DMM_FLAG_ENABLED = 0x02;
 export const DMM_FLAG_FULLSCREEN = 0x04;
+
+// Live arbitrary waveform upload (0x14 / 0x94) constants
+export const GEN_WAVE_TABLE_LEN = 256;
+/** 16 sample bytes + 2 header bytes + 10 frame bytes = 28 B <= 32 B W806 UART0 RX FIFO */
+export const GEN_WAVE_CHUNK_LEN = 16;
+export const GEN_WAVE_STATUS_LEN = 8;
+export const GEN_WAVE_FLAG_COMMIT = 0x01;
+export const GEN_WAVE_FLAG_ENABLE = 0x02;
+export const GEN_WAVE_FLAG_RAW = 0x04;
+export const GEN_WAVE_FLAG_RESTORE = 0x08;
+export const GEN_WAVE_FLAG_DISABLE = 0x10;
+export const GEN_STATUS_ENABLED = 0x01;
+export const GEN_STATUS_CUSTOM = 0x02;
 
 // Status codes
 export const FRAME_OK = 0;

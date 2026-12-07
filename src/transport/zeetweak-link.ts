@@ -18,6 +18,7 @@ import {
   CAP_DMM,
   CAP_ENVELOPE,
   CAP_FLASH,
+  CAP_GEN_WAVE,
   DMM_FLAG_ENABLED,
   DMM_FLAG_FULLSCREEN,
   DMM_FLAG_VALID,
@@ -39,6 +40,7 @@ import {
   FRAME_ERROR,
   FRAME_FPGA_CAPTURE,
   FRAME_FPGA_CAPTURE_BEGIN,
+  FRAME_GEN_WAVE_STATUS,
   FRAME_HELLO,
   FRAME_INFO,
   FRAME_LCD_SCREENSHOT,
@@ -49,7 +51,18 @@ import {
   FRAME_PERSIST,
   FRAME_PERSIST_BEGIN,
   FRAME_SET_BAUD,
+  FRAME_SET_GEN_WAVE,
   FRAME_VERSION,
+  GEN_STATUS_CUSTOM,
+  GEN_STATUS_ENABLED,
+  GEN_WAVE_CHUNK_LEN,
+  GEN_WAVE_FLAG_COMMIT,
+  GEN_WAVE_FLAG_DISABLE,
+  GEN_WAVE_FLAG_ENABLE,
+  GEN_WAVE_FLAG_RAW,
+  GEN_WAVE_FLAG_RESTORE,
+  GEN_WAVE_STATUS_LEN,
+  GEN_WAVE_TABLE_LEN,
   FrameParser,
   packFrame,
   statusName,
@@ -68,7 +81,26 @@ export interface ScopeInfo {
   caps: number;
   supportsEnvelope: boolean;
   supportsDmm: boolean;
+  supportsGenWave: boolean;
   supportsFlashBackup: boolean;
+}
+
+export interface GenWaveStatus {
+  status: number;
+  flags: number;
+  enabled: boolean;
+  customActive: boolean;
+  waveformIndex: number;
+  freqHz: number;
+  elapsedMs: number;
+}
+
+export interface UploadGenWaveOptions {
+  enable?: boolean;
+  disable?: boolean;
+  raw?: boolean;
+  timeoutMs?: number;
+  onProgress?: (sent: number, total: number) => void;
 }
 
 export interface FramedDmmResult {
@@ -567,6 +599,7 @@ export class ZeeTweakLink {
           caps,
           supportsEnvelope: (caps & CAP_ENVELOPE) !== 0,
           supportsDmm: (caps & CAP_DMM) !== 0,
+          supportsGenWave: (caps & CAP_GEN_WAVE) !== 0,
           supportsFlashBackup: (caps & CAP_FLASH) !== 0,
         };
       } catch (err) {
@@ -962,6 +995,142 @@ export class ZeeTweakLink {
         reading,
         elapsedMs: performance.now() - t0,
       };
+    });
+  }
+
+  private async sendGenWaveCmdInFramed(
+    offset: number,
+    flags: number,
+    samples: Uint8Array,
+    timeoutMs?: number,
+  ): Promise<Omit<GenWaveStatus, "elapsedMs">> {
+    const tmo = timeoutMs ?? wireTimeoutMs(this.transport.baudRate);
+    const payload = new Uint8Array(2 + samples.length);
+    payload[0] = offset & 0xff;
+    payload[1] = flags & 0xff;
+    if (samples.length > 0) {
+      payload.set(samples, 2);
+    }
+
+    const seq = this.nextSeq();
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await this.sendFrame(FRAME_SET_GEN_WAVE, seq, payload);
+      try {
+        const reply = await this.waitReply(seq, tmo);
+        if (reply.type !== FRAME_GEN_WAVE_STATUS || reply.payload.length < GEN_WAVE_STATUS_LEN) {
+          throw new Error(
+            `Unexpected reply 0x${reply.type.toString(16)} (${reply.payload.length} B) to SET_GEN_WAVE`,
+          );
+        }
+        const dv = new DataView(
+          reply.payload.buffer,
+          reply.payload.byteOffset,
+          reply.payload.byteLength,
+        );
+        const status = dv.getUint8(0);
+        if (status !== FRAME_OK) {
+          throw new ScopeProtocolError(status, FRAME_SET_GEN_WAVE);
+        }
+        const stFlags = dv.getUint8(1);
+        const waveformIndex = dv.getUint8(2);
+        const freqTenthHz = dv.getUint32(4, true);
+        return {
+          status,
+          flags: stFlags,
+          enabled: (stFlags & GEN_STATUS_ENABLED) !== 0,
+          customActive: (stFlags & GEN_STATUS_CUSTOM) !== 0,
+          waveformIndex,
+          freqHz: freqTenthHz / 10,
+        };
+      } catch (err) {
+        if (err instanceof ScopeProtocolError || attempt === 2) {
+          throw err;
+        }
+      }
+    }
+    throw new Error("SET_GEN_WAVE failed");
+  }
+
+  /**
+   * Query the scope's live signal generator state via a 0-sample 0x14 frame.
+   */
+  queryGenWaveStatus(timeoutMs?: number): Promise<GenWaveStatus> {
+    return this.runFramed(async () => {
+      const t0 = performance.now();
+      const res = await this.sendGenWaveCmdInFramed(0, 0, new Uint8Array(0), timeoutMs);
+      return { ...res, elapsedMs: performance.now() - t0 };
+    });
+  }
+
+  /**
+   * Upload a 256-byte (0..255) arbitrary waveform table directly to RAM/FPGA
+   * using 16-byte chunks (28 B wire frames <= 32 B W806 UART0 RX FIFO).
+   */
+  uploadGenWave(
+    samples: Uint8Array,
+    options: UploadGenWaveOptions = {},
+  ): Promise<GenWaveStatus> {
+    if (samples.length !== GEN_WAVE_TABLE_LEN) {
+      throw new RangeError(
+        `Arbitrary waveform table must be ${GEN_WAVE_TABLE_LEN} bytes, got ${samples.length}`,
+      );
+    }
+    if (options.enable && options.disable) {
+      throw new RangeError("Cannot combine enable and disable flags");
+    }
+
+    let commitFlags = GEN_WAVE_FLAG_COMMIT;
+    if (options.enable) commitFlags |= GEN_WAVE_FLAG_ENABLE;
+    if (options.disable) commitFlags |= GEN_WAVE_FLAG_DISABLE;
+    if (options.raw) commitFlags |= GEN_WAVE_FLAG_RAW;
+
+    return this.runFramed(async () => {
+      const t0 = performance.now();
+      let last: Omit<GenWaveStatus, "elapsedMs"> | null = null;
+      for (let off = 0; off < GEN_WAVE_TABLE_LEN; off += GEN_WAVE_CHUNK_LEN) {
+        const end = Math.min(GEN_WAVE_TABLE_LEN, off + GEN_WAVE_CHUNK_LEN);
+        const chunk = samples.subarray(off, end);
+        const isLast = end >= GEN_WAVE_TABLE_LEN;
+        last = await this.sendGenWaveCmdInFramed(
+          off,
+          isLast ? commitFlags : 0,
+          chunk,
+          options.timeoutMs,
+        );
+        options.onProgress?.(end, GEN_WAVE_TABLE_LEN);
+      }
+      if (!last) {
+        throw new Error("No chunks uploaded");
+      }
+      return { ...last, elapsedMs: performance.now() - t0 };
+    });
+  }
+
+  /**
+   * Enable or disable the scope's signal generator output without changing the table.
+   */
+  setGenWaveOutput(enabled: boolean, timeoutMs?: number): Promise<GenWaveStatus> {
+    return this.runFramed(async () => {
+      const t0 = performance.now();
+      const flags = enabled ? GEN_WAVE_FLAG_ENABLE : GEN_WAVE_FLAG_DISABLE;
+      const res = await this.sendGenWaveCmdInFramed(0, flags, new Uint8Array(0), timeoutMs);
+      return { ...res, elapsedMs: performance.now() - t0 };
+    });
+  }
+
+  /**
+   * Restore the scope's currently selected built-in signal generator waveform.
+   */
+  restoreBuiltinGenWave(
+    options: { enable?: boolean; disable?: boolean; timeoutMs?: number } = {},
+  ): Promise<GenWaveStatus> {
+    let flags = GEN_WAVE_FLAG_RESTORE;
+    if (options.enable) flags |= GEN_WAVE_FLAG_ENABLE;
+    if (options.disable) flags |= GEN_WAVE_FLAG_DISABLE;
+    return this.runFramed(async () => {
+      const t0 = performance.now();
+      const res = await this.sendGenWaveCmdInFramed(0, flags, new Uint8Array(0), options.timeoutMs);
+      return { ...res, elapsedMs: performance.now() - t0 };
     });
   }
 

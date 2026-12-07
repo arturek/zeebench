@@ -92,6 +92,10 @@ export const UI_TOUR_STEPS: readonly TourStep[] = [
       "Utilities for bulk flash extraction, backups, firmware checks, and built-in sample waveforms.",
     bullets: [
       {
+        label: "Arb Wave",
+        text: "Draw waveforms, evaluate math formulas, or replay a captured trace live into the signal generator via 0x14 SET_GEN_WAVE.",
+      },
+      {
         label: "Scope Gallery",
         text: "Bulk-reads saved on-scope Gallery slots over USB or from a .zwflsh/.bin backup to preview, import, or batch-save PNGs.",
       },

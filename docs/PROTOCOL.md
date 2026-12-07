@@ -68,12 +68,13 @@ When a USB bus hiccup still drops bytes mid-frame, `ZeeTweakLink` uses visibilit
 ### Commands & Responses
 | Request | Response | Payload / Behavior |
 |---------|----------|--------------------|
-| `0x01 HELLO` | `0x81 INFO` | `<BHHI(version, maxControl, maxData, caps)` (`0x10` = `CAP_ENVELOPE`, `0x20` = `CAP_DMM`, `0x80` = `CAP_FLASH`; official ZeeTweak 5.0 reports `0x8F`) |
+| `0x01 HELLO` | `0x81 INFO` | `<BHHI(version, maxControl, maxData, caps)` (`0x10` = `CAP_ENVELOPE`, `0x20` = `CAP_DMM`, `0x40` = `CAP_GEN_WAVE`, `0x80` = `CAP_FLASH`; official ZeeTweak 5.0 reports `0x8F`) |
 | `0x02 SET_BAUD` (`<I rate`) | `0x82 BAUD_STATUS` (`<B status`) | On `OK (0)`, switch CH340 baud in-place and confirm with `HELLO` within `1.0 s` (scope auto-reverts if unconfirmed) |
 | `0x10 LCD_SCREENSHOT` | `0x90 BEGIN` (`kind=1`) → `0xC0 DATA` / `0x40 DATA_ACK` | `ZWSHOT\0\0` container |
 | `0x11 FPGA_CAPTURE` | `0x91 BEGIN` (`kind=2`) → `0xC0 DATA` / `0x40 DATA_ACK` | `ZWDUMP\0\0` container |
 | `0x12 ENVELOPE` | `0x92 BEGIN` (`kind=4`) → `0xC0 DATA` / `0x40 DATA_ACK` | `ZWENV\0\0\0` container (`1,172 B` 1-CH or `1,772 B` 2-CH, gated on `CAP_ENVELOPE = 0x10`) |
 | `0x13 DMM_READ` | `0x93 DMM_DATA` (`16 B`) | `<BB14s(flags, modeIndex, fs9922Packet)` (`flags`: `0x01 VALID`, `0x02 ENABLED`, `0x04 FULLSCREEN`; gated on `CAP_DMM = 0x20`) |
+| `0x14 SET_GEN_WAVE` (`<BB + samples[0..N]`) | `0x94 GEN_WAVE_STATUS` (`8 B`) | Chunked 256-byte (0–255) signal generator waveform upload & output control (gated on `CAP_GEN_WAVE = 0x40`) |
 | `0x17 PERSIST` (`<II addr, len`) | `0x97 BEGIN` (`kind=3`) → `0xC0 DATA` / `0x40 DATA_ACK` | `ZWFLSH\0\0` container (`0x08096000..0x080FF000`) |
 | `0x40 DATA_ACK` | — | `<HHB(xid, nextExpected, status)` |
 | `0x41 ABORT` | — | `<H(xid)` |
@@ -114,6 +115,12 @@ When a USB bus hiccup still drops bytes mid-frame, `ZeeTweakLink` uses visibilit
 ### Framed DMM Reading (`0x13` / `0x93`, `CAP_DMM = 0x20`)
 - Single control frame request `0x13` (empty payload) → response `0x93` (`16 B` payload): `flags` (`u8`: `0x01 VALID`, `0x02 ENABLED`, `0x04 FULLSCREEN`), `mode_index` (`u8`, `0..11`), and a standard 14-byte `FS9922-DMM4` packet (zeroed when `VALID == 0`).
 - When `caps & CAP_DMM (0x20)` is advertised in oscilloscope mode, `zeebench` polls `0x13` at ~4.5 Hz (interleaved cleanly between `0x12` frames during Live mode, or on an idle timer without interrupting passive pushes) with no baud switching, and surfaces a live Mini-DMM overlay strip wired into FS9922 parsing, session stats, Software Tare (Δ), Shunt/Power calculations, full trend view, and CSV export.
+
+### Live Arbitrary Waveform Upload (`0x14` / `0x94`, `CAP_GEN_WAVE = 0x40`)
+- Request `0x14 SET_GEN_WAVE` payload: `<BB(offset, flags)` + `samples[0..N]` (`offset + N <= 256`, `N <= 62`). Hosts send 16-byte sample chunks (`18 B` payload → `28 B` on wire, strictly within the W806 32-byte hardware UART0 RX FIFO so no bytes are dropped between bare-metal superloop ticks).
+  - `flags` bitmask: `0x01 COMMIT` (load staged 256-byte table to FPGA wave buffer), `0x02 ENABLE` (enable signal generator output), `0x04 RAW` (skip `siggen_amplitude_mV` scaling on commit and load raw `0..255` DAC bytes), `0x08 RESTORE` (restore the selected built-in waveform; requires `N == 0`), `0x10 DISABLE` (silence and disable output). Reserved bits `0xE0`, `ENABLE|DISABLE`, and `COMMIT|RESTORE` are rejected with `FRAME_BAD_PARAM`.
+  - A 0-sample request with `flags = 0` queries the live generator state without modifying RAM or FPGA.
+- Response `0x94 GEN_WAVE_STATUS` (`8 B` payload): `<BBBBI(status, genFlags, waveformIndex, reserved, freqTenthHz)` where `genFlags` has `0x01 ENABLED` and `0x02 CUSTOM`, `waveformIndex` is the built-in pattern slot (`0..7`), and `freqTenthHz` is the active generator frequency in `0.1 Hz` units.
 
 ### Fullscreen DMM Stream (`FS9922-DMM4` @ `2400` baud 8N1)
 - In ZeeTweak 5.x fullscreen DMM mode (`Shift + DMM`), the scope automatically switches UART to `2400` baud and streams standard 14-byte Fortune Semiconductor **FS9922-DMM4** packets:

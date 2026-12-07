@@ -114,6 +114,7 @@ import {
 import {
   ZeeTweakLink,
   type FramedDmmResult,
+  type GenWaveStatus,
   type ScopeInfo,
 } from "./transport/zeetweak-link.ts";
 import {
@@ -162,7 +163,7 @@ function makeFreshCaptureId(): string {
 }
 
 function formatScopeCapsLog(info: ScopeInfo): string {
-  return `envelope: ${info.supportsEnvelope ? "YES" : "no"}, framed DMM: ${info.supportsDmm ? "YES" : "no"}, flash backup: ${info.supportsFlashBackup ? "YES" : "no"}`;
+  return `envelope: ${info.supportsEnvelope ? "YES" : "no"}, framed DMM: ${info.supportsDmm ? "YES" : "no"}, arb wave: ${info.supportsGenWave ? "YES" : "no"}, flash backup: ${info.supportsFlashBackup ? "YES" : "no"}`;
 }
 
 function timestampSlug(): string {
@@ -332,6 +333,13 @@ export function App() {
   const [toolsTab, setToolsTab] = useState<ToolsTab | null>(null);
   const [legalTab, setLegalTab] = useState<LegalTab | null>(null);
   const [supportsFlashBackup, setSupportsFlashBackup] = useState<boolean | null>(null);
+  const [supportsGenWave, setSupportsGenWave] = useState<boolean | null>(null);
+  const [genWaveStatus, setGenWaveStatus] = useState<GenWaveStatus | null>(null);
+  const [genWaveBusy, setGenWaveBusy] = useState(false);
+  const [genWaveProgress, setGenWaveProgress] = useState<{ sent: number; total: number } | null>(
+    null,
+  );
+  const [genWaveError, setGenWaveError] = useState<string | null>(null);
   const [supportsEnvelope, setSupportsEnvelope] = useState(false);
   const supportsEnvelopeRef = useRef(false);
   supportsEnvelopeRef.current = supportsEnvelope;
@@ -360,6 +368,10 @@ export function App() {
 
   const applyScopeInfo = useCallback((info: ScopeInfo | null) => {
     setSupportsFlashBackup(info ? info.supportsFlashBackup : null);
+    setSupportsGenWave(info ? info.supportsGenWave : null);
+    if (!info || !info.supportsGenWave) {
+      setGenWaveStatus(null);
+    }
     const hasEnv = Boolean(info?.supportsEnvelope);
     const hasDmm = Boolean(info?.supportsDmm);
     supportsEnvelopeRef.current = hasEnv;
@@ -1891,6 +1903,92 @@ export function App() {
     );
   };
 
+  const handleQueryGenWaveStatus = useCallback(async (): Promise<void> => {
+    const link = linkRef.current;
+    if (!link || dmmStreamingRef.current || flashingActiveRef.current) return;
+    setGenWaveBusy(true);
+    setGenWaveError(null);
+    try {
+      const st = await link.queryGenWaveStatus();
+      setGenWaveStatus(st);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setGenWaveError(msg);
+      appendLog(`Query SigGen status failed: ${msg}`, "err");
+    } finally {
+      setGenWaveBusy(false);
+    }
+  }, [appendLog]);
+
+  const handleUploadGenWave = useCallback(
+    async (samples: Uint8Array, opts: { enable: boolean; raw: boolean }): Promise<void> => {
+      const link = linkRef.current;
+      if (!link || dmmStreamingRef.current || flashingActiveRef.current) return;
+      setGenWaveBusy(true);
+      setGenWaveError(null);
+      setGenWaveProgress({ sent: 0, total: samples.length });
+      try {
+        const st = await link.uploadGenWave(samples, {
+          enable: opts.enable,
+          raw: opts.raw,
+          onProgress: (sent, total) => setGenWaveProgress({ sent, total }),
+        });
+        setGenWaveStatus(st);
+        appendLog(
+          `Uploaded 256 B arbitrary waveform (${opts.raw ? "raw" : "calibrated"}${opts.enable ? ", output ON" : ""}) in ${st.elapsedMs.toFixed(0)} ms.`,
+          "ok",
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setGenWaveError(msg);
+        appendLog(`Arbitrary waveform upload failed: ${msg}`, "err");
+      } finally {
+        setGenWaveBusy(false);
+        setGenWaveProgress(null);
+      }
+    },
+    [appendLog],
+  );
+
+  const handleSetGenWaveOutput = useCallback(
+    async (enabled: boolean): Promise<void> => {
+      const link = linkRef.current;
+      if (!link || dmmStreamingRef.current || flashingActiveRef.current) return;
+      setGenWaveBusy(true);
+      setGenWaveError(null);
+      try {
+        const st = await link.setGenWaveOutput(enabled);
+        setGenWaveStatus(st);
+        appendLog(`Signal generator output ${st.enabled ? "enabled" : "disabled"}.`, "ok");
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setGenWaveError(msg);
+        appendLog(`Toggle SigGen output failed: ${msg}`, "err");
+      } finally {
+        setGenWaveBusy(false);
+      }
+    },
+    [appendLog],
+  );
+
+  const handleRestoreBuiltinGenWave = useCallback(async (): Promise<void> => {
+    const link = linkRef.current;
+    if (!link || dmmStreamingRef.current || flashingActiveRef.current) return;
+    setGenWaveBusy(true);
+    setGenWaveError(null);
+    try {
+      const st = await link.restoreBuiltinGenWave();
+      setGenWaveStatus(st);
+      appendLog("Restored built-in signal generator waveform.", "ok");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setGenWaveError(msg);
+      appendLog(`Restore built-in waveform failed: ${msg}`, "err");
+    } finally {
+      setGenWaveBusy(false);
+    }
+  }, [appendLog]);
+
   const handleStartFlashBackup = async (): Promise<void> => {
     const link = linkRef.current;
     if (!link) return;
@@ -2683,6 +2781,18 @@ export function App() {
           ch1Color={ch1Color}
           ch2Color={ch2Color}
           supportsFlashBackup={supportsFlashBackup}
+          supportsGenWave={supportsGenWave}
+          activeCapture={activeCapture}
+          useVisibleSlice={settings.useVisibleSlice}
+          cursorXRange={
+            cursors.xEnabled
+              ? { start: Math.min(cursors.x1, cursors.x2), end: Math.max(cursors.x1, cursors.x2) }
+              : null
+          }
+          genWaveStatus={genWaveStatus}
+          genWaveBusy={genWaveBusy}
+          genWaveProgress={genWaveProgress}
+          genWaveError={genWaveError}
           flashProgress={flashProgress}
           flashBackup={flashBackup}
           flashError={flashError}
@@ -2695,6 +2805,24 @@ export function App() {
           flsFlashError={flsFlashError}
           flashingActive={flashingActive}
           onClose={() => setToolsTab(null)}
+          onQueryGenWaveStatus={() => void handleQueryGenWaveStatus()}
+          onUploadGenWave={(samples, opts) => void handleUploadGenWave(samples, opts)}
+          onSetGenWaveOutput={(enabled) => void handleSetGenWaveOutput(enabled)}
+          onRestoreBuiltinGenWave={() => void handleRestoreBuiltinGenWave()}
+          onDownloadArbWaveBin={(samples) => {
+            downloadBlob(
+              new Blob([new Uint8Array(samples)], { type: "application/octet-stream" }),
+              `zeebench_arb_${timestampSlug()}.bin`,
+            );
+            appendLog("Exported 256-byte arbitrary waveform (.bin).", "ok");
+          }}
+          onDownloadArbWaveCsv={(csv) => {
+            downloadBlob(
+              new Blob([csv], { type: "text/csv;charset=utf-8" }),
+              `zeebench_arb_${timestampSlug()}.csv`,
+            );
+            appendLog("Exported 256-sample arbitrary waveform (.csv).", "ok");
+          }}
           onStartGalleryRead={() => void handleStartGalleryRead()}
           onInspectOfflineGallery={(file) => void handleInspectOfflineGallery(file)}
           onOpenGallerySlot={handleOpenGallerySlot}
