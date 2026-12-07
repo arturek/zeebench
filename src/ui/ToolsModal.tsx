@@ -33,6 +33,7 @@ export interface ToolsModalProps {
   initialTab: ToolsTab;
   connected: boolean;
   busy: boolean;
+  arbBusy?: boolean;
   currentBaud: number;
   transportMode: TransportMode;
   hostPlatform: HostPlatform;
@@ -326,7 +327,7 @@ export function ToolsModal(props: ToolsModalProps) {
         {tab === "arb" && (
           <ArbWaveTab
             connected={props.connected}
-            busy={props.busy || props.flashingActive}
+            busy={props.arbBusy ?? (props.busy || props.flashingActive)}
             theme={props.theme}
             ch1Color={props.ch1Color}
             ch2Color={props.ch2Color}

@@ -414,6 +414,17 @@ function getSlice(
   return { kind: "raw", samples: ch.samples.subarray(start, end) };
 }
 
+let sharedPhosphorCanvas: HTMLCanvasElement | null = null;
+
+function getSharedPhosphorCanvas(w: number, h: number): HTMLCanvasElement {
+  if (!sharedPhosphorCanvas) {
+    sharedPhosphorCanvas = document.createElement("canvas");
+  }
+  if (sharedPhosphorCanvas.width !== w) sharedPhosphorCanvas.width = w;
+  if (sharedPhosphorCanvas.height !== h) sharedPhosphorCanvas.height = h;
+  return sharedPhosphorCanvas;
+}
+
 function drawTrace(
   ctx: CanvasRenderingContext2D,
   rect: PlotRect,
@@ -525,14 +536,21 @@ function drawTrace(
     return;
   }
 
-  const samples =
-    viewMode === "smooth" ? smoothSamples(channel.samples, 3) : channel.samples;
-  const n = samples.length;
+  const rawSamples = channel.samples;
+  const n = rawSamples.length;
   if (n === 0) return;
   const denom = Math.max(1, n - 1);
   const startIdx = Math.max(0, Math.floor(view.x.lo * denom) - 1);
   const endIdx = Math.min(n, Math.ceil(view.x.hi * denom) + 2);
-  const visible = samples.subarray(startIdx, endIdx);
+  let visible: Uint8Array;
+  if (viewMode === "smooth") {
+    const padStart = Math.max(0, startIdx - 3);
+    const padEnd = Math.min(n, endIdx + 3);
+    const smoothedWindow = smoothSamples(rawSamples.subarray(padStart, padEnd), 3);
+    visible = smoothedWindow.subarray(startIdx - padStart, endIdx - padStart);
+  } else {
+    visible = rawSamples.subarray(startIdx, endIdx);
+  }
   if (visible.length === 0) return;
 
   const pixelCols = Math.max(1, Math.floor(rect.width));
@@ -540,12 +558,10 @@ function drawTrace(
   if (viewMode === "phosphor") {
     const pw = Math.max(1, Math.floor(rect.width));
     const ph = Math.max(1, Math.floor(rect.height));
-    const density = buildPhosphorDensity(samples, view, pw, ph);
+    const density = buildPhosphorDensity(rawSamples, view, pw, ph);
     if (density.maxCount > 0) {
       const rgba = shadePhosphorRgba(density, rgb);
-      const off = document.createElement("canvas");
-      off.width = pw;
-      off.height = ph;
+      const off = getSharedPhosphorCanvas(pw, ph);
       const offCtx = off.getContext("2d");
       if (offCtx) {
         const img = offCtx.createImageData(pw, ph);
@@ -558,7 +574,7 @@ function drawTrace(
   }
 
   if (viewMode === "sinc" && visible.length < pixelCols) {
-    const curve = interpolateSincCurve(samples, view.x.lo, view.x.hi, pixelCols, 7);
+    const curve = interpolateSincCurve(rawSamples, view.x.lo, view.x.hi, pixelCols, 7);
     ctx.lineWidth = 1.6;
     ctx.beginPath();
     for (let i = 0; i < curve.length; i++) {
@@ -680,9 +696,7 @@ function drawMathTrace(
     );
     if (density.maxCount > 0) {
       const rgba = shadePhosphorRgba(density, rgb);
-      const off = document.createElement("canvas");
-      off.width = pw;
-      off.height = ph;
+      const off = getSharedPhosphorCanvas(pw, ph);
       const offCtx = off.getContext("2d");
       if (offCtx) {
         const img = offCtx.createImageData(pw, ph);
@@ -1587,9 +1601,7 @@ export function renderXyCanvas(
       const density = buildXyPhosphorDensity(xy.xBytes, xy.yBytes, view, pw, ph);
       if (density.maxCount > 0) {
         const rgba = shadePhosphorRgba(density, traceRgb);
-        const off = document.createElement("canvas");
-        off.width = pw;
-        off.height = ph;
+        const off = getSharedPhosphorCanvas(pw, ph);
         const offCtx = off.getContext("2d");
         if (offCtx) {
           const img = offCtx.createImageData(pw, ph);

@@ -176,6 +176,7 @@ export function buildPhosphorDensity(
 
   let prevX = -1;
   let prevY = -1;
+  const maxStep = i1 - i0 > 4 * w ? Math.min(h, 64) : h;
 
   for (let i = i0; i <= i1; i++) {
     const sx = axisToScreen(view.x, i / denom);
@@ -184,6 +185,16 @@ export function buildPhosphorDensity(
     const py = Math.round(sy * (h - 1));
 
     if (prevX >= 0) {
+      if (
+        (px < 0 && prevX < 0) ||
+        (px >= w && prevX >= w) ||
+        (py < 0 && prevY < 0) ||
+        (py >= h && prevY >= h)
+      ) {
+        prevX = px;
+        prevY = py;
+        continue;
+      }
       // Connect vertically within same column or short steps so fast edges stay visible
       const dx = Math.abs(px - prevX);
       const dy = Math.abs(py - prevY);
@@ -191,7 +202,7 @@ export function buildPhosphorDensity(
       if (steps <= 1) {
         hit(px, py);
       } else {
-        const clampedSteps = Math.min(steps, h);
+        const clampedSteps = Math.min(steps, maxStep);
         for (let s = 1; s <= clampedSteps; s++) {
           const t = s / clampedSteps;
           hit(Math.round(prevX + (px - prevX) * t), Math.round(prevY + (py - prevY) * t));

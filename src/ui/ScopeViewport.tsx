@@ -241,11 +241,13 @@ export function ScopeViewport(props: ScopeViewportProps) {
       (capture.visibleRange.start > 0 || capture.visibleRange.end < totalPts),
   );
 
-  // Track stage size & DPR for crisp 1:1 HiDPI rendering
+  // Track stage size & DPR for crisp 1:1 HiDPI rendering (rAF-coalesced to avoid ResizeObserver thrash)
   useEffect(() => {
     const el = stageRef.current;
     if (!el) return;
+    let rafId: number | null = null;
     const syncSize = (): void => {
+      rafId = null;
       const r = el.getBoundingClientRect();
       const w = Math.max(200, Math.round(r.width));
       const h = Math.max(180, Math.round(r.height));
@@ -256,21 +258,40 @@ export function ScopeViewport(props: ScopeViewportProps) {
           : { width: w, height: h, dpr },
       );
     };
+    const scheduleSync = (): void => {
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(syncSize);
+    };
     syncSize();
-    const obs = new ResizeObserver(syncSize);
+    const obs = new ResizeObserver(scheduleSync);
     obs.observe(el);
-    window.addEventListener("resize", syncSize);
+    window.addEventListener("resize", scheduleSync);
     return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
       obs.disconnect();
-      window.removeEventListener("resize", syncSize);
+      window.removeEventListener("resize", scheduleSync);
     };
   }, []);
 
-  // Native non-passive wheel listener for smooth proportional high-res wheel zoom & thumbwheel pan
+  // Native non-passive wheel listener for smooth proportional high-res wheel zoom & thumbwheel pan.
+  // Accumulates every wheel tick in `viewRef.current` immediately and coalesces React state updates
+  // to animation frames so high-rate wheels never flood Chrome with back-to-back full re-renders.
   useEffect(() => {
     if (isLcd) return;
     const canvas = scopeCanvasRef.current;
     if (!canvas) return;
+
+    let wheelRafId: number | null = null;
+    const flushWheelView = (): void => {
+      wheelRafId = null;
+      onActiveViewChangeRef.current(viewRef.current);
+    };
+    const scheduleWheelView = (nextView: PlotView): void => {
+      viewRef.current = nextView;
+      if (wheelRafId === null) {
+        wheelRafId = requestAnimationFrame(flushWheelView);
+      }
+    };
 
     const handleNativeWheel = (e: WheelEvent): void => {
       e.preventDefault();
@@ -289,8 +310,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
         const clamped = Math.max(-240, Math.min(240, panPx));
         const fracDelta = (clamped / Math.max(1, rect.width)) * axisSpan(curView.x) * 0.85;
         const nextView = { ...curView, x: panAxis(curView.x, fracDelta, X_LIMITS) };
-        viewRef.current = nextView;
-        onActiveViewChangeRef.current(nextView);
+        scheduleWheelView(nextView);
         return;
       }
 
@@ -346,12 +366,14 @@ export function ScopeViewport(props: ScopeViewportProps) {
           };
         }
       }
-      viewRef.current = nextView;
-      onActiveViewChangeRef.current(nextView);
+      scheduleWheelView(nextView);
     };
 
     canvas.addEventListener("wheel", handleNativeWheel, { passive: false });
-    return () => canvas.removeEventListener("wheel", handleNativeWheel);
+    return () => {
+      if (wheelRafId !== null) cancelAnimationFrame(wheelRafId);
+      canvas.removeEventListener("wheel", handleNativeWheel);
+    };
   }, [isLcd]);
 
   // Render LCD image
@@ -399,8 +421,10 @@ export function ScopeViewport(props: ScopeViewportProps) {
     const cssW = rect.width > 10 ? Math.round(rect.width) : size.width;
     const cssH = rect.height > 10 ? Math.round(rect.height) : size.height;
     const dpr = Math.min(window.devicePixelRatio || 1, 3);
-    canvas.width = Math.round(cssW * dpr);
-    canvas.height = Math.round(cssH * dpr);
+    const targetW = Math.round(cssW * dpr);
+    const targetH = Math.round(cssH * dpr);
+    if (canvas.width !== targetW) canvas.width = targetW;
+    if (canvas.height !== targetH) canvas.height = targetH;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);

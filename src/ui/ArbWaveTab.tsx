@@ -98,16 +98,17 @@ export function ArbWaveTab(props: ArbWaveTabProps) {
     !props.genWaveBusy;
 
   // Query current SigGen status once when opening tab while connected
+  const { connected, supportsGenWave, onQueryStatus } = props;
   const queriedRef = useRef(false);
   useEffect(() => {
-    if (props.connected && props.supportsGenWave === true && !queriedRef.current) {
+    if (connected && supportsGenWave === true && !queriedRef.current) {
       queriedRef.current = true;
-      props.onQueryStatus();
+      onQueryStatus();
     }
-    if (!props.connected) {
+    if (!connected) {
       queriedRef.current = false;
     }
-  }, [props]);
+  }, [connected, supportsGenWave, onQueryStatus]);
 
   const maybeAutoUpload = useCallback(
     (nextSamples: Uint8Array) => {
@@ -202,8 +203,10 @@ export function ArbWaveTab(props: ArbWaveTabProps) {
     const w = Math.max(320, Math.round(rect.width || 680));
     const h = Math.max(160, Math.round(rect.height || 200));
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
+    const targetW = Math.round(w * dpr);
+    const targetH = Math.round(h * dpr);
+    if (canvas.width !== targetW) canvas.width = targetW;
+    if (canvas.height !== targetH) canvas.height = targetH;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);

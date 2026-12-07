@@ -205,6 +205,7 @@ export function ZoomMinimap({
 }: ZoomMinimapProps) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const bgCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const dragRef = useRef<{
     mode: DragMode;
     startX: number;
@@ -233,13 +234,20 @@ export function ZoomMinimap({
     return () => obs.disconnect();
   }, []);
 
+  // Render static trace overview into cached offscreen canvas so zooming/panning never
+  // rescans 60k-sample captures on every wheel frame.
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 3);
-    canvas.width = Math.round(width * dpr);
-    canvas.height = Math.round(height * dpr);
-    const ctx = canvas.getContext("2d");
+    const targetW = Math.round(width * dpr);
+    const targetH = Math.round(height * dpr);
+    let bg = bgCanvasRef.current;
+    if (!bg) {
+      bg = document.createElement("canvas");
+      bgCanvasRef.current = bg;
+    }
+    if (bg.width !== targetW) bg.width = targetW;
+    if (bg.height !== targetH) bg.height = targetH;
+    const ctx = bg.getContext("2d");
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
@@ -265,6 +273,28 @@ export function ZoomMinimap({
     for (const mt of mathTraces) {
       const mc = resolveMathTraceColor(mt.color, mt.slotIndex, theme);
       drawMiniMathTrace(ctx, width, height, mt, mc.hex);
+    }
+  }, [width, height, capture, showCh1, showCh2, useVisibleSlice, theme, ch1Color, ch2Color, mathTraces]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const targetW = Math.round(width * dpr);
+    const targetH = Math.round(height * dpr);
+    if (canvas.width !== targetW) canvas.width = targetW;
+    if (canvas.height !== targetH) canvas.height = targetH;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const pal = getScopePalette(theme, ch1Color, ch2Color);
+
+    if (bgCanvasRef.current && bgCanvasRef.current.width > 0 && bgCanvasRef.current.height > 0) {
+      ctx.drawImage(bgCanvasRef.current, 0, 0, width, height);
+    } else {
+      ctx.fillStyle = pal.screenBg;
+      ctx.fillRect(0, 0, width, height);
     }
 
     // Pink measurement cursor markers in full overview

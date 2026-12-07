@@ -2774,6 +2774,7 @@ export function App() {
           initialTab={toolsTab}
           connected={connected}
           busy={busy}
+          arbBusy={flashingActive || dmmStreaming || (busy && pollMode !== "fpga")}
           currentBaud={currentBaud}
           transportMode={activeTransportMode}
           hostPlatform={hostPlatform}
