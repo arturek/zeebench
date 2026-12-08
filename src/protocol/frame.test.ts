@@ -4,6 +4,8 @@ import {
   CAP_DMM,
   CAP_ENVELOPE,
   CAP_FLASH,
+  CAP_WINDOW,
+  DATA_ACK_WINDOW_DEFAULT,
   DMM_FLAG_ENABLED,
   DMM_FLAG_FULLSCREEN,
   DMM_FLAG_VALID,
@@ -91,6 +93,8 @@ describe("ZeeTweak FrameParser", () => {
     expect(FRAME_DMM_DATA).toBe(0x93);
     expect(CAP_DMM).toBe(0x20);
     expect(CAP_FLASH).toBe(0x80);
+    expect(CAP_WINDOW).toBe(0x200);
+    expect(DATA_ACK_WINDOW_DEFAULT).toBe(4);
     expect(DMM_FLAG_VALID).toBe(0x01);
     expect(DMM_FLAG_ENABLED).toBe(0x02);
     expect(DMM_FLAG_FULLSCREEN).toBe(0x04);

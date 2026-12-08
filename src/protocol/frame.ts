@@ -51,6 +51,8 @@ export const CAP_DMM = 0x20;
 export const CAP_GEN_WAVE = 0x40;
 export const CAP_FLASH = 0x80;
 export const CAP_CONTROL = 0x100;
+export const CAP_WINDOW = 0x200;
+export const DATA_ACK_WINDOW_DEFAULT = 4;
 
 // Framed DMM reading (0x93) status flags
 export const DMM_FLAG_VALID = 0x01;

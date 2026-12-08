@@ -20,6 +20,8 @@ import {
   CAP_ENVELOPE,
   CAP_FLASH,
   CAP_GEN_WAVE,
+  CAP_WINDOW,
+  DATA_ACK_WINDOW_DEFAULT,
   DMM_FLAG_ENABLED,
   DMM_FLAG_FULLSCREEN,
   DMM_FLAG_VALID,
@@ -124,6 +126,7 @@ export interface ScopeInfo {
   supportsGenWave: boolean;
   supportsFlashBackup: boolean;
   supportsControl: boolean;
+  supportsWindow: boolean;
 }
 
 export interface ScopeControlState {
@@ -331,6 +334,8 @@ export class ZeeTweakLink {
   private pushStartMs = 0;
   private pushTimer: ReturnType<typeof setTimeout> | null = null;
   private seqCounter = 0;
+  private lastCaps = 0;
+  private ackWindow = DATA_ACK_WINDOW_DEFAULT;
   private framedQueue: Promise<void> = Promise.resolve();
 
   constructor(transport: ByteTransport, options: LinkOptions = {}) {
@@ -359,6 +364,18 @@ export class ZeeTweakLink {
 
   get hasPendingPassiveData(): boolean {
     return this.pushBytes > 0;
+  }
+
+  getAckWindow(): number {
+    return this.ackWindow;
+  }
+
+  setAckWindow(window: number): void {
+    const clamped = Math.max(
+      1,
+      Math.min(DATA_ACK_WINDOW_DEFAULT, Math.round(Number.isFinite(window) ? window : DATA_ACK_WINDOW_DEFAULT)),
+    );
+    this.ackWindow = clamped;
   }
 
   dispose(): void {
@@ -695,6 +712,7 @@ export class ZeeTweakLink {
           frame.payload.byteLength,
         );
         const caps = dv.getUint32(5, true);
+        this.lastCaps = caps;
         return {
           version: dv.getUint8(0),
           maxControl: dv.getUint16(1, true),
@@ -705,6 +723,7 @@ export class ZeeTweakLink {
           supportsGenWave: (caps & CAP_GEN_WAVE) !== 0,
           supportsFlashBackup: (caps & CAP_FLASH) !== 0,
           supportsControl: (caps & CAP_CONTROL) !== 0,
+          supportsWindow: (caps & CAP_WINDOW) !== 0,
         };
       } catch (err) {
         if (i === attempts - 1) throw err;
@@ -923,16 +942,27 @@ export class ZeeTweakLink {
         throw new Error(`Invalid BEGIN frame size ${frameSize}`);
       }
 
-      const ackPayload = (nextExpected: number, code: number): Uint8Array => {
-        const buf = new Uint8Array(5);
+      const windowSize =
+        (this.lastCaps & CAP_WINDOW) !== 0 ? this.ackWindow : 1;
+
+      const ackPayload = (
+        nextExpected: number,
+        code: number,
+        includeWindow = false,
+      ): Uint8Array => {
+        const useWindow = includeWindow && windowSize > 1;
+        const buf = new Uint8Array(useWindow ? 6 : 5);
         const view = new DataView(buf.buffer);
         view.setUint16(0, xid, true);
         view.setUint16(2, nextExpected & 0xffff, true);
         view.setUint8(4, code & 0xff);
+        if (useWindow) {
+          view.setUint8(5, windowSize & 0xff);
+        }
         return buf;
       };
 
-      await this.sendFrame(FRAME_DATA_ACK, xid, ackPayload(0, FRAME_OK));
+      await this.sendFrame(FRAME_DATA_ACK, xid, ackPayload(0, FRAME_OK, true));
 
       const chunks: Uint8Array[] = [];
       let received = 0;
@@ -941,6 +971,7 @@ export class ZeeTweakLink {
       let duplicates = 0;
       let outOfOrder = 0;
       let stallRetries = 0;
+      let nakSentForSeq = -1;
 
       while (received < total) {
         const hidden = this.isPageHidden();
@@ -954,6 +985,7 @@ export class ZeeTweakLink {
             stallRetries++;
             crcRetries++;
             this.parser.reset();
+            nakSentForSeq = expected;
             await this.sendFrame(
               FRAME_DATA_ACK,
               expected,
@@ -981,11 +1013,14 @@ export class ZeeTweakLink {
 
         if (!frame.crcOk) {
           crcRetries++;
-          await this.sendFrame(
-            FRAME_DATA_ACK,
-            expected,
-            ackPayload(expected, FRAME_CRC_ERROR),
-          );
+          if (windowSize === 1 || nakSentForSeq !== expected) {
+            nakSentForSeq = expected;
+            await this.sendFrame(
+              FRAME_DATA_ACK,
+              expected,
+              ackPayload(expected, FRAME_CRC_ERROR),
+            );
+          }
           continue;
         }
 
@@ -997,7 +1032,7 @@ export class ZeeTweakLink {
             frame.type === FRAME_PERSIST_BEGIN) &&
           frame.seq === xid
         ) {
-          await this.sendFrame(FRAME_DATA_ACK, xid, ackPayload(0, FRAME_OK));
+          await this.sendFrame(FRAME_DATA_ACK, xid, ackPayload(0, FRAME_OK, true));
           continue;
         }
 
@@ -1017,6 +1052,7 @@ export class ZeeTweakLink {
           received += frame.payload.length;
           expected++;
           stallRetries = 0;
+          nakSentForSeq = -1;
           options.onProgress?.(received, total);
           await this.sendFrame(FRAME_DATA_ACK, frame.seq, ackPayload(expected, FRAME_OK));
         } else if (frame.seq < expected) {
@@ -1024,11 +1060,14 @@ export class ZeeTweakLink {
           await this.sendFrame(FRAME_DATA_ACK, frame.seq, ackPayload(expected, FRAME_OK));
         } else {
           outOfOrder++;
-          await this.sendFrame(
-            FRAME_DATA_ACK,
-            expected,
-            ackPayload(expected, FRAME_OUT_OF_ORDER),
-          );
+          if (windowSize === 1 || nakSentForSeq !== expected) {
+            nakSentForSeq = expected;
+            await this.sendFrame(
+              FRAME_DATA_ACK,
+              expected,
+              ackPayload(expected, FRAME_OUT_OF_ORDER),
+            );
+          }
         }
       }
 

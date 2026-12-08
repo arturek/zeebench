@@ -175,7 +175,7 @@ function makeFreshCaptureId(): string {
 }
 
 function formatScopeCapsLog(info: ScopeInfo): string {
-  return `envelope: ${info.supportsEnvelope ? "YES" : "no"}, framed DMM: ${info.supportsDmm ? "YES" : "no"}, arb wave: ${info.supportsGenWave ? "YES" : "no"}, remote ctrl: ${info.supportsControl ? "YES" : "no"}, flash backup: ${info.supportsFlashBackup ? "YES" : "no"}`;
+  return `envelope: ${info.supportsEnvelope ? "YES" : "no"}, framed DMM: ${info.supportsDmm ? "YES" : "no"}, arb wave: ${info.supportsGenWave ? "YES" : "no"}, remote ctrl: ${info.supportsControl ? "YES" : "no"}, flash backup: ${info.supportsFlashBackup ? "YES" : "no"}, window: ${info.supportsWindow ? "YES" : "no"}`;
 }
 
 function timestampSlug(): string {
@@ -1242,6 +1242,7 @@ export function App() {
         onRxBytes: handleRxBytes,
         onLog: (msg, level) => appendLog(msg, level),
       });
+      link.setAckWindow(settingsRef.current.ackWindow ?? 4);
 
       transportRef.current = transport;
       linkRef.current = link;
@@ -2623,6 +2624,7 @@ export function App() {
           onRxBytes: handleRxBytes,
           onLog: (msg, level) => appendLog(msg, level),
         });
+        linkRef.current.setAckWindow(settingsRef.current.ackWindow ?? 4);
       }
     }
   };
@@ -2815,6 +2817,7 @@ export function App() {
         currentBaud={currentBaud}
         targetBaud={settings.targetBaud}
         autoBaudOnConnect={settings.autoBaudOnConnect ?? true}
+        ackWindow={settings.ackWindow ?? 4}
         supportsEnvelope={supportsEnvelope}
         supportsDmm={supportsDmm}
         supportsControl={supportsControl}
@@ -2838,6 +2841,10 @@ export function App() {
         onToggleAutoBaud={(autoBaudOnConnect) =>
           setSettings((s) => ({ ...s, autoBaudOnConnect }))
         }
+        onAckWindowChange={(ackWindow) => {
+          linkRef.current?.setAckWindow(ackWindow);
+          setSettings((s) => ({ ...s, ackWindow }));
+        }}
         onLiveWaveformModeChange={(liveWaveformMode: LiveWaveformMode) =>
           setSettings((s) => ({ ...s, liveWaveformMode }))
         }

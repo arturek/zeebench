@@ -15,6 +15,8 @@ import {
   CAP_ENVELOPE,
   CAP_FLASH,
   CAP_GEN_WAVE,
+  CAP_WINDOW,
+  DATA_ACK_WINDOW_DEFAULT,
   DMM_FLAG_ENABLED,
   DMM_FLAG_FULLSCREEN,
   DMM_FLAG_VALID,
@@ -994,6 +996,132 @@ describe("ZeeTweakLink", () => {
     ]);
     // Keep unused import check satisfied
     expect(SCOPE_ST_SIGGEN_CUSTOM).toBe(0x08);
+    link.dispose();
+  });
+
+  it("negotiates CAP_WINDOW sliding window (W=4), suppresses duplicate NAKs, and stays compatible with legacy 5-byte ACKs", async () => {
+    const transport = new MockTransport();
+    const chunks = [
+      new Uint8Array([1, 2, 3, 4]),
+      new Uint8Array([5, 6, 7, 8]),
+      new Uint8Array([9, 10, 11, 12]),
+      new Uint8Array([13, 14, 15, 16]),
+    ];
+    let advertiseWindow = true;
+    let corruptSeq1Once = true;
+    let lastWindow = 1;
+    const ackPayloads: Uint8Array[] = [];
+
+    transport.onHostFrame = (frame) => {
+      if (frame.type === FRAME_HELLO) {
+        const info = new Uint8Array(9);
+        const dv = new DataView(info.buffer);
+        dv.setUint8(0, 1);
+        dv.setUint16(1, 64, true);
+        dv.setUint16(3, 1024, true);
+        dv.setUint32(
+          5,
+          0x0f | CAP_FLASH | (advertiseWindow ? CAP_WINDOW : 0),
+          true,
+        );
+        queueMicrotask(() => transport.emitRx(packFrame(FRAME_INFO, frame.seq, info)));
+        return;
+      }
+      if (frame.type === FRAME_LCD_SCREENSHOT) {
+        const begin = new Uint8Array(10);
+        const dv = new DataView(begin.buffer);
+        dv.setUint8(0, FRAME_OK);
+        dv.setUint16(1, frame.seq, true);
+        dv.setUint8(3, FRAME_CONTAINER_LCD_SCREENSHOT);
+        dv.setUint16(4, 16, true);
+        dv.setUint32(6, 16, true);
+        queueMicrotask(() => transport.emitRx(packFrame(FRAME_LCD_SHOT_BEGIN, frame.seq, begin)));
+        return;
+      }
+      if (frame.type === FRAME_DATA_ACK) {
+        ackPayloads.push(frame.payload);
+        const dv = new DataView(frame.payload.buffer, frame.payload.byteOffset);
+        const nxt = dv.getUint16(2, true);
+        const status = dv.getUint8(4);
+        if (nxt === 0 && status === FRAME_OK) {
+          const w = frame.payload.length === 6 ? (frame.payload[5] ?? 1) : 1;
+          lastWindow = w;
+          queueMicrotask(() => {
+            if (w > 1) {
+              // Burst all 4 frames, corrupting seq 1 once so seq 2 and 3 arrive out of order
+              for (let s = 0; s < chunks.length; s++) {
+                const pkt = packFrame(FRAME_DATA, s, chunks[s]);
+                if (s === 1 && corruptSeq1Once) {
+                  corruptSeq1Once = false;
+                  pkt[pkt.length - 1] = (pkt[pkt.length - 1] ?? 0) ^ 0xff;
+                }
+                transport.emitRx(pkt);
+              }
+            } else {
+              transport.emitRx(packFrame(FRAME_DATA, 0, chunks[0]));
+            }
+          });
+        } else if (status !== FRAME_OK) {
+          // Go-Back-N replay from nxt
+          queueMicrotask(() => {
+            for (let s = nxt; s < chunks.length; s++) {
+              transport.emitRx(packFrame(FRAME_DATA, s, chunks[s]));
+            }
+          });
+        } else if (lastWindow === 1 && nxt < chunks.length) {
+          queueMicrotask(() => transport.emitRx(packFrame(FRAME_DATA, nxt, chunks[nxt])));
+        }
+      }
+    };
+
+    const link = new ZeeTweakLink(transport);
+    const infoWin = await link.hello(1, 300);
+    expect(infoWin.supportsWindow).toBe(true);
+
+    const resWin = await link.captureLcdScreenshot();
+    expect(Array.from(resWin.data)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+    ]);
+    expect(resWin.frames).toBe(4);
+    expect(resWin.crcRetries).toBe(1);
+    expect(resWin.outOfOrder).toBe(2);
+
+    // First ACK (BEGIN ACK) must be 6 bytes with window = DATA_ACK_WINDOW_DEFAULT
+    expect(ackPayloads[0]?.length).toBe(6);
+    expect(ackPayloads[0]?.[5]).toBe(DATA_ACK_WINDOW_DEFAULT);
+    // Only one NAK (status != 0) sent for seq 1 despite 1 CRC error + 2 out-of-order frames
+    const naks = ackPayloads.filter((p) => p[4] !== FRAME_OK);
+    expect(naks.length).toBe(1);
+    expect(new DataView(naks[0]!.buffer, naks[0]!.byteOffset).getUint16(2, true)).toBe(1);
+
+    // Explicit setAckWindow(2) sends 6-byte BEGIN ACK with window=2; setAckWindow(1) sends 5-byte BEGIN ACK
+    ackPayloads.length = 0;
+    link.setAckWindow(2);
+    expect(link.getAckWindow()).toBe(2);
+    const resW2 = await link.captureLcdScreenshot();
+    expect(resW2.frames).toBe(4);
+    expect(ackPayloads[0]?.length).toBe(6);
+    expect(ackPayloads[0]?.[5]).toBe(2);
+
+    ackPayloads.length = 0;
+    link.setAckWindow(1);
+    expect(link.getAckWindow()).toBe(1);
+    const resW1 = await link.captureLcdScreenshot();
+    expect(resW1.frames).toBe(4);
+    expect(ackPayloads[0]?.length).toBe(5);
+
+    // Legacy firmware (no CAP_WINDOW): must send 5-byte BEGIN ACK even with ackWindow=4
+    link.setAckWindow(4);
+    ackPayloads.length = 0;
+    advertiseWindow = false;
+    const infoLegacy = await link.hello(1, 300);
+    expect(infoLegacy.supportsWindow).toBe(false);
+
+    const resLegacy = await link.captureLcdScreenshot();
+    expect(Array.from(resLegacy.data)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+    ]);
+    expect(ackPayloads[0]?.length).toBe(5);
     link.dispose();
   });
 });

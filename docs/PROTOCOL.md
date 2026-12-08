@@ -68,7 +68,7 @@ When a USB bus hiccup still drops bytes mid-frame, `ZeeTweakLink` uses visibilit
 ### Commands & Responses
 | Request | Response | Payload / Behavior |
 |---------|----------|--------------------|
-| `0x01 HELLO` | `0x81 INFO` | `<BHHI(version, maxControl, maxData, caps)` (`0x10` = `CAP_ENVELOPE`, `0x20` = `CAP_DMM`, `0x40` = `CAP_GEN_WAVE`, `0x80` = `CAP_FLASH`, `0x100` = `CAP_CONTROL`; official ZeeTweak 5.0 reports `0x8F`) |
+| `0x01 HELLO` | `0x81 INFO` | `<BHHI(version, maxControl, maxData, caps)` (`0x10` = `CAP_ENVELOPE`, `0x20` = `CAP_DMM`, `0x40` = `CAP_GEN_WAVE`, `0x80` = `CAP_FLASH`, `0x100` = `CAP_CONTROL`, `0x200` = `CAP_WINDOW`; official ZeeTweak 5.0 reports `0x8F`) |
 | `0x02 SET_BAUD` (`<I rate`) | `0x82 BAUD_STATUS` (`<B status`) | On `OK (0)`, switch CH340 baud in-place and confirm with `HELLO` within `1.0 s` (scope auto-reverts if unconfirmed) |
 | `0x10 LCD_SCREENSHOT` | `0x90 BEGIN` (`kind=1`) → `0xC0 DATA` / `0x40 DATA_ACK` | `ZWSHOT\0\0` container |
 | `0x11 FPGA_CAPTURE` | `0x91 BEGIN` (`kind=2`) → `0xC0 DATA` / `0x40 DATA_ACK` | `ZWDUMP\0\0` container |
@@ -77,7 +77,7 @@ When a USB bus hiccup still drops bytes mid-frame, `ZeeTweakLink` uses visibilit
 | `0x14 SET_GEN_WAVE` (`<BB + samples[0..N]`) | `0x94 GEN_WAVE_STATUS` (`8 B`) | Chunked 256-byte (0–255) signal generator waveform upload & output control (gated on `CAP_GEN_WAVE = 0x40`) |
 | `0x15 SCOPE_CTRL` (`<B op + args`) | `0x95 SCOPE_STATE` (`32 B`) | Direct oscilloscope & signal generator parameter setters + live state readback (gated on `CAP_CONTROL = 0x100`) |
 | `0x17 PERSIST` (`<II addr, len`) | `0x97 BEGIN` (`kind=3`) → `0xC0 DATA` / `0x40 DATA_ACK` | `ZWFLSH\0\0` container (`0x08096000..0x080FF000`) |
-| `0x40 DATA_ACK` | — | `<HHB(xid, nextExpected, status)` |
+| `0x40 DATA_ACK` | — | `<HHB(xid, nextExpected, status)` or `<HHBB(xid, nextExpected, status, window)` (optional 6th byte on `BEGIN` ACK negotiates Go-Back-N sliding window `1..4` when `CAP_WINDOW = 0x200` is advertised) |
 | `0x41 ABORT` | — | `<H(xid)` |
 | `0xFF ERROR` | — | `<BBH(code, reqType, detail)` |
 

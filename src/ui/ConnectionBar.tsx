@@ -21,6 +21,7 @@ export interface ConnectionBarProps {
   currentBaud: number;
   targetBaud: number;
   autoBaudOnConnect: boolean;
+  ackWindow: number;
   supportsEnvelope: boolean;
   supportsDmm: boolean;
   supportsControl: boolean;
@@ -42,6 +43,7 @@ export interface ConnectionBarProps {
   onDismissWindowsMhsNotice: () => void;
   onTargetBaudChange: (baud: number) => void;
   onToggleAutoBaud: (enabled: boolean) => void;
+  onAckWindowChange: (window: number) => void;
   onLiveWaveformModeChange: (mode: LiveWaveformMode) => void;
   onCycleTheme: () => void;
   onVariantChange: (variant: DeviceVariant) => void;
@@ -219,6 +221,17 @@ export function ConnectionBar(props: ConnectionBarProps) {
           <button disabled={!canCmd} onClick={props.onHello}>
             HELLO
           </button>
+          <select
+            aria-label="Sliding-window DATA_ACK size"
+            title="Sliding-window DATA_ACK size for ZeeTweak CAP_WINDOW firmware (1 disables pipelining and uses legacy stop-and-wait)"
+            value={props.ackWindow}
+            onChange={(e) => props.onAckWindowChange(Number(e.target.value))}
+          >
+            <option value={4}>Win: 4 (Fast)</option>
+            <option value={3}>Win: 3</option>
+            <option value={2}>Win: 2</option>
+            <option value={1}>Win: 1 (Off)</option>
+          </select>
 
           <div className="sep" />
 

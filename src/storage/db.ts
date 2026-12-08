@@ -55,6 +55,7 @@ export interface AppSettings {
   initialBaud: number;
   targetBaud: number;
   autoBaudOnConnect: boolean;
+  ackWindow: number;
   liveWaveformMode: LiveWaveformMode;
   themeMode: ThemeMode;
   ch1Color: string | null;
@@ -83,6 +84,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   initialBaud: 115200,
   targetBaud: 1500000,
   autoBaudOnConnect: true,
+  ackWindow: 4,
   liveWaveformMode: "fast",
   themeMode: "dark",
   ch1Color: null,
@@ -104,6 +106,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   dmmShunt: { ...DEFAULT_DMM_SHUNT_CONFIG },
   tourSeen: false,
 };
+
+function normalizeAckWindow(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return 4;
+  return Math.max(1, Math.min(4, Math.round(value)));
+}
 
 export function loadSettings(): AppSettings {
   try {
@@ -133,6 +140,7 @@ export function loadSettings(): AppSettings {
       ...parsed,
       transportMode: normalizeTransportMode(parsed.transportMode),
       windowsMhsNoticeDismissed: Boolean(parsed.windowsMhsNoticeDismissed),
+      ackWindow: normalizeAckWindow(parsed.ackWindow),
       liveWaveformMode: parsed.liveWaveformMode === "full" ? "full" : "fast",
       persistenceMode: normalizePersistenceMode(parsed.persistenceMode),
       canvasFontScale: normalizeCanvasFontScale(parsed.canvasFontScale),

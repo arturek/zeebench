@@ -5,7 +5,7 @@
  *  - Sets modem control 0xA4 = 0x00FF (active-low DTR/RTS inactive) so opening
  *    never trips the scope's power/reset circuit.
  *  - Switches baud rate in-place via register 0x1312 with no close/reopen.
- *  - Pipelines 32 concurrent 32-byte (epIn.packetSize) Bulk IN URBs in strict
+ *  - Pipelines 128 concurrent 32-byte (epIn.packetSize) Bulk IN URBs in strict
  *    FIFO order to avoid both 1-2 Mbps FIFO overruns and WinUSB missing-ZLP stalls.
  */
 
@@ -167,7 +167,7 @@ export class Ch340WebUsbTransport implements ByteTransport {
   ): Promise<{ transport: Ch340WebUsbTransport; divisor: Ch340Divisor }> {
     const initialBaud = options.initialBaud ?? 115200;
     const sendModemOff = options.sendModemOff ?? true;
-    const pipelineDepth = options.pipelineDepth ?? 64;
+    const pipelineDepth = options.pipelineDepth ?? 128;
 
     await dev.open();
     if (dev.configuration === null) {
