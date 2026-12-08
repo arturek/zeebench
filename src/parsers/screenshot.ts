@@ -393,12 +393,15 @@ export function oscSettingsToScopeState(
   const chState = (ch: ChannelSettings, meas: RawMeasurements | null): ChannelState => {
     const mult = probeMultiplier(ch.probeMode);
     const vdivBaseUv = ch.voltScaleUv > 0 ? ch.voltScaleUv : (VDIV_BASE_UV[ch.vdivIndex] ?? 1_000_000);
+    // zeroVoltUv (+0x4C/+0x8C) is the screen-center offset of 0 V (negative when ground moves down),
+    // whereas vOffsetV in zeebench is the physical voltage at screen center (= -zeroVoltUv).
+    const rawVOff = -(ch.zeroVoltUv / 1_000_000) * mult;
     return {
       vdivV: (vdivBaseUv / 1_000_000) * mult,
       coupling: couplingLabel(ch.coupling),
       probe: probeLabel(ch.probeMode),
       probeMode: ch.probeMode,
-      vOffsetV: (ch.zeroVoltUv / 1_000_000) * mult,
+      vOffsetV: rawVOff === 0 ? 0 : rawVOff,
       zeroVoltPixels: ch.zeroVoltPixels,
       measurements: meas ? rawMeasurementsToPhysical(meas, ch.probeMode) : null,
     };
@@ -411,7 +414,10 @@ export function oscSettingsToScopeState(
   const cy2 = clamp01((s.cursorY2 + ADC_VALUE_MID) / 256);
 
   const trigCh = s.triggerSource === 0 ? s.ch1 : s.ch2;
-  const triggerLevelV = (trigCh.triggerLevelUv / 1_000_000) * probeMultiplier(trigCh.probeMode);
+  // triggerLevelUv (+0x5C/+0x9C) is screen-center-relative (= zeroVoltUv + physical trigger level);
+  // subtract zeroVoltUv to obtain the true physical trigger voltage relative to 0 V.
+  const triggerLevelV =
+    ((trigCh.triggerLevelUv - trigCh.zeroVoltUv) / 1_000_000) * probeMultiplier(trigCh.probeMode);
 
   return {
     timebaseLabel: timebaseLabel(s.timebaseIndex),

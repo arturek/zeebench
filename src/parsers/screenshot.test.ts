@@ -71,4 +71,25 @@ describe("2048-byte Gallery screenshot parser & formatters", () => {
     const pktV2 = parseScreenshot(bufV1, "dso2512g-v2");
     expect(pktV2.settings.sampleRateMeasHz).toBe(1_000_000);
   });
+
+  it("computes screen-center vOffsetV and physical triggerLevelV when channel is offset", () => {
+    const buf = new Uint8Array(2048);
+    const dv = new DataView(buf.buffer);
+    // CH1 @ 1 V/div, x1 probe, 0V ground moved 2 divs DOWN (-50 px => zeroVoltUv = -2 V)
+    // Trigger physically at +1.5 V above 0V => screen-relative triggerLevelUv = -0.5 V (-12.5 px)
+    dv.setUint32(1268, 1_000_000, true);
+    dv.setInt32(1272, -50, true);
+    dv.setBigInt64(1276, -2_000_000n, true);
+    dv.setBigInt64(1292, -500_000n, true);
+    dv.setInt32(1300, -12, true);
+
+    const pkt = parseScreenshot(buf, "dso3d12");
+    // Screen center is +2.0 V when 0 V sits 2 divs below center
+    expect(pkt.scopeState.ch1?.vOffsetV).toBeCloseTo(2.0, 6);
+    // Physical trigger level relative to 0 V is +1.5 V
+    expect(pkt.scopeState.triggerLevelV).toBeCloseTo(1.5, 6);
+    // Canvas marker unitY = 0.5 - (triggerLevelV - vOffsetV) / (8 * vDiv) = 0.5 - (-0.5)/8 = 0.5625
+    const unitY = 0.5 - (pkt.scopeState.triggerLevelV - (pkt.scopeState.ch1?.vOffsetV ?? 0)) / 8;
+    expect(unitY).toBeCloseTo(0.5625, 6);
+  });
 });
