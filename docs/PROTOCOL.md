@@ -68,13 +68,14 @@ When a USB bus hiccup still drops bytes mid-frame, `ZeeTweakLink` uses visibilit
 ### Commands & Responses
 | Request | Response | Payload / Behavior |
 |---------|----------|--------------------|
-| `0x01 HELLO` | `0x81 INFO` | `<BHHI(version, maxControl, maxData, caps)` (`0x10` = `CAP_ENVELOPE`, `0x20` = `CAP_DMM`, `0x40` = `CAP_GEN_WAVE`, `0x80` = `CAP_FLASH`; official ZeeTweak 5.0 reports `0x8F`) |
+| `0x01 HELLO` | `0x81 INFO` | `<BHHI(version, maxControl, maxData, caps)` (`0x10` = `CAP_ENVELOPE`, `0x20` = `CAP_DMM`, `0x40` = `CAP_GEN_WAVE`, `0x80` = `CAP_FLASH`, `0x100` = `CAP_CONTROL`; official ZeeTweak 5.0 reports `0x8F`) |
 | `0x02 SET_BAUD` (`<I rate`) | `0x82 BAUD_STATUS` (`<B status`) | On `OK (0)`, switch CH340 baud in-place and confirm with `HELLO` within `1.0 s` (scope auto-reverts if unconfirmed) |
 | `0x10 LCD_SCREENSHOT` | `0x90 BEGIN` (`kind=1`) → `0xC0 DATA` / `0x40 DATA_ACK` | `ZWSHOT\0\0` container |
 | `0x11 FPGA_CAPTURE` | `0x91 BEGIN` (`kind=2`) → `0xC0 DATA` / `0x40 DATA_ACK` | `ZWDUMP\0\0` container |
 | `0x12 ENVELOPE` | `0x92 BEGIN` (`kind=4`) → `0xC0 DATA` / `0x40 DATA_ACK` | `ZWENV\0\0\0` container (`1,172 B` 1-CH or `1,772 B` 2-CH, gated on `CAP_ENVELOPE = 0x10`) |
 | `0x13 DMM_READ` | `0x93 DMM_DATA` (`16 B`) | `<BB14s(flags, modeIndex, fs9922Packet)` (`flags`: `0x01 VALID`, `0x02 ENABLED`, `0x04 FULLSCREEN`; gated on `CAP_DMM = 0x20`) |
 | `0x14 SET_GEN_WAVE` (`<BB + samples[0..N]`) | `0x94 GEN_WAVE_STATUS` (`8 B`) | Chunked 256-byte (0–255) signal generator waveform upload & output control (gated on `CAP_GEN_WAVE = 0x40`) |
+| `0x15 SCOPE_CTRL` (`<B op + args`) | `0x95 SCOPE_STATE` (`32 B`) | Direct oscilloscope & signal generator parameter setters + live state readback (gated on `CAP_CONTROL = 0x100`) |
 | `0x17 PERSIST` (`<II addr, len`) | `0x97 BEGIN` (`kind=3`) → `0xC0 DATA` / `0x40 DATA_ACK` | `ZWFLSH\0\0` container (`0x08096000..0x080FF000`) |
 | `0x40 DATA_ACK` | — | `<HHB(xid, nextExpected, status)` |
 | `0x41 ABORT` | — | `<H(xid)` |
@@ -121,6 +122,20 @@ When a USB bus hiccup still drops bytes mid-frame, `ZeeTweakLink` uses visibilit
   - `flags` bitmask: `0x01 COMMIT` (load staged 256-byte table to FPGA wave buffer), `0x02 ENABLE` (enable signal generator output), `0x04 RAW` (skip `siggen_amplitude_mV` scaling on commit and load raw `0..255` DAC bytes), `0x08 RESTORE` (restore the selected built-in waveform; requires `N == 0`), `0x10 DISABLE` (silence and disable output). Reserved bits `0xE0`, `ENABLE|DISABLE`, and `COMMIT|RESTORE` are rejected with `FRAME_BAD_PARAM`.
   - A 0-sample request with `flags = 0` queries the live generator state without modifying RAM or FPGA.
 - Response `0x94 GEN_WAVE_STATUS` (`8 B` payload): `<BBBBI(status, genFlags, waveformIndex, reserved, freqTenthHz)` where `genFlags` has `0x01 ENABLED` and `0x02 CUSTOM`, `waveformIndex` is the built-in pattern slot (`0..7`), and `freqTenthHz` is the active generator frequency in `0.1 Hz` units.
+
+### Remote Oscilloscope & Signal Generator Control (`0x15` / `0x95`, `CAP_CONTROL = 0x100`)
+- Request `0x15 SCOPE_CTRL` payload (`<= 10 B`, wire `<= 20 B` — fits within W806 32-byte UART0 RX FIFO):
+  - `0x00 QUERY` (empty payload or `[0x00]`): read-only state snapshot (works in any `systemState`).
+  - `0x01 SET_TIMEBASE` (`<BB(1, idx)`): direct timebase index (`2..30` 1-CH, `3..30` 2-CH; exits zoom mode if active and clamps to hardware bounds).
+  - `0x02 SET_VDIV` (`<BBB(2, ch, idx)`): direct CH1/CH2 V/div index (`4..13` = `10 mV`..`10 V` base ×1; returns `FRAME_BUSY` while stopped).
+  - `0x03 SET_CHANNEL` (`<BBBB(3, ch, mask, vals)`): `mask` bits `0x01 ENABLE` (CH2), `0x02 COUPLING` (bit 1: `0=DC, 1=AC`), `0x04 PROBE` (bits 2–3: `0=1×, 1=10×, 2=100×`), `0x08 BW20M` (bit 4: 20 MHz limit).
+  - `0x04 SET_VERT_OFFSET` (`<BBh(4, ch, px)`): vertical 0 V offset in grid pixels (`-100..+100`).
+  - `0x05 SET_TRIGGER` (`<6B(5, mask, src, mode, edge, levelManual)`): `mask` bits `0x01 SOURCE` (`0=CH1, 1=CH2`), `0x02 MODE` (`0=Auto, 1=Normal`), `0x04 EDGE` (`0=Rise, 1=Fall`), `0x08 LEVEL_MODE` (`0=Auto 50%, 1=Manual`).
+  - `0x06 SET_TRIG_LEVEL` (`<BBi(6, mode, val)`): forces Manual trigger level; `mode=0` sets grid pixels (`-100..+100` from center), `mode=1` sets signal-relative base ×1 µV (clamped to visible grid).
+  - `0x07 SET_RUN_STATE` (`<BB(7, state)`): `0=Stop`, `1=Run`, `2=Single` (rejected with `FRAME_BUSY` in roll mode).
+  - `0x08 ACTION` (`<BB(8, action)`): `1=AUTO`, `2=Center CH1`, `3=Center CH2`, `4=Trigger 50%`.
+  - `0x09 SET_SIGGEN` (`<BBBBHI(9, mask, enable, pattern, dutyPermille, freqTenthHz)`): `mask` bits `0x01 ENABLE`, `0x02 PATTERN (0..7)`, `0x04 DUTY (10..990)`, `0x08 FREQ (1..50,000,000` in `0.1 Hz`, clamped to `20,000,000` for non-sine).
+- Response `0x95 SCOPE_STATE` (`32 B` LE payload): `<12B3hHIiI(status, systemState, runState, flags, timebaseIndex, ch1VdivIndex, ch1Mode, ch2VdivIndex, ch2Mode, trigFlags, trigLevelAdc, siggenPattern, ch1VertOffPx, ch2VertOffPx, trigLevelPx, siggenDutyPermille, siggenFreqTenthHz, trigOffsetUv, reserved)`.
 
 ### Fullscreen DMM Stream (`FS9922-DMM4` @ `2400` baud 8N1)
 - In ZeeTweak 5.x fullscreen DMM mode (`Shift + DMM`), the scope automatically switches UART to `2400` baud and streams standard 14-byte Fortune Semiconductor **FS9922-DMM4** packets:

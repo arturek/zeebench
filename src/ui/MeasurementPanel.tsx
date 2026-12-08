@@ -69,6 +69,7 @@ import {
 } from "../model/metrics.ts";
 import {
   HORIZONTAL_DIVS,
+  PIXELS_PER_DIV,
   formatDuty,
   formatFreq,
   formatSampleRate,
@@ -95,6 +96,8 @@ export interface MeasurementPanelProps {
   protocolConfig: ProtocolDecodeConfig;
   protocolResult: ProtocolDecodeResult | null;
   cursors: CursorState;
+  localCh1ShiftPx?: number;
+  localCh2ShiftPx?: number;
   pinnedMetrics: readonly MetricKey[];
   onTogglePinnedMetric: (key: MetricKey) => void;
   onManualScaleChange: (next: ManualScale) => void;
@@ -127,6 +130,8 @@ export function MeasurementPanel({
   protocolConfig,
   protocolResult,
   cursors,
+  localCh1ShiftPx = 0,
+  localCh2ShiftPx = 0,
   pinnedMetrics,
   onTogglePinnedMetric,
   onManualScaleChange,
@@ -224,12 +229,14 @@ export function MeasurementPanel({
         )
       : null;
 
-  const y1Ch1 = unitYToVolts(cursors.y1, scale.vPerDivCh1, scale.vOffCh1);
-  const y2Ch1 = unitYToVolts(cursors.y2, scale.vPerDivCh1, scale.vOffCh1);
+  const effVOffCh1 = scale.vOffCh1 - (localCh1ShiftPx / PIXELS_PER_DIV) * scale.vPerDivCh1;
+  const effVOffCh2 = scale.vOffCh2 - (localCh2ShiftPx / PIXELS_PER_DIV) * scale.vPerDivCh2;
+  const y1Ch1 = unitYToVolts(cursors.y1, scale.vPerDivCh1, effVOffCh1);
+  const y2Ch1 = unitYToVolts(cursors.y2, scale.vPerDivCh1, effVOffCh1);
   const dvCh1 = Math.abs(y2Ch1 - y1Ch1);
 
-  const y1Ch2 = unitYToVolts(cursors.y1, scale.vPerDivCh2, scale.vOffCh2);
-  const y2Ch2 = unitYToVolts(cursors.y2, scale.vPerDivCh2, scale.vOffCh2);
+  const y1Ch2 = unitYToVolts(cursors.y1, scale.vPerDivCh2, effVOffCh2);
+  const y2Ch2 = unitYToVolts(cursors.y2, scale.vPerDivCh2, effVOffCh2);
   const dvCh2 = Math.abs(y2Ch2 - y1Ch2);
 
   const isXy = plotMode === "xy";

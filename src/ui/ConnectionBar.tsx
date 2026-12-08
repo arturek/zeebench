@@ -23,10 +23,12 @@ export interface ConnectionBarProps {
   autoBaudOnConnect: boolean;
   supportsEnvelope: boolean;
   supportsDmm: boolean;
+  supportsControl: boolean;
   liveWaveformMode: LiveWaveformMode;
   liveActiveSubmode: LiveActiveSubmode;
   miniDmmVisible: boolean;
   miniDmmEnabledOnScope: boolean;
+  remoteControlVisible: boolean;
   themeMode: ThemeMode;
   deviceVariant: DeviceVariant;
   pollMode: PollMode;
@@ -54,6 +56,7 @@ export interface ConnectionBarProps {
   onTogglePoll: (mode: "lcd" | "fpga") => void;
   onFreezeLive: () => void;
   onToggleMiniDmm: () => void;
+  onToggleRemoteControl: () => void;
   onToggleDmm: () => void;
   onOpenTools: (tab: "arb" | "gallery" | "flash" | "firmware" | "demos") => void;
   onStartTour: () => void;
@@ -85,9 +88,11 @@ export function ConnectionBar(props: ConnectionBarProps) {
     dmmStreaming,
     supportsEnvelope,
     supportsDmm,
+    supportsControl,
     liveWaveformMode,
     miniDmmVisible,
     miniDmmEnabledOnScope,
+    remoteControlVisible,
     showWinUsbHelp,
     showWindowsMhsNotice,
   } = props;
@@ -341,6 +346,16 @@ export function ConnectionBar(props: ConnectionBarProps) {
               </button>
             )}
             <div className="sep" />
+            {connected && supportsControl && !dmmViewOpen && (
+              <button
+                className={remoteControlVisible ? "active" : ""}
+                disabled={dmmStreaming}
+                onClick={props.onToggleRemoteControl}
+                title="Show/hide Remote Oscilloscope & Signal Generator Control bar (0x15 / 0x95)"
+              >
+                Remote
+              </button>
+            )}
             {connected && supportsDmm && !dmmViewOpen && (
               <button
                 className={miniDmmVisible ? "active" : ""}

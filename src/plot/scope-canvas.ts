@@ -43,6 +43,8 @@ import {
 } from "../model/capture.ts";
 import {
   HORIZONTAL_DIVS,
+  PIXELS_PER_DIV,
+  SCREEN_HEIGHT_PX,
   VERTICAL_DIVS,
   formatFreq,
   formatTime,
@@ -127,6 +129,37 @@ export interface HoveredCursor {
   yWhich?: "y1" | "y2";
 }
 
+export type RemoteHandleKind = "ch1" | "ch2" | "trig";
+
+export interface RemoteCanvasOverlay {
+  groundEditable: boolean;
+  trigEditable: boolean;
+  localMode?: boolean;
+  ch1OffsetPx: number | null;
+  ch2OffsetPx: number | null;
+  ch1ShiftPx?: number;
+  ch2ShiftPx?: number;
+  trigLevelPx: number | null;
+  trigSource: 0 | 1;
+  hoveredHandle: RemoteHandleKind | null;
+  draggingHandle: RemoteHandleKind | null;
+}
+
+export function gridPxToUnitY(px: number): number {
+  return 0.5 - px / SCREEN_HEIGHT_PX;
+}
+
+export function unitYToGridPx(unitY: number): number {
+  const half = SCREEN_HEIGHT_PX / 2;
+  return Math.max(-half, Math.min(half, Math.round((0.5 - unitY) * SCREEN_HEIGHT_PX)));
+}
+
+export function shiftViewY(view: PlotView, shiftPx: number): PlotView {
+  if (shiftPx === 0) return view;
+  const d = shiftPx / SCREEN_HEIGHT_PX;
+  return { x: view.x, y: { lo: view.y.lo + d, hi: view.y.hi + d } };
+}
+
 export interface ScopeRenderOptions {
   capture: CaptureItem | null;
   scale: ResolvedScale;
@@ -141,6 +174,7 @@ export interface ScopeRenderOptions {
   useVisibleSlice: boolean;
   cursors: CursorState;
   hoveredCursor?: HoveredCursor | null;
+  remoteOverlay?: RemoteCanvasOverlay | null;
   theme?: "dark" | "light";
   ch1Color?: string | null;
   ch2Color?: string | null;
@@ -1083,6 +1117,18 @@ export function renderScopeCanvas(
   }
 
   // Traces (CH2 underneath CH1)
+  const ro = opts.remoteOverlay ?? null;
+  const ch1ShiftPx = ro?.ch1ShiftPx ?? 0;
+  const ch2ShiftPx = ro?.ch2ShiftPx ?? 0;
+  const ch1View = shiftViewY(view, ch1ShiftPx);
+  const ch2View = shiftViewY(view, ch2ShiftPx);
+  const effVOffCh1 = scale.vOffCh1 - (ch1ShiftPx / PIXELS_PER_DIV) * scale.vPerDivCh1;
+  const effVOffCh2 = scale.vOffCh2 - (ch2ShiftPx / PIXELS_PER_DIV) * scale.vPerDivCh2;
+  const effScale =
+    ch1ShiftPx !== 0 || ch2ShiftPx !== 0
+      ? { ...scale, vOffCh1: effVOffCh1, vOffCh2: effVOffCh2 }
+      : scale;
+
   const ytPersist =
     opts.persistence && opts.persistence.plotMode === "yt" && opts.persistence.frameCount >= 2
       ? opts.persistence
@@ -1095,7 +1141,7 @@ export function renderScopeCanvas(
           ctx,
           rect,
           ytPersist.ch2,
-          view,
+          ch2View,
           pal.ch2Rgb,
           ytPersist.mode,
           theme,
@@ -1105,7 +1151,7 @@ export function renderScopeCanvas(
           ctx,
           rect,
           getSlice(capture.ch2, capture, opts.useVisibleSlice),
-          view,
+          ch2View,
           viewMode,
           envelopeStyle,
           pal.ch2,
@@ -1119,7 +1165,7 @@ export function renderScopeCanvas(
           ctx,
           rect,
           ytPersist.ch1,
-          view,
+          ch1View,
           pal.ch1Rgb,
           ytPersist.mode,
           theme,
@@ -1129,7 +1175,7 @@ export function renderScopeCanvas(
           ctx,
           rect,
           getSlice(capture.ch1, capture, opts.useVisibleSlice),
-          view,
+          ch1View,
           viewMode,
           envelopeStyle,
           pal.ch1,
@@ -1149,7 +1195,7 @@ export function renderScopeCanvas(
       ctx,
       rect,
       opts.protocolResult,
-      scale,
+      effScale,
       view,
       showCh1,
       showCh2,
@@ -1249,12 +1295,13 @@ export function renderScopeCanvas(
           visible: boolean,
           vDiv: number,
           vOff: number,
+          chView: PlotView,
           fill: string,
         ): void => {
           if (!visible || !ch) return;
           const pt = sampleChannelAtUnitX(capture, ch, unitX, opts.useVisibleSlice, vDiv, vOff);
           if (!pt) return;
-          const sy = axisToScreen(view.y, screenByteToUnitY(pt.screenByte));
+          const sy = axisToScreen(chView.y, screenByteToUnitY(pt.screenByte));
           if (sy < 0 || sy > 1) return;
           const py = rect.top + sy * rect.height;
           ctx.fillStyle = fill;
@@ -1265,8 +1312,8 @@ export function renderScopeCanvas(
           ctx.fill();
           ctx.stroke();
         };
-        drawMarker(capture.ch2, showCh2, scale.vPerDivCh2, scale.vOffCh2, pal.ch2);
-        drawMarker(capture.ch1, showCh1, scale.vPerDivCh1, scale.vOffCh1, pal.ch1);
+        drawMarker(capture.ch2, showCh2, scale.vPerDivCh2, scale.vOffCh2, ch2View, pal.ch2);
+        drawMarker(capture.ch1, showCh1, scale.vPerDivCh1, scale.vOffCh1, ch1View, pal.ch1);
         for (const mt of mathTraces) {
           const mpt = sampleMathAtUnitX(mt, unitX);
           if (!mpt) continue;
@@ -1312,7 +1359,7 @@ export function renderScopeCanvas(
 
       // Left grab handle pill
       ctx.font = monoFont(10, fs, 600);
-      const v1 = unitYToVolts(unitY, scale.vPerDivCh1, scale.vOffCh1);
+      const v1 = unitYToVolts(unitY, scale.vPerDivCh1, effVOffCh1);
       const tag = `${label} ${formatVolts(v1)}`;
       const pillH = Math.round(15 * fs);
       const tw = ctx.measureText(tag).width + Math.round(8 * fs);
@@ -1335,23 +1382,182 @@ export function renderScopeCanvas(
   ctx.lineWidth = 1;
   ctx.strokeRect(rect.left + 0.5, rect.top + 0.5, rect.width - 1, rect.height - 1);
 
-  // Trigger level marker on right border (when metadata present)
-  if (st) {
-    const trigCh = st.triggerSource === "CH2" ? scale.vPerDivCh2 : scale.vPerDivCh1;
-    const trigOff = st.triggerSource === "CH2" ? scale.vOffCh2 : scale.vOffCh1;
-    if (trigCh > 0) {
-      const unitY = 0.5 - (st.triggerLevelV - trigOff) / (8 * trigCh);
-      const sy = axisToScreen(view.y, unitY);
-      if (sy >= 0 && sy <= 1) {
-        const ty = rect.top + sy * rect.height;
-        ctx.fillStyle = st.triggerSource === "CH2" ? pal.ch2 : pal.ch1;
-        ctx.beginPath();
-        ctx.moveTo(rect.right, ty);
-        ctx.lineTo(rect.right + 8, ty - 4);
-        ctx.lineTo(rect.right + 8, ty + 4);
-        ctx.closePath();
-        ctx.fill();
+  // Ground (0 V) handles on inside-left edge + Trigger level handle on inside-right edge
+  const ch1OffPx =
+    ro?.ch1OffsetPx ?? (st?.ch1 ? st.ch1.zeroVoltPixels + ch1ShiftPx : capture?.ch1 ? ch1ShiftPx : null);
+  const ch2OffPx =
+    ro?.ch2OffsetPx ?? (st?.ch2 ? st.ch2.zeroVoltPixels + ch2ShiftPx : capture?.ch2 ? ch2ShiftPx : null);
+  const trigSrcNum: 0 | 1 = ro
+    ? ro.trigSource
+    : st?.triggerSource === "CH2"
+      ? 1
+      : 0;
+  const trigPx = (() => {
+    if (ro?.trigLevelPx !== null && ro?.trigLevelPx !== undefined) {
+      return ro.trigLevelPx;
+    }
+    if (!st) return null;
+    const trigDiv = trigSrcNum === 1 ? scale.vPerDivCh2 : scale.vPerDivCh1;
+    const trigOff = trigSrcNum === 1 ? effVOffCh2 : effVOffCh1;
+    if (trigDiv <= 0) return null;
+    return ((st.triggerLevelV - trigOff) / (VERTICAL_DIVS * trigDiv)) * SCREEN_HEIGHT_PX;
+  })();
+
+  const drawGuideLine = (y: number, color: string, label: string, alignRight: boolean): void => {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(rect.left, rect.top, rect.width, rect.height);
+    ctx.clip();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.25;
+    ctx.setLineDash([5, 4]);
+    ctx.globalAlpha = 0.85;
+    ctx.beginPath();
+    ctx.moveTo(rect.left, Math.round(y) + 0.5);
+    ctx.lineTo(rect.right, Math.round(y) + 0.5);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.globalAlpha = 1;
+
+    ctx.font = monoFont(10.5, fs, 600);
+    const pillW = Math.ceil(ctx.measureText(label).width) + 10;
+    const pillH = Math.round(16 * fs);
+    const py = Math.max(rect.top + 3, Math.min(rect.bottom - pillH - 3, y - pillH / 2));
+    const px = alignRight ? rect.right - pillW - 24 : rect.left + 24;
+    ctx.fillStyle = pal.pillBg;
+    ctx.fillRect(px, py, pillW, pillH);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(px + 0.5, py + 0.5, pillW - 1, pillH - 1);
+    ctx.fillStyle = color;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, px + 5, py + pillH / 2 + 0.5);
+    ctx.restore();
+  };
+
+  const drawLeftFlag = (
+    y: number,
+    color: string,
+    text: string,
+    xShift: number,
+    active: boolean,
+  ): void => {
+    const x0 = rect.left + 1 + xShift;
+    const w = 13;
+    const tip = 5;
+    const h = 13;
+    ctx.save();
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(x0, y - h / 2);
+    ctx.lineTo(x0 + w, y - h / 2);
+    ctx.lineTo(x0 + w + tip, y);
+    ctx.lineTo(x0 + w, y + h / 2);
+    ctx.lineTo(x0, y + h / 2);
+    ctx.closePath();
+    ctx.fill();
+    if (active) {
+      ctx.strokeStyle = pal.markerStroke;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
+    ctx.fillStyle = pal.cursorText;
+    ctx.font = monoFont(9.5, Math.min(1.15, fs), 700);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, x0 + w / 2, y + 0.5);
+    ctx.restore();
+  };
+
+  const drawRightFlag = (y: number, color: string, text: string, active: boolean): void => {
+    const x1 = rect.right - 1;
+    const w = 13;
+    const tip = 5;
+    const h = 13;
+    ctx.save();
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(x1, y - h / 2);
+    ctx.lineTo(x1 - w, y - h / 2);
+    ctx.lineTo(x1 - w - tip, y);
+    ctx.lineTo(x1 - w, y + h / 2);
+    ctx.lineTo(x1, y + h / 2);
+    ctx.closePath();
+    ctx.fill();
+    if (active) {
+      ctx.strokeStyle = pal.markerStroke;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
+    ctx.fillStyle = pal.cursorText;
+    ctx.font = monoFont(9.5, Math.min(1.15, fs), 700);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, x1 - w / 2, y + 0.5);
+    ctx.restore();
+  };
+
+  const ch1ScreenY =
+    showCh1 && ch1OffPx !== null ? axisToScreen(view.y, gridPxToUnitY(ch1OffPx)) : null;
+  const ch2ScreenY =
+    showCh2 && ch2OffPx !== null ? axisToScreen(view.y, gridPxToUnitY(ch2OffPx)) : null;
+  const ch1Y =
+    ch1ScreenY !== null && ch1ScreenY >= 0 && ch1ScreenY <= 1
+      ? rect.top + ch1ScreenY * rect.height
+      : null;
+  const ch2Y =
+    ch2ScreenY !== null && ch2ScreenY >= 0 && ch2ScreenY <= 1
+      ? rect.top + ch2ScreenY * rect.height
+      : null;
+  const chOverlap = ch1Y !== null && ch2Y !== null && Math.abs(ch1Y - ch2Y) < 15;
+
+  if (ch2Y !== null && ch2OffPx !== null) {
+    const active = ro?.groundEditable && (ro.hoveredHandle === "ch2" || ro.draggingHandle === "ch2");
+    const shift = chOverlap && ro?.draggingHandle !== "ch2" && ro?.hoveredHandle !== "ch2" ? 18 : 0;
+    if (active) {
+      const divs = ch2OffPx / PIXELS_PER_DIV;
+      const localSuffix = ro?.localMode && ch2ShiftPx !== 0 ? " · local" : "";
+      drawGuideLine(
+        ch2Y,
+        pal.ch2,
+        `CH2 0V (${divs >= 0 ? "+" : ""}${divs.toFixed(2)} div${localSuffix})`,
+        false,
+      );
+    }
+    drawLeftFlag(ch2Y, pal.ch2, "2", shift, Boolean(active));
+  }
+
+  if (ch1Y !== null && ch1OffPx !== null) {
+    const active = ro?.groundEditable && (ro.hoveredHandle === "ch1" || ro.draggingHandle === "ch1");
+    const shift =
+      chOverlap && (ro?.draggingHandle === "ch2" || ro?.hoveredHandle === "ch2") ? 18 : 0;
+    if (active) {
+      const divs = ch1OffPx / PIXELS_PER_DIV;
+      const localSuffix = ro?.localMode && ch1ShiftPx !== 0 ? " · local" : "";
+      drawGuideLine(
+        ch1Y,
+        pal.ch1,
+        `CH1 0V (${divs >= 0 ? "+" : ""}${divs.toFixed(2)} div${localSuffix})`,
+        false,
+      );
+    }
+    drawLeftFlag(ch1Y, pal.ch1, "1", shift, Boolean(active));
+  }
+
+  if (trigPx !== null) {
+    const sy = axisToScreen(view.y, gridPxToUnitY(trigPx));
+    if (sy >= 0 && sy <= 1) {
+      const ty = rect.top + sy * rect.height;
+      const trigColor = trigSrcNum === 1 ? pal.ch2 : pal.ch1;
+      const active = ro?.trigEditable && (ro.hoveredHandle === "trig" || ro.draggingHandle === "trig");
+      if (active) {
+        const trigDiv = trigSrcNum === 1 ? scale.vPerDivCh2 : scale.vPerDivCh1;
+        const chOff = trigSrcNum === 1 ? (ch2OffPx ?? 0) : (ch1OffPx ?? 0);
+        const trigV = ((trigPx - chOff) / PIXELS_PER_DIV) * trigDiv;
+        drawGuideLine(ty, trigColor, `T: ${formatVolts(trigV)}`, true);
       }
+      drawRightFlag(ty, trigColor, "T", Boolean(active));
     }
   }
 
@@ -1367,7 +1573,7 @@ export function renderScopeCanvas(
       for (let j = 0; j <= VERTICAL_DIVS; j += 2) {
         const sy = j / VERTICAL_DIVS;
         const unitY = axisToData(view.y, sy);
-        const v = unitYToVolts(unitY, scale.vPerDivCh1, scale.vOffCh1);
+        const v = unitYToVolts(unitY, scale.vPerDivCh1, effVOffCh1);
         ctx.fillText(formatVolts(v), rect.left - 6, rect.top + sy * rect.height);
       }
     }
@@ -1380,7 +1586,7 @@ export function renderScopeCanvas(
       for (let j = 0; j <= VERTICAL_DIVS; j += 2) {
         const sy = j / VERTICAL_DIVS;
         const unitY = axisToData(view.y, sy);
-        const v = unitYToVolts(unitY, scale.vPerDivCh2, scale.vOffCh2);
+        const v = unitYToVolts(unitY, scale.vPerDivCh2, effVOffCh2);
         ctx.fillText(formatVolts(v), rect.right + 6, rect.top + sy * rect.height);
       }
     } else if (firstMath) {

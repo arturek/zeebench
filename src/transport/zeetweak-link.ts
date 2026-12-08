@@ -15,6 +15,7 @@ import {
 import { concatBytes } from "../protocol/bytes.ts";
 import {
   AUTO_BAUD_PROBE_ORDER,
+  CAP_CONTROL,
   CAP_DMM,
   CAP_ENVELOPE,
   CAP_FLASH,
@@ -50,6 +51,8 @@ import {
   FRAME_OUT_OF_ORDER,
   FRAME_PERSIST,
   FRAME_PERSIST_BEGIN,
+  FRAME_SCOPE_CTRL,
+  FRAME_SCOPE_STATE,
   FRAME_SET_BAUD,
   FRAME_SET_GEN_WAVE,
   FRAME_VERSION,
@@ -63,6 +66,43 @@ import {
   GEN_WAVE_FLAG_RESTORE,
   GEN_WAVE_STATUS_LEN,
   GEN_WAVE_TABLE_LEN,
+  SCOPE_CH_MASK_BW20M,
+  SCOPE_CH_MASK_COUPLING,
+  SCOPE_CH_MASK_ENABLE,
+  SCOPE_CH_MASK_PROBE,
+  SCOPE_OP_ACTION,
+  SCOPE_OP_QUERY,
+  SCOPE_OP_SET_CHANNEL,
+  SCOPE_OP_SET_RUN_STATE,
+  SCOPE_OP_SET_SIGGEN,
+  SCOPE_OP_SET_TIMEBASE,
+  SCOPE_OP_SET_TRIGGER,
+  SCOPE_OP_SET_TRIG_LEVEL,
+  SCOPE_OP_SET_VDIV,
+  SCOPE_OP_SET_VERT_OFFSET,
+  SCOPE_SG_MASK_DUTY,
+  SCOPE_SG_MASK_ENABLE,
+  SCOPE_SG_MASK_FREQ,
+  SCOPE_SG_MASK_PATTERN,
+  SCOPE_STATE_LEN,
+  SCOPE_ST_FLAG_CH1_BW20M,
+  SCOPE_ST_FLAG_CH2,
+  SCOPE_ST_FLAG_CH2_BW20M,
+  SCOPE_ST_FLAG_MENU_OPEN,
+  SCOPE_ST_FLAG_ROLL,
+  SCOPE_ST_FLAG_SIGGEN_EN,
+  SCOPE_ST_FLAG_TRIG_MANUAL,
+  SCOPE_ST_FLAG_ZOOM,
+  SCOPE_ST_SIGGEN_CUSTOM,
+  SCOPE_ST_TRIG_EDGE_FALL,
+  SCOPE_ST_TRIG_MODE_NORM,
+  SCOPE_ST_TRIG_SRC_CH2,
+  SCOPE_TRIG_LVL_PIXELS,
+  SCOPE_TRIG_LVL_UV,
+  SCOPE_TRIG_MASK_EDGE,
+  SCOPE_TRIG_MASK_LEVELMODE,
+  SCOPE_TRIG_MASK_MODE,
+  SCOPE_TRIG_MASK_SOURCE,
   FrameParser,
   packFrame,
   statusName,
@@ -83,6 +123,69 @@ export interface ScopeInfo {
   supportsDmm: boolean;
   supportsGenWave: boolean;
   supportsFlashBackup: boolean;
+  supportsControl: boolean;
+}
+
+export interface ScopeControlState {
+  systemState: number;
+  runState: 0 | 1 | 2;
+  ch2Enabled: boolean;
+  trigManual: boolean;
+  rollActive: boolean;
+  zoomActive: boolean;
+  menuOpen: boolean;
+  timebaseIndex: number;
+  ch1: {
+    vdivIndex: number;
+    coupling: 0 | 1;
+    probeMode: 0 | 1 | 2;
+    bw20M: boolean;
+    vertOffsetPx: number;
+  };
+  ch2: {
+    vdivIndex: number;
+    coupling: 0 | 1;
+    probeMode: 0 | 1 | 2;
+    bw20M: boolean;
+    vertOffsetPx: number;
+  };
+  trigger: {
+    source: 0 | 1;
+    mode: 0 | 1;
+    edge: 0 | 1;
+    levelAdc: number;
+    levelPx: number;
+    offsetUv: number;
+  };
+  siggen: {
+    enabled: boolean;
+    customActive: boolean;
+    pattern: number;
+    dutyPermille: number;
+    freqHz: number;
+  };
+  elapsedMs: number;
+}
+
+export interface SetChannelOptions {
+  enable?: boolean;
+  coupling?: 0 | 1;
+  probeMode?: 0 | 1 | 2;
+  bw20M?: boolean;
+}
+
+export interface SetTriggerOptions {
+  source?: 0 | 1;
+  mode?: 0 | 1;
+  edge?: 0 | 1;
+  levelManual?: boolean;
+}
+
+export interface SetSiggenOptions {
+  enable?: boolean;
+  pattern?: number;
+  dutyPermille?: number;
+  freqHz?: number;
 }
 
 export interface GenWaveStatus {
@@ -601,6 +704,7 @@ export class ZeeTweakLink {
           supportsDmm: (caps & CAP_DMM) !== 0,
           supportsGenWave: (caps & CAP_GEN_WAVE) !== 0,
           supportsFlashBackup: (caps & CAP_FLASH) !== 0,
+          supportsControl: (caps & CAP_CONTROL) !== 0,
         };
       } catch (err) {
         if (i === attempts - 1) throw err;
@@ -1132,6 +1236,225 @@ export class ZeeTweakLink {
       const res = await this.sendGenWaveCmdInFramed(0, flags, new Uint8Array(0), options.timeoutMs);
       return { ...res, elapsedMs: performance.now() - t0 };
     });
+  }
+
+  private async sendScopeCtrlInFramed(
+    payload: Uint8Array,
+    timeoutMs?: number,
+  ): Promise<ScopeControlState> {
+    const t0 = performance.now();
+    const tmo = timeoutMs ?? wireTimeoutMs(this.transport.baudRate);
+    const seq = this.nextSeq();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await this.sendFrame(FRAME_SCOPE_CTRL, seq, payload);
+      try {
+        const reply = await this.waitReply(seq, tmo);
+        if (reply.type !== FRAME_SCOPE_STATE || reply.payload.length < SCOPE_STATE_LEN) {
+          throw new Error(
+            `Unexpected reply 0x${reply.type.toString(16)} (${reply.payload.length} B) to SCOPE_CTRL`,
+          );
+        }
+        const dv = new DataView(
+          reply.payload.buffer,
+          reply.payload.byteOffset,
+          reply.payload.byteLength,
+        );
+        const status = dv.getUint8(0);
+        if (status !== FRAME_OK) {
+          throw new ScopeProtocolError(status, FRAME_SCOPE_CTRL);
+        }
+        const systemState = dv.getUint8(1);
+        const rawRun = dv.getUint8(2);
+        const runState: 0 | 1 | 2 = rawRun === 0 ? 0 : rawRun === 2 ? 2 : 1;
+        const flags = dv.getUint8(3);
+        const timebaseIndex = dv.getUint8(4);
+        const ch1VdivIndex = dv.getUint8(5);
+        const ch1Mode = dv.getUint8(6);
+        const ch2VdivIndex = dv.getUint8(7);
+        const ch2Mode = dv.getUint8(8);
+        const trigFlags = dv.getUint8(9);
+        const trigLevelAdc = dv.getUint8(10);
+        const siggenPattern = dv.getUint8(11);
+        const ch1VertOffsetPx = dv.getInt16(12, true);
+        const ch2VertOffsetPx = dv.getInt16(14, true);
+        const trigLevelPx = dv.getInt16(16, true);
+        const siggenDutyPermille = dv.getUint16(18, true);
+        const siggenFreqTenthHz = dv.getUint32(20, true);
+        const trigOffsetUv = dv.getInt32(24, true);
+
+        const clampProbe = (v: number): 0 | 1 | 2 => (v === 1 ? 1 : v === 2 ? 2 : 0);
+
+        return {
+          systemState,
+          runState,
+          ch2Enabled: (flags & SCOPE_ST_FLAG_CH2) !== 0,
+          trigManual: (flags & SCOPE_ST_FLAG_TRIG_MANUAL) !== 0,
+          rollActive: (flags & SCOPE_ST_FLAG_ROLL) !== 0,
+          zoomActive: (flags & SCOPE_ST_FLAG_ZOOM) !== 0,
+          menuOpen: (flags & SCOPE_ST_FLAG_MENU_OPEN) !== 0,
+          timebaseIndex,
+          ch1: {
+            vdivIndex: ch1VdivIndex,
+            coupling: (ch1Mode & 0x01) !== 0 ? 1 : 0,
+            probeMode: clampProbe((ch1Mode >> 1) & 0x03),
+            bw20M: (flags & SCOPE_ST_FLAG_CH1_BW20M) !== 0,
+            vertOffsetPx: ch1VertOffsetPx,
+          },
+          ch2: {
+            vdivIndex: ch2VdivIndex,
+            coupling: (ch2Mode & 0x01) !== 0 ? 1 : 0,
+            probeMode: clampProbe((ch2Mode >> 1) & 0x03),
+            bw20M: (flags & SCOPE_ST_FLAG_CH2_BW20M) !== 0,
+            vertOffsetPx: ch2VertOffsetPx,
+          },
+          trigger: {
+            source: (trigFlags & SCOPE_ST_TRIG_SRC_CH2) !== 0 ? 1 : 0,
+            mode: (trigFlags & SCOPE_ST_TRIG_MODE_NORM) !== 0 ? 1 : 0,
+            edge: (trigFlags & SCOPE_ST_TRIG_EDGE_FALL) !== 0 ? 1 : 0,
+            levelAdc: trigLevelAdc,
+            levelPx: trigLevelPx,
+            offsetUv: trigOffsetUv,
+          },
+          siggen: {
+            enabled: (flags & SCOPE_ST_FLAG_SIGGEN_EN) !== 0,
+            customActive: (trigFlags & SCOPE_ST_SIGGEN_CUSTOM) !== 0,
+            pattern: siggenPattern,
+            dutyPermille: siggenDutyPermille,
+            freqHz: siggenFreqTenthHz / 10,
+          },
+          elapsedMs: performance.now() - t0,
+        };
+      } catch (err) {
+        if (err instanceof ScopeProtocolError || attempt === 1) {
+          throw err;
+        }
+      }
+    }
+    throw new Error("SCOPE_CTRL failed");
+  }
+
+  queryScopeState(timeoutMs?: number): Promise<ScopeControlState> {
+    return this.runFramed(() =>
+      this.sendScopeCtrlInFramed(new Uint8Array([SCOPE_OP_QUERY]), timeoutMs),
+    );
+  }
+
+  setScopeTimebase(index: number, timeoutMs?: number): Promise<ScopeControlState> {
+    return this.runFramed(() =>
+      this.sendScopeCtrlInFramed(new Uint8Array([SCOPE_OP_SET_TIMEBASE, index & 0xff]), timeoutMs),
+    );
+  }
+
+  setScopeVdiv(channel: 0 | 1, index: number, timeoutMs?: number): Promise<ScopeControlState> {
+    return this.runFramed(() =>
+      this.sendScopeCtrlInFramed(
+        new Uint8Array([SCOPE_OP_SET_VDIV, channel, index & 0xff]),
+        timeoutMs,
+      ),
+    );
+  }
+
+  setScopeChannel(
+    channel: 0 | 1,
+    opts: SetChannelOptions,
+    timeoutMs?: number,
+  ): Promise<ScopeControlState> {
+    let mask = 0;
+    let vals = 0;
+    if (opts.enable !== undefined) {
+      mask |= SCOPE_CH_MASK_ENABLE;
+      if (opts.enable) vals |= 0x01;
+    }
+    if (opts.coupling !== undefined) {
+      mask |= SCOPE_CH_MASK_COUPLING;
+      if (opts.coupling === 1) vals |= 0x02;
+    }
+    if (opts.probeMode !== undefined) {
+      mask |= SCOPE_CH_MASK_PROBE;
+      vals |= (opts.probeMode & 0x03) << 2;
+    }
+    if (opts.bw20M !== undefined) {
+      mask |= SCOPE_CH_MASK_BW20M;
+      if (opts.bw20M) vals |= 0x10;
+    }
+    return this.runFramed(() =>
+      this.sendScopeCtrlInFramed(
+        new Uint8Array([SCOPE_OP_SET_CHANNEL, channel, mask, vals]),
+        timeoutMs,
+      ),
+    );
+  }
+
+  setScopeVertOffset(
+    channel: 0 | 1,
+    px: number,
+    timeoutMs?: number,
+  ): Promise<ScopeControlState> {
+    const buf = new Uint8Array(4);
+    const dv = new DataView(buf.buffer);
+    dv.setUint8(0, SCOPE_OP_SET_VERT_OFFSET);
+    dv.setUint8(1, channel);
+    dv.setInt16(2, Math.round(px), true);
+    return this.runFramed(() => this.sendScopeCtrlInFramed(buf, timeoutMs));
+  }
+
+  setScopeTrigger(opts: SetTriggerOptions, timeoutMs?: number): Promise<ScopeControlState> {
+    let mask = 0;
+    if (opts.source !== undefined) mask |= SCOPE_TRIG_MASK_SOURCE;
+    if (opts.mode !== undefined) mask |= SCOPE_TRIG_MASK_MODE;
+    if (opts.edge !== undefined) mask |= SCOPE_TRIG_MASK_EDGE;
+    if (opts.levelManual !== undefined) mask |= SCOPE_TRIG_MASK_LEVELMODE;
+    const buf = new Uint8Array([
+      SCOPE_OP_SET_TRIGGER,
+      mask,
+      opts.source ?? 0,
+      opts.mode ?? 0,
+      opts.edge ?? 0,
+      opts.levelManual ? 1 : 0,
+    ]);
+    return this.runFramed(() => this.sendScopeCtrlInFramed(buf, timeoutMs));
+  }
+
+  setScopeTriggerLevel(
+    value: number,
+    unit: "pixels" | "uV" = "pixels",
+    timeoutMs?: number,
+  ): Promise<ScopeControlState> {
+    const buf = new Uint8Array(6);
+    const dv = new DataView(buf.buffer);
+    dv.setUint8(0, SCOPE_OP_SET_TRIG_LEVEL);
+    dv.setUint8(1, unit === "uV" ? SCOPE_TRIG_LVL_UV : SCOPE_TRIG_LVL_PIXELS);
+    dv.setInt32(2, Math.round(value), true);
+    return this.runFramed(() => this.sendScopeCtrlInFramed(buf, timeoutMs));
+  }
+
+  setScopeRunState(state: 0 | 1 | 2, timeoutMs?: number): Promise<ScopeControlState> {
+    return this.runFramed(() =>
+      this.sendScopeCtrlInFramed(new Uint8Array([SCOPE_OP_SET_RUN_STATE, state]), timeoutMs),
+    );
+  }
+
+  runScopeAction(actionId: number, timeoutMs?: number): Promise<ScopeControlState> {
+    return this.runFramed(() =>
+      this.sendScopeCtrlInFramed(new Uint8Array([SCOPE_OP_ACTION, actionId & 0xff]), timeoutMs),
+    );
+  }
+
+  setScopeSiggen(opts: SetSiggenOptions, timeoutMs?: number): Promise<ScopeControlState> {
+    let mask = 0;
+    if (opts.enable !== undefined) mask |= SCOPE_SG_MASK_ENABLE;
+    if (opts.pattern !== undefined) mask |= SCOPE_SG_MASK_PATTERN;
+    if (opts.dutyPermille !== undefined) mask |= SCOPE_SG_MASK_DUTY;
+    if (opts.freqHz !== undefined) mask |= SCOPE_SG_MASK_FREQ;
+    const buf = new Uint8Array(10);
+    const dv = new DataView(buf.buffer);
+    dv.setUint8(0, SCOPE_OP_SET_SIGGEN);
+    dv.setUint8(1, mask);
+    dv.setUint8(2, opts.enable ? 1 : 0);
+    dv.setUint8(3, (opts.pattern ?? 0) & 0xff);
+    dv.setUint16(4, Math.round(opts.dutyPermille ?? 500), true);
+    dv.setUint32(6, Math.max(1, Math.round((opts.freqHz ?? 1000) * 10)) >>> 0, true);
+    return this.runFramed(() => this.sendScopeCtrlInFramed(buf, timeoutMs));
   }
 
   readPersistFlash(

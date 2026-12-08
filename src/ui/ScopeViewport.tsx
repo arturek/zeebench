@@ -41,16 +41,26 @@ import {
 import {
   CANVAS_FONT_SCALE_OPTIONS,
   computePlotRect,
+  gridPxToUnitY,
   normalizeCanvasFontScale,
   renderFftCanvas,
   renderScopeCanvas,
   renderXyCanvas,
+  unitYToGridPx,
   type CursorState,
   type EnvelopeStyle,
   type HoveredCursor,
   type PlotRect,
+  type RemoteCanvasOverlay,
+  type RemoteHandleKind,
   type ViewMode,
 } from "../plot/scope-canvas.ts";
+import {
+  SCOPE_ACT_CENTER_CH1,
+  SCOPE_ACT_CENTER_CH2,
+  SCOPE_ACT_TRIG_50PCT,
+} from "../protocol/frame.ts";
+import type { ScopeControlState } from "../transport/zeetweak-link.ts";
 import { ChannelColorPicker } from "./ChannelColorPicker.tsx";
 import type { LegalTab } from "./LegalModal.tsx";
 import { PinnedMetricsBar } from "./PinnedMetricsBar.tsx";
@@ -100,6 +110,15 @@ export interface ScopeViewportProps {
   tourOpen: boolean;
   tourSeen: boolean;
   miniDmmSlot?: ReactNode;
+  remoteControlSlot?: ReactNode;
+  remoteControlState?: ScopeControlState | null;
+  remoteControlEditable?: boolean;
+  localCh1ShiftPx?: number;
+  localCh2ShiftPx?: number;
+  onLocalTraceShiftChange?: (ch: 0 | 1, deltaPx: number) => void;
+  onRemoteSetVertOffset?: (ch: 0 | 1, px: number) => void;
+  onRemoteSetTriggerLevelPx?: (px: number) => void;
+  onRemoteRunAction?: (actionId: number) => void;
   onConnect: () => void;
   onCaptureFpga: () => void;
   onCaptureLcd: () => void;
@@ -136,7 +155,16 @@ export interface ScopeViewportProps {
 
 type DragTarget =
   | { kind: "pan"; startX: number; startY: number; startView: PlotView }
-  | { kind: "cursor"; xWhich?: "x1" | "x2"; yWhich?: "y1" | "y2" };
+  | { kind: "cursor"; xWhich?: "x1" | "x2"; yWhich?: "y1" | "y2" }
+  | {
+      kind: "remote";
+      mode: "remote" | "local";
+      handle: RemoteHandleKind;
+      startY: number;
+      basePx: number;
+      lastPx: number;
+      moved: boolean;
+    };
 
 function normalizeWheelPx(delta: number, deltaMode: number): number {
   if (deltaMode === 1) return delta * 32; // DOM_DELTA_LINE
@@ -214,6 +242,96 @@ export function ScopeViewport(props: ScopeViewportProps) {
   const [dragOver, setDragOver] = useState(false);
   const [hoverCursorCss, setHoverCursorCss] = useState<string>("crosshair");
   const [hoveredCursor, setHoveredCursor] = useState<HoveredCursor | null>(null);
+  const [hoveredRemoteHandle, setHoveredRemoteHandle] = useState<RemoteHandleKind | null>(null);
+  const [remoteDraft, setRemoteDraft] = useState<{ handle: RemoteHandleKind; px: number } | null>(
+    null,
+  );
+  const remoteSendAtRef = useRef(0);
+  const remotePendingRef = useRef<{ handle: RemoteHandleKind; px: number } | null>(null);
+  const remoteThrottleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const remoteClearDraftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastRemoteClickRef = useRef<{ handle: RemoteHandleKind; time: number } | null>(null);
+
+  const remoteState = props.remoteControlState ?? null;
+  const remoteEditable = Boolean(props.remoteControlEditable && !isXy && !isFft);
+  const localGroundEditable = Boolean(
+    !remoteEditable &&
+      capture &&
+      capture.kind !== "lcd-screenshot" &&
+      !isXy &&
+      !isFft &&
+      (capture.ch1 || capture.ch2),
+  );
+  const groundEditable = remoteEditable || localGroundEditable;
+  const trigEditable = remoteEditable;
+  const localCh1ShiftPx = remoteEditable ? 0 : (props.localCh1ShiftPx ?? 0);
+  const localCh2ShiftPx = remoteEditable ? 0 : (props.localCh2ShiftPx ?? 0);
+
+  const baseCh1OffPx: number | null = remoteState
+    ? remoteState.ch1.vertOffsetPx
+    : (capture?.scopeState?.ch1?.zeroVoltPixels ?? (capture?.ch1 ? 0 : null));
+  const baseCh2OffPx: number | null = remoteState
+    ? remoteState.ch2Enabled
+      ? remoteState.ch2.vertOffsetPx
+      : null
+    : (capture?.scopeState?.ch2?.zeroVoltPixels ?? (capture?.ch2 ? 0 : null));
+
+  const effectiveCh1OffPx: number | null =
+    remoteEditable && remoteDraft?.handle === "ch1"
+      ? remoteDraft.px
+      : baseCh1OffPx !== null
+        ? baseCh1OffPx + localCh1ShiftPx
+        : null;
+  const effectiveCh2OffPx: number | null =
+    remoteEditable && remoteDraft?.handle === "ch2"
+      ? remoteDraft.px
+      : baseCh2OffPx !== null
+        ? baseCh2OffPx + localCh2ShiftPx
+        : null;
+  const effectiveTrigSrc: 0 | 1 = remoteState
+    ? remoteState.trigger.source
+    : capture?.scopeState?.triggerSource === "CH2"
+      ? 1
+      : 0;
+  const effectiveTrigPx: number | null = (() => {
+    if (remoteEditable && remoteDraft?.handle === "trig") return remoteDraft.px;
+    if (remoteState) return remoteState.trigger.levelPx;
+    const st = capture?.scopeState;
+    if (!st) return null;
+    const trigDiv = effectiveTrigSrc === 1 ? scale.vPerDivCh2 : scale.vPerDivCh1;
+    const baseTrigOff = effectiveTrigSrc === 1 ? scale.vOffCh2 : scale.vOffCh1;
+    const trigShift = effectiveTrigSrc === 1 ? localCh2ShiftPx : localCh1ShiftPx;
+    const trigOff = baseTrigOff - (trigShift / 25) * trigDiv;
+    if (trigDiv <= 0) return null;
+    return Math.round(((st.triggerLevelV - trigOff) / (8 * trigDiv)) * 200);
+  })();
+
+  const remoteOverlay: RemoteCanvasOverlay = {
+    groundEditable,
+    trigEditable,
+    localMode: !remoteEditable && localGroundEditable,
+    ch1OffsetPx: effectiveCh1OffPx,
+    ch2OffsetPx: effectiveCh2OffPx,
+    ch1ShiftPx: localCh1ShiftPx,
+    ch2ShiftPx: localCh2ShiftPx,
+    trigLevelPx: effectiveTrigPx,
+    trigSource: effectiveTrigSrc,
+    hoveredHandle: hoveredRemoteHandle,
+    draggingHandle: dragRef.current?.kind === "remote" ? dragRef.current.handle : null,
+  };
+  const remoteOverlayRef = useRef(remoteOverlay);
+  remoteOverlayRef.current = remoteOverlay;
+  const showCh1Ref = useRef(showCh1);
+  showCh1Ref.current = showCh1;
+  const showCh2Ref = useRef(showCh2);
+  showCh2Ref.current = showCh2;
+
+  useEffect(() => {
+    return () => {
+      if (remoteThrottleTimerRef.current !== null) clearTimeout(remoteThrottleTimerRef.current);
+      if (remoteClearDraftTimerRef.current !== null) clearTimeout(remoteClearDraftTimerRef.current);
+    };
+  }, []);
 
   // LCD zoom & pan state ("fit" scales cleanly to fill stage while preserving crisp pixels)
   const [lcdZoom, setLcdZoom] = useState<"fit" | number>("fit");
@@ -494,6 +612,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
         useVisibleSlice,
         cursors,
         hoveredCursor,
+        remoteOverlay,
         theme: props.theme,
         ch1Color: props.ch1Color,
         ch2Color: props.ch2Color,
@@ -531,6 +650,13 @@ export function ScopeViewport(props: ScopeViewportProps) {
     useVisibleSlice,
     cursors,
     hoveredCursor,
+    hoveredRemoteHandle,
+    remoteDraft,
+    remoteState,
+    remoteEditable,
+    localGroundEditable,
+    localCh1ShiftPx,
+    localCh2ShiftPx,
     props.theme,
     props.ch1Color,
     props.ch2Color,
@@ -543,6 +669,89 @@ export function ScopeViewport(props: ScopeViewportProps) {
     if (!canvas) return { x: 0, y: 0 };
     const r = canvas.getBoundingClientRect();
     return { x: clientX - r.left, y: clientY - r.top };
+  };
+
+  const sendRemoteHandleValue = (handle: RemoteHandleKind, px: number): void => {
+    if (handle === "ch1") {
+      props.onRemoteSetVertOffset?.(0, px);
+    } else if (handle === "ch2") {
+      props.onRemoteSetVertOffset?.(1, px);
+    } else {
+      props.onRemoteSetTriggerLevelPx?.(px);
+    }
+  };
+
+  const scheduleRemoteHandleSend = (handle: RemoteHandleKind, px: number, immediate = false): void => {
+    const now = performance.now();
+    if (immediate || now - remoteSendAtRef.current >= 85) {
+      if (remoteThrottleTimerRef.current !== null) {
+        clearTimeout(remoteThrottleTimerRef.current);
+        remoteThrottleTimerRef.current = null;
+      }
+      remotePendingRef.current = null;
+      remoteSendAtRef.current = now;
+      sendRemoteHandleValue(handle, px);
+      return;
+    }
+    remotePendingRef.current = { handle, px };
+    if (remoteThrottleTimerRef.current === null) {
+      remoteThrottleTimerRef.current = setTimeout(() => {
+        remoteThrottleTimerRef.current = null;
+        const pending = remotePendingRef.current;
+        remotePendingRef.current = null;
+        if (pending) {
+          remoteSendAtRef.current = performance.now();
+          sendRemoteHandleValue(pending.handle, pending.px);
+        }
+      }, 85 - (now - remoteSendAtRef.current));
+    }
+  };
+
+  const hitTestRemoteHandle = (px: number, py: number): RemoteHandleKind | null => {
+    const ro = remoteOverlayRef.current;
+    if ((!ro.groundEditable && !ro.trigEditable) || isXyRef.current || isFftRef.current) return null;
+    const rect = plotRectRef.current;
+    const curView = viewRef.current;
+
+    // Right-edge Trigger handle ('T') — only editable in active Remote control mode
+    if (ro.trigEditable && ro.trigLevelPx !== null && px >= rect.right - 26 && px <= rect.right + 8) {
+      const sy = axisToScreen(curView.y, gridPxToUnitY(ro.trigLevelPx));
+      if (sy >= 0 && sy <= 1) {
+        const ty = rect.top + sy * rect.height;
+        if (Math.abs(py - ty) <= 13) return "trig";
+      }
+    }
+
+    // Left-edge CH1 / CH2 ground handles ('1', '2')
+    if (ro.groundEditable && px >= rect.left - 8 && px <= rect.left + 42) {
+      const ch1Y =
+        showCh1Ref.current && ro.ch1OffsetPx !== null
+          ? (() => {
+              const sy = axisToScreen(curView.y, gridPxToUnitY(ro.ch1OffsetPx));
+              return sy >= 0 && sy <= 1 ? rect.top + sy * rect.height : null;
+            })()
+          : null;
+      const ch2Y =
+        showCh2Ref.current && ro.ch2OffsetPx !== null
+          ? (() => {
+              const sy = axisToScreen(curView.y, gridPxToUnitY(ro.ch2OffsetPx));
+              return sy >= 0 && sy <= 1 ? rect.top + sy * rect.height : null;
+            })()
+          : null;
+      const overlap = ch1Y !== null && ch2Y !== null && Math.abs(ch1Y - ch2Y) < 15;
+      if (overlap && ch1Y !== null && ch2Y !== null) {
+        if (Math.abs(py - ch1Y) <= 13 || Math.abs(py - ch2Y) <= 13) {
+          return px >= rect.left + 19 ? "ch2" : "ch1";
+        }
+      } else {
+        const d1 = ch1Y !== null ? Math.abs(py - ch1Y) : Number.POSITIVE_INFINITY;
+        const d2 = ch2Y !== null ? Math.abs(py - ch2Y) : Number.POSITIVE_INFINITY;
+        if (d1 <= 13 || d2 <= 13) {
+          return d1 <= d2 ? "ch1" : "ch2";
+        }
+      }
+    }
+    return null;
   };
 
   const hitTestCursor = (
@@ -615,6 +824,67 @@ export function ScopeViewport(props: ScopeViewportProps) {
     }
 
     if (e.button !== 0) return;
+
+    // 0. Check direct hit on draggable ground ('1'/'2') or remote trigger ('T') handles
+    const remoteHit = hitTestRemoteHandle(pt.x, pt.y);
+    if (remoteHit) {
+      const ro = remoteOverlayRef.current;
+      const isLocal = Boolean(ro.localMode);
+      const nowHit = performance.now();
+      const prevRemote = lastRemoteClickRef.current;
+      if (prevRemote && prevRemote.handle === remoteHit && nowHit - prevRemote.time <= 320) {
+        lastRemoteClickRef.current = null;
+        if (remoteThrottleTimerRef.current !== null) {
+          clearTimeout(remoteThrottleTimerRef.current);
+          remoteThrottleTimerRef.current = null;
+        }
+        remotePendingRef.current = null;
+        if (remoteClearDraftTimerRef.current !== null) {
+          clearTimeout(remoteClearDraftTimerRef.current);
+          remoteClearDraftTimerRef.current = null;
+        }
+        setRemoteDraft(null);
+        if (isLocal) {
+          if (remoteHit === "ch1") props.onLocalTraceShiftChange?.(0, 0);
+          else if (remoteHit === "ch2") props.onLocalTraceShiftChange?.(1, 0);
+        } else {
+          if (remoteHit === "ch1") props.onRemoteRunAction?.(SCOPE_ACT_CENTER_CH1);
+          else if (remoteHit === "ch2") props.onRemoteRunAction?.(SCOPE_ACT_CENTER_CH2);
+          else props.onRemoteRunAction?.(SCOPE_ACT_TRIG_50PCT);
+        }
+        return;
+      }
+      lastRemoteClickRef.current = { handle: remoteHit, time: nowHit };
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const curPx =
+        remoteHit === "ch1"
+          ? (ro.ch1OffsetPx ?? 0)
+          : remoteHit === "ch2"
+            ? (ro.ch2OffsetPx ?? 0)
+            : (ro.trigLevelPx ?? 0);
+      const basePx =
+        remoteHit === "ch1"
+          ? curPx - (ro.ch1ShiftPx ?? 0)
+          : remoteHit === "ch2"
+            ? curPx - (ro.ch2ShiftPx ?? 0)
+            : curPx;
+      if (remoteClearDraftTimerRef.current !== null) {
+        clearTimeout(remoteClearDraftTimerRef.current);
+        remoteClearDraftTimerRef.current = null;
+      }
+      dragRef.current = {
+        kind: "remote",
+        mode: isLocal ? "local" : "remote",
+        handle: remoteHit,
+        startY: pt.y,
+        basePx,
+        lastPx: curPx,
+        moved: false,
+      };
+      setHoveredRemoteHandle(remoteHit);
+      setHoverCursorCss("ns-resize");
+      return;
+    }
 
     // Double-click detection (300 ms, 8 px) -> reset zoom & restore pre-click cursors
     const now = performance.now();
@@ -727,12 +997,41 @@ export function ScopeViewport(props: ScopeViewportProps) {
     const drag = dragRef.current;
 
     if (!drag) {
+      const rHit = hitTestRemoteHandle(pt.x, pt.y);
+      if (rHit) {
+        setHoveredRemoteHandle(rHit);
+        setHoveredCursor(null);
+        setHoverCursorCss("ns-resize");
+        return;
+      }
+      setHoveredRemoteHandle((prev) => (prev !== null ? null : prev));
       const hit = hitTestCursor(pt.x, pt.y);
       setHoverCursorCss(hit.css);
       setHoveredCursor((prev) => {
         if (prev?.xWhich === hit.xWhich && prev?.yWhich === hit.yWhich) return prev;
         return hit.xWhich || hit.yWhich ? { xWhich: hit.xWhich, yWhich: hit.yWhich } : null;
       });
+      return;
+    }
+
+    if (drag.kind === "remote") {
+      if (!drag.moved && Math.abs(pt.y - drag.startY) < 2) {
+        return;
+      }
+      drag.moved = true;
+      const sy = Math.max(0, Math.min(1, (pt.y - rect.top) / Math.max(1, rect.height)));
+      const nextPx = unitYToGridPx(axisToData(viewRef.current.y, sy));
+      if (nextPx !== drag.lastPx) {
+        drag.lastPx = nextPx;
+        if (drag.mode === "local") {
+          if (drag.handle === "ch1" || drag.handle === "ch2") {
+            props.onLocalTraceShiftChange?.(drag.handle === "ch1" ? 0 : 1, nextPx - drag.basePx);
+          }
+        } else {
+          setRemoteDraft({ handle: drag.handle, px: nextPx });
+          scheduleRemoteHandleSend(drag.handle, nextPx, false);
+        }
+      }
       return;
     }
 
@@ -767,13 +1066,31 @@ export function ScopeViewport(props: ScopeViewportProps) {
   };
 
   const handlePointerUp = (): void => {
+    const prev = dragRef.current;
     dragRef.current = null;
+    if (prev?.kind === "remote") {
+      if (prev.mode === "remote") {
+        if (prev.moved) {
+          scheduleRemoteHandleSend(prev.handle, prev.lastPx, true);
+          if (remoteClearDraftTimerRef.current !== null) {
+            clearTimeout(remoteClearDraftTimerRef.current);
+          }
+          remoteClearDraftTimerRef.current = setTimeout(() => {
+            remoteClearDraftTimerRef.current = null;
+            setRemoteDraft(null);
+          }, 220);
+        } else {
+          setRemoteDraft(null);
+        }
+      }
+    }
     setHoverCursorCss(isUnitView(viewRef.current) ? "crosshair" : "grab");
   };
 
   const handlePointerLeave = (): void => {
     if (!dragRef.current) {
       setHoveredCursor(null);
+      setHoveredRemoteHandle(null);
     }
   };
 
@@ -805,6 +1122,8 @@ export function ScopeViewport(props: ScopeViewportProps) {
           </div>
         )
       )}
+
+      {props.remoteControlSlot}
 
       {capture && !isLcd && !isXy && !isFft && !isUnitView(view) && (
         <ZoomMinimap

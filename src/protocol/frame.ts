@@ -20,6 +20,7 @@ export const FRAME_FPGA_CAPTURE = 0x11;
 export const FRAME_ENVELOPE = 0x12;
 export const FRAME_DMM_READ = 0x13;
 export const FRAME_SET_GEN_WAVE = 0x14;
+export const FRAME_SCOPE_CTRL = 0x15;
 export const FRAME_PERSIST = 0x17;
 export const FRAME_DATA_ACK = 0x40;
 export const FRAME_ABORT = 0x41;
@@ -32,6 +33,7 @@ export const FRAME_FPGA_CAPTURE_BEGIN = 0x91;
 export const FRAME_ENVELOPE_BEGIN = 0x92;
 export const FRAME_DMM_DATA = 0x93;
 export const FRAME_GEN_WAVE_STATUS = 0x94;
+export const FRAME_SCOPE_STATE = 0x95;
 export const FRAME_PERSIST_BEGIN = 0x97;
 export const FRAME_DATA = 0xc0;
 export const FRAME_ERROR = 0xff;
@@ -48,6 +50,7 @@ export const CAP_ENVELOPE = 0x10;
 export const CAP_DMM = 0x20;
 export const CAP_GEN_WAVE = 0x40;
 export const CAP_FLASH = 0x80;
+export const CAP_CONTROL = 0x100;
 
 // Framed DMM reading (0x93) status flags
 export const DMM_FLAG_VALID = 0x01;
@@ -66,6 +69,56 @@ export const GEN_WAVE_FLAG_RESTORE = 0x08;
 export const GEN_WAVE_FLAG_DISABLE = 0x10;
 export const GEN_STATUS_ENABLED = 0x01;
 export const GEN_STATUS_CUSTOM = 0x02;
+
+// Remote oscilloscope & signal generator control (0x15 / 0x95) constants
+export const SCOPE_STATE_LEN = 32;
+export const SCOPE_OP_QUERY = 0x00;
+export const SCOPE_OP_SET_TIMEBASE = 0x01;
+export const SCOPE_OP_SET_VDIV = 0x02;
+export const SCOPE_OP_SET_CHANNEL = 0x03;
+export const SCOPE_OP_SET_VERT_OFFSET = 0x04;
+export const SCOPE_OP_SET_TRIGGER = 0x05;
+export const SCOPE_OP_SET_TRIG_LEVEL = 0x06;
+export const SCOPE_OP_SET_RUN_STATE = 0x07;
+export const SCOPE_OP_ACTION = 0x08;
+export const SCOPE_OP_SET_SIGGEN = 0x09;
+
+export const SCOPE_CH_MASK_ENABLE = 0x01;
+export const SCOPE_CH_MASK_COUPLING = 0x02;
+export const SCOPE_CH_MASK_PROBE = 0x04;
+export const SCOPE_CH_MASK_BW20M = 0x08;
+
+export const SCOPE_TRIG_MASK_SOURCE = 0x01;
+export const SCOPE_TRIG_MASK_MODE = 0x02;
+export const SCOPE_TRIG_MASK_EDGE = 0x04;
+export const SCOPE_TRIG_MASK_LEVELMODE = 0x08;
+
+export const SCOPE_TRIG_LVL_PIXELS = 0x00;
+export const SCOPE_TRIG_LVL_UV = 0x01;
+
+export const SCOPE_ACT_AUTO = 0x01;
+export const SCOPE_ACT_CENTER_CH1 = 0x02;
+export const SCOPE_ACT_CENTER_CH2 = 0x03;
+export const SCOPE_ACT_TRIG_50PCT = 0x04;
+
+export const SCOPE_SG_MASK_ENABLE = 0x01;
+export const SCOPE_SG_MASK_PATTERN = 0x02;
+export const SCOPE_SG_MASK_DUTY = 0x04;
+export const SCOPE_SG_MASK_FREQ = 0x08;
+
+export const SCOPE_ST_FLAG_CH2 = 0x01;
+export const SCOPE_ST_FLAG_TRIG_MANUAL = 0x02;
+export const SCOPE_ST_FLAG_ROLL = 0x04;
+export const SCOPE_ST_FLAG_ZOOM = 0x08;
+export const SCOPE_ST_FLAG_MENU_OPEN = 0x10;
+export const SCOPE_ST_FLAG_CH1_BW20M = 0x20;
+export const SCOPE_ST_FLAG_CH2_BW20M = 0x40;
+export const SCOPE_ST_FLAG_SIGGEN_EN = 0x80;
+
+export const SCOPE_ST_TRIG_SRC_CH2 = 0x01;
+export const SCOPE_ST_TRIG_MODE_NORM = 0x02;
+export const SCOPE_ST_TRIG_EDGE_FALL = 0x04;
+export const SCOPE_ST_SIGGEN_CUSTOM = 0x08;
 
 // Status codes
 export const FRAME_OK = 0;

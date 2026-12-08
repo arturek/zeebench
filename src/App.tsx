@@ -120,7 +120,11 @@ import {
   ZeeTweakLink,
   type FramedDmmResult,
   type GenWaveStatus,
+  type ScopeControlState,
   type ScopeInfo,
+  type SetChannelOptions,
+  type SetSiggenOptions,
+  type SetTriggerOptions,
 } from "./transport/zeetweak-link.ts";
 import {
   ConnectionBar,
@@ -133,6 +137,7 @@ import { GalleryStrip } from "./ui/GalleryStrip.tsx";
 import { LegalModal, type LegalTab } from "./ui/LegalModal.tsx";
 import { MeasurementPanel } from "./ui/MeasurementPanel.tsx";
 import { MiniDmmBar } from "./ui/MiniDmmBar.tsx";
+import { ScopeControlBar } from "./ui/ScopeControlBar.tsx";
 import { ScopeViewport } from "./ui/ScopeViewport.tsx";
 import {
   ToolsModal,
@@ -155,6 +160,8 @@ const DMM_SILENCE_PROBE_MS = 2500;
 const DMM_PROBE_COOLDOWN_MS = 3000;
 const MINI_DMM_POLL_INTERVAL_MS = 220;
 const MINI_DMM_POLL_BACKOFF_MS = 1200;
+const SCOPE_CTRL_POLL_INTERVAL_MS = 500;
+const SCOPE_CTRL_POLL_BACKOFF_MS = 1500;
 const LIVE_UI_STATUS_THROTTLE_MS = 200;
 const LIVE_ENV_PREVIEW_ID = "live-envelope-preview";
 const LIVE_FPGA_PREVIEW_ID = "live-fpga-preview";
@@ -168,7 +175,7 @@ function makeFreshCaptureId(): string {
 }
 
 function formatScopeCapsLog(info: ScopeInfo): string {
-  return `envelope: ${info.supportsEnvelope ? "YES" : "no"}, framed DMM: ${info.supportsDmm ? "YES" : "no"}, arb wave: ${info.supportsGenWave ? "YES" : "no"}, flash backup: ${info.supportsFlashBackup ? "YES" : "no"}`;
+  return `envelope: ${info.supportsEnvelope ? "YES" : "no"}, framed DMM: ${info.supportsDmm ? "YES" : "no"}, arb wave: ${info.supportsGenWave ? "YES" : "no"}, remote ctrl: ${info.supportsControl ? "YES" : "no"}, flash backup: ${info.supportsFlashBackup ? "YES" : "no"}`;
 }
 
 function timestampSlug(): string {
@@ -356,6 +363,15 @@ export function App() {
   const [supportsDmm, setSupportsDmm] = useState(false);
   const supportsDmmRef = useRef(false);
   supportsDmmRef.current = supportsDmm;
+  const [supportsControl, setSupportsControl] = useState(false);
+  const supportsControlRef = useRef(false);
+  supportsControlRef.current = supportsControl;
+  const [remoteControlOpen, setRemoteControlOpen] = useState(true);
+  const remoteControlOpenRef = useRef(true);
+  remoteControlOpenRef.current = remoteControlOpen;
+  const [remoteControlState, setRemoteControlState] = useState<ScopeControlState | null>(null);
+  const [remoteControlBusy, setRemoteControlBusy] = useState(false);
+  const [remoteControlError, setRemoteControlError] = useState<string | null>(null);
   const [flashProgress, setFlashProgress] = useState<{ received: number; total: number } | null>(
     null,
   );
@@ -384,10 +400,17 @@ export function App() {
     }
     const hasEnv = Boolean(info?.supportsEnvelope);
     const hasDmm = Boolean(info?.supportsDmm);
+    const hasCtrl = Boolean(info?.supportsControl);
     supportsEnvelopeRef.current = hasEnv;
     supportsDmmRef.current = hasDmm;
+    supportsControlRef.current = hasCtrl;
     setSupportsEnvelope(hasEnv);
     setSupportsDmm(hasDmm);
+    setSupportsControl(hasCtrl);
+    if (!hasCtrl) {
+      setRemoteControlState(null);
+      setRemoteControlError(null);
+    }
     if (!hasDmm) {
       miniDmmFlagsRef.current = { enabled: false, valid: false, fullscreen: false };
       setMiniDmmEnabledOnScope(false);
@@ -521,6 +544,11 @@ export function App() {
     captureId: null,
     view: UNIT_VIEW,
   });
+  const [localTraceOffsetState, setLocalTraceOffsetState] = useState<{
+    captureId: string | null;
+    ch1DeltaPx: number;
+    ch2DeltaPx: number;
+  }>({ captureId: null, ch1DeltaPx: 0, ch2DeltaPx: 0 });
   const [cursors, setCursors] = useState<CursorState>({
     xEnabled: false,
     yEnabled: false,
@@ -629,6 +657,29 @@ export function App() {
     activeCapture && xyViewState.captureId === activeCapture.id ? xyViewState.view : UNIT_VIEW;
   const activeFftView =
     activeCapture && fftViewState.captureId === activeCapture.id ? fftViewState.view : UNIT_VIEW;
+
+  const remoteControlCanvasActive = Boolean(
+    remoteControlOpen &&
+      connected &&
+      supportsControl &&
+      !dmmStreaming &&
+      !flashingActive &&
+      remoteControlState &&
+      remoteControlState.systemState === 1 &&
+      !remoteControlState.menuOpen,
+  );
+  const activeLocalCh1ShiftPx =
+    !remoteControlCanvasActive &&
+    activeCapture &&
+    localTraceOffsetState.captureId === activeCapture.id
+      ? localTraceOffsetState.ch1DeltaPx
+      : 0;
+  const activeLocalCh2ShiftPx =
+    !remoteControlCanvasActive &&
+    activeCapture &&
+    localTraceOffsetState.captureId === activeCapture.id
+      ? localTraceOffsetState.ch2DeltaPx
+      : 0;
 
   const resolvedScale = useMemo(
     () => resolveCaptureScale(activeCapture, settings.manualScale),
@@ -975,6 +1026,93 @@ export function App() {
     handleFramedDmmResult,
     probeForAutoDmm,
   ]);
+
+  const runRemoteControl = useCallback(
+    async (
+      fn: (link: ZeeTweakLink) => Promise<ScopeControlState>,
+      errorPrefix: string,
+      setBusyFlag = false,
+    ) => {
+      const link = linkRef.current;
+      if (!link || !supportsControlRef.current || dmmStreamingRef.current || flashingActiveRef.current) {
+        return;
+      }
+      if (setBusyFlag) setRemoteControlBusy(true);
+      try {
+        const next = await fn(link);
+        setRemoteControlState(next);
+        setRemoteControlError(null);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setRemoteControlError(`${errorPrefix}: ${msg}`);
+        appendLog(`${errorPrefix}: ${msg}`, "warn");
+      } finally {
+        if (setBusyFlag) setRemoteControlBusy(false);
+      }
+    },
+    [appendLog],
+  );
+
+  // Idle framed 0x15 scope state polling (~2 Hz) so physical button presses stay in sync.
+  // During Live mode, 0x15 QUERY is interleaved inside the Live loop instead.
+  useEffect(() => {
+    if (
+      !connected ||
+      !supportsControl ||
+      !remoteControlOpen ||
+      dmmStreaming ||
+      flashingActive ||
+      pollMode !== null
+    ) {
+      return;
+    }
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const schedule = (delayMs: number): void => {
+      if (cancelled) return;
+      timer = setTimeout(() => {
+        timer = null;
+        void tick();
+      }, delayMs);
+    };
+
+    const tick = async (): Promise<void> => {
+      if (cancelled) return;
+      const link = linkRef.current;
+      if (
+        !link ||
+        busyRef.current ||
+        pollActiveRef.current !== null ||
+        dmmStreamingRef.current ||
+        dmmProbeInFlightRef.current ||
+        flashingActiveRef.current ||
+        link.hasPendingPassiveData
+      ) {
+        schedule(SCOPE_CTRL_POLL_INTERVAL_MS);
+        return;
+      }
+      try {
+        const st = await link.queryScopeState(350);
+        if (cancelled) return;
+        setRemoteControlState(st);
+        setRemoteControlError(null);
+        schedule(SCOPE_CTRL_POLL_INTERVAL_MS);
+      } catch {
+        if (cancelled) return;
+        schedule(SCOPE_CTRL_POLL_BACKOFF_MS);
+      }
+    };
+
+    void tick();
+    return () => {
+      cancelled = true;
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
+  }, [connected, supportsControl, remoteControlOpen, dmmStreaming, flashingActive, pollMode]);
 
   // Passive push handler (2048 B Gallery screenshot, ZWENV, or stock ASCII dump)
   const handlePassivePayload = useCallback(
@@ -1469,6 +1607,7 @@ export function App() {
     let frameTimes: number[] = [];
     let lastUiFlushAt = 0;
     let lastDmmPollAt = 0;
+    let lastCtrlPollAt = 0;
     let latestStatus = "";
 
     try {
@@ -1528,6 +1667,24 @@ export function App() {
             handleFramedDmmResult(dmmRes);
           } catch {
             // Non-fatal during live streaming; keep waveform streaming uninterrupted
+          }
+        }
+
+        // Interleave framed 0x15 scope state sync (~2 Hz) while Remote Control bar is open
+        if (
+          pollActiveRef.current === mode &&
+          linkRef.current &&
+          supportsControlRef.current &&
+          remoteControlOpenRef.current &&
+          !dmmStreamingRef.current &&
+          now - lastCtrlPollAt >= SCOPE_CTRL_POLL_INTERVAL_MS
+        ) {
+          lastCtrlPollAt = now;
+          try {
+            const ctrlSt = await linkRef.current.queryScopeState(250);
+            setRemoteControlState(ctrlSt);
+          } catch {
+            // Non-fatal during live streaming
           }
         }
       }
@@ -1989,6 +2146,21 @@ export function App() {
       mathTraces,
       protocolResult,
       persistence: activePersistence,
+      remoteOverlay:
+        activeLocalCh1ShiftPx !== 0 || activeLocalCh2ShiftPx !== 0
+          ? {
+              groundEditable: false,
+              trigEditable: false,
+              ch1OffsetPx: null,
+              ch2OffsetPx: null,
+              ch1ShiftPx: activeLocalCh1ShiftPx,
+              ch2ShiftPx: activeLocalCh2ShiftPx,
+              trigLevelPx: null,
+              trigSource: activeCapture.scopeState?.triggerSource === "CH2" ? 1 : 0,
+              hoveredHandle: null,
+              draggingHandle: null,
+            }
+          : null,
     });
   };
 
@@ -2602,6 +2774,9 @@ export function App() {
     !dmmStreaming &&
     (miniDmmUserPref === "show" || (miniDmmUserPref === "auto" && miniDmmEnabledOnScope));
 
+  const remoteControlVisible =
+    connected && supportsControl && !dmmViewOpen && !dmmStreaming && remoteControlOpen;
+
   const handleToggleMiniDmm = (): void => {
     setMiniDmmUserPref((prev) => {
       const currentlyVisible =
@@ -2642,10 +2817,12 @@ export function App() {
         autoBaudOnConnect={settings.autoBaudOnConnect ?? true}
         supportsEnvelope={supportsEnvelope}
         supportsDmm={supportsDmm}
+        supportsControl={supportsControl}
         liveWaveformMode={settings.liveWaveformMode ?? "fast"}
         liveActiveSubmode={liveActiveSubmode}
         miniDmmVisible={miniDmmVisible}
         miniDmmEnabledOnScope={miniDmmEnabledOnScope}
+        remoteControlVisible={remoteControlVisible}
         themeMode={themeMode}
         deviceVariant={settings.deviceVariant}
         pollMode={pollMode}
@@ -2677,6 +2854,7 @@ export function App() {
         onTogglePoll={(mode) => void handleTogglePoll(mode)}
         onFreezeLive={() => void handleFreezeLive()}
         onToggleMiniDmm={handleToggleMiniDmm}
+        onToggleRemoteControl={() => setRemoteControlOpen((v) => !v)}
         onToggleDmm={handleToggleDmm}
         onOpenTools={(tab) => setToolsTab(tab)}
         onStartTour={handleStartTour}
@@ -2741,6 +2919,86 @@ export function App() {
                   onHide={() => setMiniDmmUserPref("hide")}
                 />
               ) : null
+            }
+            remoteControlSlot={
+              remoteControlVisible ? (
+                <ScopeControlBar
+                  state={remoteControlState}
+                  busy={remoteControlBusy}
+                  error={remoteControlError}
+                  onRefresh={() =>
+                    void runRemoteControl((l) => l.queryScopeState(), "State query", true)
+                  }
+                  onSetTimebase={(idx) =>
+                    void runRemoteControl((l) => l.setScopeTimebase(idx), "Set timebase")
+                  }
+                  onSetVdiv={(ch, idx) =>
+                    void runRemoteControl((l) => l.setScopeVdiv(ch, idx), `Set CH${ch + 1} V/div`)
+                  }
+                  onSetChannel={(ch, opts: SetChannelOptions) =>
+                    void runRemoteControl(
+                      (l) => l.setScopeChannel(ch, opts),
+                      `Set CH${ch + 1} mode`,
+                    )
+                  }
+                  onSetVertOffset={(ch, px) =>
+                    void runRemoteControl(
+                      (l) => l.setScopeVertOffset(ch, px),
+                      `Set CH${ch + 1} offset`,
+                    )
+                  }
+                  onSetTrigger={(opts: SetTriggerOptions) =>
+                    void runRemoteControl((l) => l.setScopeTrigger(opts), "Set trigger")
+                  }
+                  onSetTriggerLevelPx={(px) =>
+                    void runRemoteControl(
+                      (l) => l.setScopeTriggerLevel(px, "pixels"),
+                      "Set trigger level",
+                    )
+                  }
+                  onSetRunState={(st) =>
+                    void runRemoteControl((l) => l.setScopeRunState(st), "Set run state")
+                  }
+                  onRunAction={(act) =>
+                    void runRemoteControl((l) => l.runScopeAction(act), "Scope action", true)
+                  }
+                  onSetSiggen={(opts: SetSiggenOptions) =>
+                    void runRemoteControl((l) => l.setScopeSiggen(opts), "Set SigGen")
+                  }
+                  onHide={() => setRemoteControlOpen(false)}
+                />
+              ) : null
+            }
+            remoteControlState={remoteControlOpen ? remoteControlState : null}
+            remoteControlEditable={remoteControlCanvasActive}
+            localCh1ShiftPx={activeLocalCh1ShiftPx}
+            localCh2ShiftPx={activeLocalCh2ShiftPx}
+            onLocalTraceShiftChange={(ch, deltaPx) => {
+              const capId = activeCapture?.id ?? null;
+              if (!capId) return;
+              setLocalTraceOffsetState((prev) => {
+                const same = prev.captureId === capId;
+                return {
+                  captureId: capId,
+                  ch1DeltaPx: ch === 0 ? deltaPx : same ? prev.ch1DeltaPx : 0,
+                  ch2DeltaPx: ch === 1 ? deltaPx : same ? prev.ch2DeltaPx : 0,
+                };
+              });
+            }}
+            onRemoteSetVertOffset={(ch, px) =>
+              void runRemoteControl(
+                (l) => l.setScopeVertOffset(ch, px),
+                `Set CH${ch + 1} offset`,
+              )
+            }
+            onRemoteSetTriggerLevelPx={(px) =>
+              void runRemoteControl(
+                (l) => l.setScopeTriggerLevel(px, "pixels"),
+                "Set trigger level",
+              )
+            }
+            onRemoteRunAction={(act) =>
+              void runRemoteControl((l) => l.runScopeAction(act), "Scope action", true)
             }
             capture={activeCapture}
             scale={resolvedScale}
@@ -2857,6 +3115,8 @@ export function App() {
             protocolConfig={protocolConfig}
             protocolResult={protocolResult}
             cursors={cursors}
+            localCh1ShiftPx={activeLocalCh1ShiftPx}
+            localCh2ShiftPx={activeLocalCh2ShiftPx}
             pinnedMetrics={settings.pinnedMetrics ?? DEFAULT_PINNED_METRICS}
             onTogglePinnedMetric={handleTogglePinnedMetric}
             onManualScaleChange={(manualScale) => setSettings((s) => ({ ...s, manualScale }))}
