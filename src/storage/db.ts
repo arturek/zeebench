@@ -70,6 +70,7 @@ export interface AppSettings {
   canvasFontScale: number;
   showScales: boolean;
   showBigReadouts: boolean;
+  remoteControlOpen: boolean;
   pinnedMetrics: MetricKey[];
   beepOnCapture: boolean;
   useVisibleSlice: boolean;
@@ -99,6 +100,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   canvasFontScale: 1,
   showScales: true,
   showBigReadouts: true,
+  remoteControlOpen: true,
   pinnedMetrics: [...DEFAULT_PINNED_METRICS],
   beepOnCapture: true,
   useVisibleSlice: true,
@@ -144,6 +146,7 @@ export function loadSettings(): AppSettings {
       liveWaveformMode: parsed.liveWaveformMode === "full" ? "full" : "fast",
       persistenceMode: normalizePersistenceMode(parsed.persistenceMode),
       canvasFontScale: normalizeCanvasFontScale(parsed.canvasFontScale),
+      remoteControlOpen: parsed.remoteControlOpen ?? DEFAULT_SETTINGS.remoteControlOpen,
       mathChannels,
       protocol: normalizeProtocolConfig(parsed.protocol),
       fft: normalizeFftConfig(parsed.fft),

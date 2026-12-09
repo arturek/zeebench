@@ -391,8 +391,8 @@ export function App() {
   const [supportsControl, setSupportsControl] = useState(false);
   const supportsControlRef = useRef(false);
   supportsControlRef.current = supportsControl;
-  const [remoteControlOpen, setRemoteControlOpen] = useState(true);
-  const remoteControlOpenRef = useRef(true);
+  const remoteControlOpen = settings.remoteControlOpen ?? DEFAULT_SETTINGS.remoteControlOpen;
+  const remoteControlOpenRef = useRef(remoteControlOpen);
   remoteControlOpenRef.current = remoteControlOpen;
   const [remoteControlState, setRemoteControlState] = useState<ScopeControlState | null>(null);
   const [remoteControlBusy, setRemoteControlBusy] = useState(false);
@@ -2981,7 +2981,12 @@ export function App() {
         onTogglePoll={(mode) => void handleTogglePoll(mode)}
         onFreezeLive={() => void handleFreezeLive()}
         onToggleMiniDmm={handleToggleMiniDmm}
-        onToggleRemoteControl={() => setRemoteControlOpen((v) => !v)}
+        onToggleRemoteControl={() =>
+          setSettings((s) => ({
+            ...s,
+            remoteControlOpen: !(s.remoteControlOpen ?? DEFAULT_SETTINGS.remoteControlOpen),
+          }))
+        }
         onToggleDmm={handleToggleDmm}
         onOpenTools={(tab) => setToolsTab(tab)}
         onStartTour={handleStartTour}
@@ -3105,7 +3110,7 @@ export function App() {
                   onSetSiggen={(opts: SetSiggenOptions) =>
                     void runRemoteControl((l) => l.setScopeSiggen(opts), "Set SigGen")
                   }
-                  onHide={() => setRemoteControlOpen(false)}
+                  onHide={() => setSettings((s) => ({ ...s, remoteControlOpen: false }))}
                 />
               ) : null
             }
