@@ -111,6 +111,7 @@ export interface ScopeViewportProps {
   tourSeen: boolean;
   miniDmmSlot?: ReactNode;
   remoteControlSlot?: ReactNode;
+  waveformHistorySlot?: ReactNode;
   remoteControlState?: ScopeControlState | null;
   remoteControlEditable?: boolean;
   localCh1ShiftPx?: number;
@@ -1124,6 +1125,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
       )}
 
       {props.remoteControlSlot}
+      {props.waveformHistorySlot}
 
       {capture && !isLcd && !isXy && !isFft && !isUnitView(view) && (
         <ZoomMinimap
@@ -1565,7 +1567,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
                 aria-label="Multi-frame phosphor persistence"
                 value={persistenceMode}
                 disabled={isLcd}
-                title="Multi-frame digital-phosphor persistence: overlays consecutive Live Waveform sweeps (Fast 0x12 or 60k 0x11) with decay or infinite hold"
+                title="Overlay consecutive live sweeps or replay sweeps up to the selected history frame, with decay or infinite hold"
                 onChange={(e) => props.onPersistenceModeChange(e.target.value as PersistenceMode)}
               >
                 {PERSISTENCE_MODE_OPTIONS.map((opt) => (

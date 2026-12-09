@@ -7,8 +7,15 @@
  * accumulated phosphor image without losing frames or clipping off-screen headroom.
  */
 
-import type { XyData } from "../dsp/xy.ts";
-import type { CaptureItem, ResolvedScale, WaveformChannel } from "../model/capture.ts";
+import { extractXyData, type XyData } from "../dsp/xy.ts";
+import {
+  getSampleCount,
+  resolveCaptureScale,
+  type CaptureItem,
+  type ManualScale,
+  type ResolvedScale,
+  type WaveformChannel,
+} from "../model/capture.ts";
 import { ADC_VALUE_MAX } from "../parsers/units.ts";
 
 export type PersistenceMode = "off" | "1s" | "3s" | "10s" | "infinite";
@@ -84,6 +91,14 @@ export interface PersistenceRenderData {
   readonly ch1: PersistencePlane | null;
   readonly ch2: PersistencePlane | null;
   readonly xy: PersistencePlane | null;
+}
+
+export interface PersistenceCaptureOptions {
+  readonly plotMode: "yt" | "xy";
+  readonly mode: PersistenceMode;
+  readonly manualScale: ManualScale;
+  readonly useVisibleSlice: boolean;
+  readonly xySwapAxes: boolean;
 }
 
 function createPlane(width: number, height: number): PersistencePlane {
@@ -392,6 +407,24 @@ export class PhosphorPersistenceAccumulator {
     this.frames = 0;
   }
 
+  accumulateCapture(
+    capture: CaptureItem,
+    options: PersistenceCaptureOptions,
+    timestampMs: number,
+  ): number {
+    const { plotMode, mode, manualScale, useVisibleSlice, xySwapAxes } = options;
+    const scale = resolveCaptureScale(capture, manualScale);
+    if (plotMode === "yt") {
+      return this.accumulateYt(capture, scale, useVisibleSlice, mode, timestampMs);
+    }
+
+    const xy = extractXyData(capture, scale, useVisibleSlice, xySwapAxes);
+    const range = capture.visibleRange;
+    const fullBufferActive =
+      !useVisibleSlice && range !== null && (range.start > 0 || range.end < getSampleCount(capture));
+    return this.accumulateXy(xy, scale, xySwapAxes, fullBufferActive, mode, timestampMs);
+  }
+
   /**
    * Accumulate one Y-T sweep into CH1/CH2 persistence planes.
    * Returns the updated accumulated frame count.
@@ -540,6 +573,30 @@ export class PhosphorPersistenceAccumulator {
       decayPlane(this.xyPlane, factor);
     }
   }
+}
+
+/** Replay an oldest-first history window as it appeared at its last capture. */
+export async function replayWaveformPersistence(
+  frames: readonly CaptureItem[],
+  options: PersistenceCaptureOptions,
+  signal: AbortSignal,
+): Promise<PersistenceRenderData | null> {
+  if (options.mode === "off" || frames.length < 2) return null;
+
+  const accumulator = new PhosphorPersistenceAccumulator();
+  let sliceStart = performance.now();
+  for (const [index, frame] of frames.entries()) {
+    if (signal.aborted) return null;
+    accumulator.accumulateCapture(frame, options, Date.parse(frame.createdAt));
+
+    // Yield between batches of full captures so the slider and live polling stay responsive.
+    if (index < frames.length - 1 && performance.now() - sliceStart >= 8) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      sliceStart = performance.now();
+    }
+  }
+
+  return accumulator.getRenderData(options.plotMode, options.mode);
 }
 
 /**

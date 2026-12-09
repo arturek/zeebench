@@ -340,6 +340,26 @@ button.ghost:hover:not(:disabled) {
   border-right: 1px solid var(--border);
 }
 
+.waveform-history-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 6px 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-alt);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.waveform-history-bar input[type="range"] {
+  flex: 1 1 8rem;
+  min-width: 6rem;
+  max-width: 22rem;
+  margin: 0;
+}
+
 .canvas-stage {
   position: relative;
   flex: 1;

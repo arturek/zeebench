@@ -30,7 +30,7 @@ function dosDateTime(date: Date): { dosTime: number; dosDate: number } {
 export function buildZipArchive(
   entries: readonly ZipEntryInput[],
   timestamp = new Date(),
-): Uint8Array {
+): Uint8Array<ArrayBuffer> {
   const enc = new TextEncoder();
   const { dosTime, dosDate } = dosDateTime(timestamp);
 
@@ -110,4 +110,65 @@ export function buildZipArchive(
   dv.setUint16(pos + 20, 0, true); // Comment length
 
   return out;
+}
+
+export function isZipArchive(data: Uint8Array): boolean {
+  return data[0] === 0x50 && data[1] === 0x4b && data[2] === 3 && data[3] === 4;
+}
+
+/** Read the uncompressed ZIPs produced by buildZipArchive without extracting to disk. */
+export function readStoredZip(data: Uint8Array, maxEntries: number): Map<string, Uint8Array> {
+  const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const end = data.length - 22;
+  if (!isZipArchive(data) || end < 0 || dv.getUint32(end, true) !== 0x06054b50 ||
+    dv.getUint32(end + 4, true) !== 0 || dv.getUint16(end + 20, true) !== 0) {
+    throw new Error("Invalid ZIP archive footer");
+  }
+  const count = dv.getUint16(end + 10, true);
+  const directoryStart = dv.getUint32(end + 16, true);
+  if (count > maxEntries || count !== dv.getUint16(end + 8, true) ||
+    directoryStart + dv.getUint32(end + 12, true) !== end) {
+    throw new Error("Invalid ZIP directory");
+  }
+
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  const entries = new Map<string, Uint8Array>();
+  let local = 0;
+  let directory = directoryStart;
+  for (let i = 0; i < count; i++) {
+    if (local + 30 > directoryStart || dv.getUint32(local, true) !== 0x04034b50 ||
+      directory + 46 > end || dv.getUint32(directory, true) !== 0x02014b50 ||
+      dv.getUint32(directory + 42, true) !== local) {
+      throw new Error("Invalid ZIP entry header");
+    }
+    const flags = dv.getUint16(local + 6, true);
+    if ((flags & ~0x0800) !== 0 || dv.getUint16(local + 8, true) !== 0 ||
+      dv.getUint16(directory + 10, true) !== 0) {
+      throw new Error("Expected an uncompressed waveform history ZIP");
+    }
+    const crc = dv.getUint32(local + 14, true);
+    const size = dv.getUint32(local + 18, true);
+    const nameSize = dv.getUint16(local + 26, true);
+    const dataStart = local + 30 + nameSize + dv.getUint16(local + 28, true);
+    const nextLocal = dataStart + size;
+    const nextDirectory = directory + 46 + dv.getUint16(directory + 28, true) +
+      dv.getUint16(directory + 30, true) + dv.getUint16(directory + 32, true);
+    if (nextLocal > directoryStart || nextDirectory > end ||
+      size !== dv.getUint32(local + 22, true) || size !== dv.getUint32(directory + 20, true) ||
+      size !== dv.getUint32(directory + 24, true) || crc !== dv.getUint32(directory + 16, true) ||
+      nameSize !== dv.getUint16(directory + 28, true)) {
+      throw new Error("Invalid ZIP entry length or checksum");
+    }
+    const name = decoder.decode(data.subarray(local + 30, local + 30 + nameSize));
+    const directoryName = decoder.decode(data.subarray(directory + 46, directory + 46 + nameSize));
+    const bytes = data.subarray(dataStart, nextLocal);
+    if (name !== directoryName || entries.has(name) || crc32(bytes) !== crc) {
+      throw new Error(`Invalid ZIP entry ${name}`);
+    }
+    entries.set(name, bytes);
+    local = nextLocal;
+    directory = nextDirectory;
+  }
+  if (local !== directoryStart || directory !== end) throw new Error("Invalid ZIP archive length");
+  return entries;
 }

@@ -14,6 +14,7 @@ Ideas for future improvements, grouped by whether they work with **existing ZeeT
 - [x] **Cursor-Gated Measurements:** Compute Vpp, RMS, Mean, Frequency, Duty Cycle, Pulse Count, and 10%–90% Rise/Fall time strictly between the X1–X2 pink cursors.
 
 ### 2. Live Capture & Comparison
+- [x] **Waveform History:** Review and save individual frames from a rolling buffer of recent Live Waveform captures.
 - [ ] **Reference Waveform Overlay:** Pin any saved capture as a translucent ghost trace behind live or newly captured waveforms to compare before/after circuit changes.
 - [x] **Multi-Frame Infinite Persistence:** Accumulate consecutive Live Waveform captures into the Phosphor density buffer to catch intermittent glitches or build eye-like envelopes.
 - [ ] **Limit / Glitch Auto-Capture:** During Live Waveform or DMM mode, automatically save to Gallery (and optionally beep) whenever a signal crosses a user-defined threshold.

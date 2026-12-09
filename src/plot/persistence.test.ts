@@ -13,6 +13,7 @@ import {
   PhosphorPersistenceAccumulator,
   formatPersistenceShortLabel,
   normalizePersistenceMode,
+  replayWaveformPersistence,
   shadePersistenceRgba,
 } from "./persistence.ts";
 
@@ -225,6 +226,33 @@ describe("Multi-frame digital-phosphor persistence accumulator", () => {
     // Explicit clear resets completely
     acc.clear();
     expect(acc.frameCount).toBe(0);
+  });
+
+  it("replays a history window using capture timestamps in Y-T and XY", async () => {
+    const first = makeSampleCapture(new Uint8Array(8).fill(80), new Uint8Array(8).fill(128));
+    const selected = {
+      ...makeSampleCapture(new Uint8Array(8).fill(180), new Uint8Array(8).fill(128)),
+      createdAt: "2026-12-07T00:00:01.000Z",
+    };
+    const signal = new AbortController().signal;
+    const options = {
+      mode: "1s",
+      manualScale: DEFAULT_MANUAL_SCALE,
+      useVisibleSlice: true,
+      xySwapAxes: false,
+    } as const;
+
+    expect(await replayWaveformPersistence([first], { ...options, plotMode: "yt" }, signal))
+      .toBeNull();
+    const yt = await replayWaveformPersistence([first, selected], { ...options, plotMode: "yt" }, signal);
+    expect(yt?.frameCount).toBe(2);
+    expect(yt?.ch1?.counts[80 * PERSIST_YT_WIDTH + 300]).toBeCloseTo(Math.exp(-1));
+    expect(yt?.ch1?.counts[180 * PERSIST_YT_WIDTH + 300]).toBeCloseTo(1);
+
+    const xy = await replayWaveformPersistence([first, selected], { ...options, plotMode: "xy" }, signal);
+    expect(xy?.frameCount).toBe(2);
+    expect(xy?.xy?.counts[128 * PERSIST_XY_SIZE + 175]).toBeCloseTo(Math.exp(-1));
+    expect(xy?.xy?.counts[128 * PERSIST_XY_SIZE + 75]).toBeCloseTo(1);
   });
 
   it("accumulates XY (Lissajous) multi-frame sweeps with proper horizontal orientation", () => {

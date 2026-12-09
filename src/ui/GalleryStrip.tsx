@@ -97,7 +97,7 @@ export function GalleryStrip(props: GalleryStripProps) {
             ref={fileInputRef}
             type="file"
             multiple
-            accept=".zwcap,.bin,.txt,.zwshot,.zwdump,.zwenv,.zwflsh,.zflsh,.fls,.dat"
+            accept=".zwcap,.bin,.txt,.zwshot,.zwdump,.zwenv,.zwflsh,.zflsh,.fls,.dat,.zwhist,.zip"
             style={{ display: "none" }}
             onChange={(e) => {
               if (e.target.files && e.target.files.length > 0) {

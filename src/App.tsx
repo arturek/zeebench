@@ -37,7 +37,6 @@ import {
   captureFromZwShot,
   capturesToZwCapRecords,
   exportCaptureCsv,
-  getSampleCount,
   resolveCaptureScale,
   type CaptureItem,
 } from "./model/capture.ts";
@@ -71,16 +70,26 @@ import {
   type FlashGalleryResult,
   type FlashGallerySlot,
 } from "./parsers/flash-gallery.ts";
-import { buildZipArchive } from "./parsers/zip.ts";
+import { buildZipArchive, isZipArchive } from "./parsers/zip.ts";
 import { serializeZwCap } from "./parsers/zwcap.ts";
 import { parseZwDump } from "./parsers/zwdump.ts";
 import { parseZwEnv } from "./parsers/zwenv.ts";
 import { buildPersistManifest, parseZwFlash } from "./parsers/zwflsh.ts";
+import {
+  deserializeWaveformHistory,
+  MAX_HISTORY_FILE_BYTES,
+  MAX_WAVEFORM_HISTORY_FRAMES,
+  serializeWaveformHistory,
+  type HistoryView,
+} from "./parsers/waveform-history.ts";
 import { parseZwShot } from "./parsers/zwshot.ts";
 import { UNIT_VIEW, type PlotView } from "./plot/decimate.ts";
 import {
   PhosphorPersistenceAccumulator,
+  replayWaveformPersistence,
+  type PersistenceCaptureOptions,
   type PersistenceMode,
+  type PersistenceRenderData,
 } from "./plot/persistence.ts";
 import { renderCapturePngBlob, type CursorState } from "./plot/scope-canvas.ts";
 import { toHex } from "./protocol/bytes.ts";
@@ -145,6 +154,7 @@ import {
   type ToolsTab,
 } from "./ui/ToolsModal.tsx";
 import { UiTour } from "./ui/UiTour.tsx";
+import { WaveformHistoryBar } from "./ui/WaveformHistoryBar.tsx";
 
 function downloadBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
@@ -166,6 +176,14 @@ const LIVE_UI_STATUS_THROTTLE_MS = 200;
 const LIVE_ENV_PREVIEW_ID = "live-envelope-preview";
 const LIVE_FPGA_PREVIEW_ID = "live-fpga-preview";
 const LIVE_LCD_PREVIEW_ID = "live-lcd-preview";
+
+const DEFAULT_HISTORY_VIEW: HistoryView = {
+  yt: UNIT_VIEW,
+  xy: UNIT_VIEW,
+  fft: UNIT_VIEW,
+  ch1ShiftPx: 0,
+  ch2ShiftPx: 0,
+};
 
 function makeFreshCaptureId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -192,6 +210,13 @@ export function App() {
   livePreviewRef.current = livePreview;
   const pendingLivePreviewRef = useRef<CaptureItem | null>(null);
   const livePreviewRafRef = useRef<number | null>(null);
+  const waveformHistoryRef = useRef<CaptureItem[]>([]);
+  const historyLoadRevisionRef = useRef(0);
+  const waveformFrameNumberRef = useRef(0);
+  const [waveformHistory, setWaveformHistory] = useState<readonly CaptureItem[]>([]);
+  const [reviewFrames, setReviewFrames] = useState<readonly CaptureItem[] | null>(null);
+  const reviewedWaveform = reviewFrames?.at(-1) ?? null;
+  const [historyView, setHistoryView] = useState(DEFAULT_HISTORY_VIEW);
   const persistenceAccRef = useRef<PhosphorPersistenceAccumulator>(
     new PhosphorPersistenceAccumulator(),
   );
@@ -424,35 +449,48 @@ export function App() {
       cancelAnimationFrame(livePreviewRafRef.current);
     }
     livePreviewRafRef.current = null;
+    const pending = pendingLivePreviewRef.current;
+    if (pending && pending.kind !== "lcd-screenshot") {
+      setWaveformHistory(waveformHistoryRef.current.slice());
+    }
     pendingLivePreviewRef.current = null;
+    return pending;
+  }, []);
+
+  const publishLivePreview = useCallback((item: CaptureItem) => {
+    setLivePreview(item);
+    const count = persistenceAccRef.current.frameCount;
+    setPersistenceFrameCount(count);
+    if (count > 0) setPersistenceRevision((r) => r + 1);
+  }, []);
+
+  const resetWaveformHistory = useCallback(() => {
+    waveformHistoryRef.current = [];
+    setWaveformHistory([]);
+    setReviewFrames(null);
+    setHistoryView(DEFAULT_HISTORY_VIEW);
   }, []);
 
   const scheduleLivePreview = useCallback((item: CaptureItem) => {
+    if (item.kind !== "lcd-screenshot") {
+      // Record each capture before requestAnimationFrame coalesces previews.
+      const history = waveformHistoryRef.current;
+      history.push({ ...item, id: `waveform-history-${++waveformFrameNumberRef.current}` });
+      if (history.length > MAX_WAVEFORM_HISTORY_FRAMES) history.shift();
+    }
     pendingLivePreviewRef.current = item;
     if (typeof requestAnimationFrame !== "function") {
-      pendingLivePreviewRef.current = null;
-      setLivePreview(item);
-      setPersistenceFrameCount(persistenceAccRef.current.frameCount);
-      if (persistenceAccRef.current.frameCount > 0) {
-        setPersistenceRevision((r) => r + 1);
-      }
+      cancelPendingLivePreview();
+      publishLivePreview(item);
       return;
     }
     if (livePreviewRafRef.current !== null) return;
     livePreviewRafRef.current = requestAnimationFrame(() => {
       livePreviewRafRef.current = null;
-      const next = pendingLivePreviewRef.current;
-      pendingLivePreviewRef.current = null;
-      if (next) {
-        setLivePreview(next);
-        const count = persistenceAccRef.current.frameCount;
-        setPersistenceFrameCount(count);
-        if (count > 0) {
-          setPersistenceRevision((r) => r + 1);
-        }
-      }
+      const next = cancelPendingLivePreview();
+      if (next) publishLivePreview(next);
     });
-  }, []);
+  }, [cancelPendingLivePreview, publishLivePreview]);
 
   // Display / cursor / zoom state (view tied to capture id)
   const [plotMode, setPlotMode] = useState<PlotMode>("yt");
@@ -477,27 +515,13 @@ export function App() {
       if (mode === "off" || item.kind === "lcd-screenshot") return 0;
       const curPlot = plotModeRef.current;
       if (curPlot !== "yt" && curPlot !== "xy") return 0;
-      const sc = resolveCaptureScale(item, settingsRef.current.manualScale);
-      const useSlice = settingsRef.current.useVisibleSlice;
-      const nowMs = performance.now();
-      if (curPlot === "xy") {
-        const swap = xySwapAxesRef.current;
-        const xy = extractXyData(item, sc, useSlice, swap);
-        const totalPts = getSampleCount(item);
-        const hasFull = Boolean(
-          item.visibleRange &&
-            (item.visibleRange.start > 0 || item.visibleRange.end < totalPts),
-        );
-        return persistenceAccRef.current.accumulateXy(
-          xy,
-          sc,
-          swap,
-          !useSlice && hasFull,
-          mode,
-          nowMs,
-        );
-      }
-      return persistenceAccRef.current.accumulateYt(item, sc, useSlice, mode, nowMs);
+      return persistenceAccRef.current.accumulateCapture(item, {
+        plotMode: curPlot,
+        mode,
+        manualScale: settingsRef.current.manualScale,
+        useVisibleSlice: settingsRef.current.useVisibleSlice,
+        xySwapAxes: xySwapAxesRef.current,
+      }, performance.now());
     },
     [],
   );
@@ -626,9 +650,10 @@ export function App() {
   }, []);
 
   const activeCapture = useMemo(() => {
+    if (reviewedWaveform) return reviewedWaveform;
     if (livePreview) return livePreview;
     return captures.find((c) => c.id === selectedId) ?? captures[captures.length - 1] ?? null;
-  }, [livePreview, captures, selectedId]);
+  }, [reviewedWaveform, livePreview, captures, selectedId]);
 
   const hasLiveWaveform = Boolean(livePreview && livePreview.kind !== "lcd-screenshot");
   useEffect(() => {
@@ -642,24 +667,80 @@ export function App() {
   }, [plotMode, xySwapAxes, settings.useVisibleSlice, clearPersistence]);
 
   const persistenceMode = settings.persistenceMode ?? "off";
-  const activePersistence =
+  const historyReplay = useMemo(() => {
+    if (!reviewFrames || reviewFrames.length < 2 || persistenceMode === "off" || plotMode === "fft") {
+      return null;
+    }
+    const options: PersistenceCaptureOptions = {
+      plotMode,
+      mode: persistenceMode,
+      manualScale: settings.manualScale,
+      useVisibleSlice: settings.useVisibleSlice,
+      xySwapAxes,
+    };
+    return { frames: reviewFrames, options };
+  }, [reviewFrames, persistenceMode, plotMode, settings.manualScale, settings.useVisibleSlice, xySwapAxes]);
+  const [historyPersistence, setHistoryPersistence] = useState<{
+    replay: NonNullable<typeof historyReplay>;
+    data: PersistenceRenderData | null;
+  } | null>(null);
+
+  useEffect(() => {
+    setHistoryPersistence(null);
+    if (!historyReplay) return;
+    const controller = new AbortController();
+    void replayWaveformPersistence(historyReplay.frames, historyReplay.options, controller.signal)
+      .then((data) => {
+        if (!controller.signal.aborted) setHistoryPersistence({ replay: historyReplay, data });
+      });
+    return () => controller.abort();
+  }, [historyReplay]);
+
+  const reviewedPersistence = historyPersistence?.replay === historyReplay
+    ? historyPersistence.data
+    : null;
+  const livePersistence =
     hasLiveWaveform &&
-    activeCapture &&
-    livePreview &&
-    activeCapture.id === livePreview.id &&
+    activeCapture === livePreview &&
     (plotMode === "yt" || plotMode === "xy")
       ? persistenceAccRef.current.getRenderData(plotMode, persistenceMode)
       : null;
+  const activePersistence = reviewedWaveform ? reviewedPersistence : livePersistence;
 
-  const activeView =
-    activeCapture && viewState.captureId === activeCapture.id ? viewState.view : UNIT_VIEW;
-  const activeXyView =
-    activeCapture && xyViewState.captureId === activeCapture.id ? xyViewState.view : UNIT_VIEW;
-  const activeFftView =
-    activeCapture && fftViewState.captureId === activeCapture.id ? fftViewState.view : UNIT_VIEW;
+  const handleReviewWaveform = (frame: CaptureItem | null): void => {
+    if (!frame) {
+      setReviewFrames(null);
+      return;
+    }
+    const index = waveformHistory.indexOf(frame);
+    // Keep the selected frame and its context steady even as the live buffer rolls over.
+    if (index >= 0) setReviewFrames(waveformHistory.slice(0, index + 1));
+  };
+
+  const reviewingHistory = reviewedWaveform !== null;
+  const reviewView = reviewingHistory ? historyView : null;
+  const activeCaptureId = activeCapture?.id ?? null;
+  const activeView = reviewView?.yt ??
+    (activeCapture && viewState.captureId === activeCaptureId ? viewState.view : UNIT_VIEW);
+  const activeXyView = reviewView?.xy ??
+    (activeCapture && xyViewState.captureId === activeCaptureId ? xyViewState.view : UNIT_VIEW);
+  const activeFftView = reviewView?.fft ??
+    (activeCapture && fftViewState.captureId === activeCaptureId ? fftViewState.view : UNIT_VIEW);
+
+  const handlePlotViewChange = useCallback((mode: PlotMode, view: PlotView) => {
+    if (reviewingHistory) {
+      setHistoryView((previous) => ({ ...previous, [mode]: view }));
+      return;
+    }
+    const next = { captureId: activeCaptureId, view };
+    if (mode === "yt") setViewState(next);
+    else if (mode === "xy") setXyViewState(next);
+    else setFftViewState(next);
+  }, [activeCaptureId, reviewingHistory]);
 
   const remoteControlCanvasActive = Boolean(
-    remoteControlOpen &&
+    !reviewedWaveform &&
+      remoteControlOpen &&
       connected &&
       supportsControl &&
       !dmmStreaming &&
@@ -668,18 +749,10 @@ export function App() {
       remoteControlState.systemState === 1 &&
       !remoteControlState.menuOpen,
   );
-  const activeLocalCh1ShiftPx =
-    !remoteControlCanvasActive &&
-    activeCapture &&
-    localTraceOffsetState.captureId === activeCapture.id
-      ? localTraceOffsetState.ch1DeltaPx
-      : 0;
-  const activeLocalCh2ShiftPx =
-    !remoteControlCanvasActive &&
-    activeCapture &&
-    localTraceOffsetState.captureId === activeCapture.id
-      ? localTraceOffsetState.ch2DeltaPx
-      : 0;
+  const hasLocalOffset = !remoteControlCanvasActive && activeCaptureId !== null &&
+    localTraceOffsetState.captureId === activeCaptureId;
+  const activeLocalCh1ShiftPx = reviewView?.ch1ShiftPx ?? (hasLocalOffset ? localTraceOffsetState.ch1DeltaPx : 0);
+  const activeLocalCh2ShiftPx = reviewView?.ch2ShiftPx ?? (hasLocalOffset ? localTraceOffsetState.ch2DeltaPx : 0);
 
   const resolvedScale = useMemo(
     () => resolveCaptureScale(activeCapture, settings.manualScale),
@@ -735,12 +808,9 @@ export function App() {
       const lo = Math.max(0, Math.min(1 - targetSpan, centerU - targetSpan / 2));
       const hi = Math.min(1, lo + targetSpan);
       setPlotMode("fft");
-      setFftViewState({
-        captureId: activeCapture.id,
-        view: { x: { lo, hi }, y: activeFftView.y },
-      });
+      handlePlotViewChange("fft", { x: { lo, hi }, y: activeFftView.y });
     },
-    [activeCapture, fftResult, fftConfig.freqScale, activeFftView.y],
+    [activeCapture, fftResult, fftConfig.freqScale, activeFftView.y, handlePlotViewChange],
   );
 
   const handleFocusTimeRange = useCallback(
@@ -753,12 +823,9 @@ export function App() {
       const lo = Math.max(0, Math.min(1 - targetSpan, mid - targetSpan / 2));
       const hi = Math.min(1, lo + targetSpan);
       setPlotMode("yt");
-      setViewState({
-        captureId: activeCapture.id,
-        view: { x: { lo, hi }, y: activeView.y },
-      });
+      handlePlotViewChange("yt", { x: { lo, hi }, y: activeView.y });
     },
-    [activeCapture, activeView.y],
+    [activeCapture, activeView.y, handlePlotViewChange],
   );
 
   const handleUpdateMathChannel = useCallback((id: string, next: MathChannelConfig) => {
@@ -797,18 +864,23 @@ export function App() {
     });
   }, []);
 
+  const storeCapture = useCallback((item: CaptureItem, beep = false) => {
+    setCaptures((prev) => [...prev, item]);
+    void saveCaptureToDb(item);
+    if (beep && settingsRef.current.beepOnCapture) {
+      playCaptureBeep();
+    }
+  }, []);
+
   const addCapture = useCallback(
     (item: CaptureItem, beep = false) => {
       cancelPendingLivePreview();
+      setReviewFrames(null);
       setLivePreview(null);
-      setCaptures((prev) => [...prev, item]);
+      storeCapture(item, beep);
       setSelectedId(item.id);
-      void saveCaptureToDb(item);
-      if (beep && settingsRef.current.beepOnCapture) {
-        playCaptureBeep();
-      }
     },
-    [cancelPendingLivePreview],
+    [cancelPendingLivePreview, storeCapture],
   );
 
   const clearDmmSilenceTimer = useCallback(() => {
@@ -1508,8 +1580,10 @@ export function App() {
   const runFpgaCapture = useCallback(
     async (live: boolean, updateStatus = true): Promise<string> => {
       const link = linkRef.current;
+      const historyLoadRevision = historyLoadRevisionRef.current;
       if (!link) return "";
       const res = await link.captureFpgaWaveform();
+      if (live && (linkRef.current !== link || historyLoadRevisionRef.current !== historyLoadRevision)) return "";
       const dump = parseZwDump(res.data);
       if (dump.busy) {
         const status = "Scope reports BUSY (waiting for trigger)";
@@ -1542,8 +1616,10 @@ export function App() {
 
   const runEnvelopeCapture = useCallback(async (): Promise<string> => {
     const link = linkRef.current;
+    const historyLoadRevision = historyLoadRevisionRef.current;
     if (!link) return "";
     const res = await link.captureEnvelope();
+    if (linkRef.current !== link || historyLoadRevisionRef.current !== historyLoadRevision) return "";
     const env = parseZwEnv(res.data);
     if (env.busy) {
       return "Scope reports BUSY (waiting for trigger)";
@@ -1583,6 +1659,9 @@ export function App() {
     }
     freezeOnStopRef.current = false;
     skipStopFullCaptureRef.current = false;
+    if (mode === "fpga") resetWaveformHistory();
+    else setReviewFrames(null);
+    const historyLoadRevision = historyLoadRevisionRef.current;
     pollActiveRef.current = mode;
     setPollMode(mode);
     setBusy(true);
@@ -1697,14 +1776,10 @@ export function App() {
       );
     } finally {
       // Flush any rAF-queued live preview before stopping / upgrading
-      const pending = pendingLivePreviewRef.current;
-      cancelPendingLivePreview();
+      const pending = cancelPendingLivePreview();
       if (pending) {
         livePreviewRef.current = pending;
-        setLivePreview(pending);
-        const count = persistenceAccRef.current.frameCount;
-        setPersistenceFrameCount(count);
-        if (count > 0) setPersistenceRevision((r) => r + 1);
+        publishLivePreview(pending);
       }
 
       const secs = ((performance.now() - tStart) / 1000).toFixed(1);
@@ -1713,13 +1788,15 @@ export function App() {
         "dim",
       );
 
-      const shouldFreeze = freezeOnStopRef.current && !skipStopFullCaptureRef.current;
+      const historyReplaced = mode === "fpga" && historyLoadRevisionRef.current !== historyLoadRevision;
+      const shouldFreeze = !historyReplaced && freezeOnStopRef.current && !skipStopFullCaptureRef.current;
       const hasActivePersistence =
         (settingsRef.current.persistenceMode ?? "off") !== "off" &&
         persistenceAccRef.current.frameCount >= 2;
       const shouldAutoFetchFull =
         mode === "fpga" &&
         usedFastEnvelope &&
+        !historyReplaced &&
         !hadError &&
         !skipStopFullCaptureRef.current &&
         linkRef.current !== null &&
@@ -1731,7 +1808,7 @@ export function App() {
       setLiveActiveSubmode(null);
       setLiveFps(null);
 
-      if (hasActivePersistence && !shouldFreeze && mode === "fpga" && usedFastEnvelope && !hadError) {
+      if (hasActivePersistence && !shouldFreeze && mode === "fpga" && usedFastEnvelope && !hadError && !historyReplaced) {
         const persistCount = persistenceAccRef.current.frameCount;
         setPersistenceFrameCount(persistCount);
         setPersistenceRevision((r) => r + 1);
@@ -1748,6 +1825,7 @@ export function App() {
         if (shouldAutoFetchFull && linkRef.current) {
           setStatusText("Live stopped — fetching full 60k FPGA capture…");
           const res = await linkRef.current.captureFpgaWaveform();
+          if (historyLoadRevisionRef.current !== historyLoadRevision) return;
           const dump = parseZwDump(res.data);
           if (!dump.busy) {
             if (shouldFreeze) {
@@ -1805,7 +1883,7 @@ export function App() {
           `Auto 60k FPGA capture on Live stop failed: ${err instanceof Error ? err.message : String(err)}`,
           "warn",
         );
-        if (shouldFreeze && livePreviewRef.current) {
+        if (shouldFreeze && historyLoadRevisionRef.current === historyLoadRevision && livePreviewRef.current) {
           addCapture(
             {
               ...livePreviewRef.current,
@@ -1987,11 +2065,50 @@ export function App() {
     appendLog(`Saved live ${saved.title} into gallery.`, "ok");
   };
 
+  const handleSaveHistoryFrame = (frame: CaptureItem): void => {
+    storeCapture({ ...frame, id: makeFreshCaptureId() });
+    appendLog(`Saved history frame ${frame.title} into Gallery.`, "ok");
+  };
+
+  const handleSaveWaveformHistory = (): void => {
+    const frames = waveformHistoryRef.current;
+    if (frames.length === 0) return;
+    const index = reviewedWaveform ? frames.indexOf(reviewedWaveform) : -1;
+    const bytes = serializeWaveformHistory({
+      frames,
+      selectedIndex: index >= 0 ? index : frames.length - 1,
+      view: historyView,
+    });
+    downloadBlob(new Blob([bytes], { type: "application/zip" }), `zeebench_history_${timestampSlug()}.zwhist`);
+    appendLog(`Exported waveform history (${frames.length} frames).`, "ok");
+  };
+
   const handleOpenFiles = async (files: FileList): Promise<void> => {
     let added = 0;
+    let loadedHistoryFrames = 0;
     for (const file of Array.from(files)) {
+      const filename = file.name.toLowerCase();
+      let historyFile = filename.endsWith(".zwhist") || filename.endsWith(".zip");
       try {
+        if (historyFile && file.size > MAX_HISTORY_FILE_BYTES) {
+          throw new Error("Waveform history file is too large");
+        }
         const bytes = new Uint8Array(await file.arrayBuffer());
+        historyFile ||= isZipArchive(bytes);
+        if (historyFile) {
+          const history = deserializeWaveformHistory(bytes);
+          if (pollActiveRef.current === "fpga") pollActiveRef.current = null;
+          cancelPendingLivePreview();
+          historyLoadRevisionRef.current++;
+          waveformHistoryRef.current = [...history.frames];
+          setWaveformHistory(history.frames);
+          setReviewFrames(history.frames.slice(0, history.selectedIndex + 1));
+          setHistoryView(history.view);
+          if (!dmmStreamingRef.current) setDmmViewOpen(false);
+          loadedHistoryFrames = history.frames.length;
+          appendLog(`Loaded ${file.name} into waveform history (${loadedHistoryFrames} frames).`, "ok");
+          continue;
+        }
         if (isFlsContainer(bytes) || file.name.toLowerCase().endsWith(".fls")) {
           const report = await validateFlsFirmware(bytes, file.name);
           setFlsReport(report);
@@ -2063,13 +2180,13 @@ export function App() {
           );
         }
       } catch (err) {
-        appendLog(
-          `Failed to open ${file.name}: ${err instanceof Error ? err.message : String(err)}`,
-          "err",
-        );
+        const message = `Failed to open ${file.name}: ${err instanceof Error ? err.message : String(err)}`;
+        if (historyFile) setStatusText(message);
+        appendLog(message, "err");
       }
     }
-    if (added > 0) setStatusText(`Imported ${added} capture(s)`);
+    if (loadedHistoryFrames > 0) setStatusText(`Loaded waveform history (${loadedHistoryFrames} frames)`);
+    else if (added > 0) setStatusText(`Imported ${added} capture(s)`);
   };
 
   const handleDeleteCapture = (id: string): void => {
@@ -2463,6 +2580,7 @@ export function App() {
           ? crypto.randomUUID()
           : `${slot.capture.id}_${Date.now()}_${slot.slotIndex}`,
     }));
+    setReviewFrames(null);
     setLivePreview(null);
     setCaptures((prev) => [...prev, ...created]);
     const first = created[0];
@@ -2760,6 +2878,8 @@ export function App() {
   const handleClearLocalData = useCallback(async () => {
     await clearAllCapturesFromDb();
     clearSavedSettings();
+    cancelPendingLivePreview();
+    resetWaveformHistory();
     setCaptures([]);
     setSelectedId(null);
     setLivePreview(null);
@@ -2767,7 +2887,7 @@ export function App() {
     setSettings({ ...DEFAULT_SETTINGS });
     setStatusText("Cleared local browser settings and saved captures");
     appendLog("Cleared localStorage settings and IndexedDB saved captures.", "info");
-  }, [appendLog]);
+  }, [appendLog, cancelPendingLivePreview, resetWaveformHistory]);
 
   const miniDmmVisible =
     connected &&
@@ -2830,7 +2950,7 @@ export function App() {
         deviceVariant={settings.deviceVariant}
         pollMode={pollMode}
         liveFps={liveFps}
-        hasLivePreview={livePreview !== null}
+        hasLivePreview={livePreview !== null && reviewedWaveform === null}
         dmmViewOpen={dmmViewOpen}
         dmmStreaming={dmmStreaming}
         showWinUsbHelp={showWinUsbHelp}
@@ -2901,6 +3021,19 @@ export function App() {
       ) : (
         <main className="workspace">
           <ScopeViewport
+            waveformHistorySlot={
+              waveformHistory.length > 0 && (
+                <WaveformHistoryBar
+                  frames={waveformHistory}
+                  reviewedFrame={reviewedWaveform}
+                  streaming={pollMode === "fpga"}
+                  rebuildingPersistence={historyReplay !== null && historyPersistence?.replay !== historyReplay}
+                  onReview={handleReviewWaveform}
+                  onSave={handleSaveHistoryFrame}
+                  onSaveHistory={handleSaveWaveformHistory}
+                />
+              )
+            }
             miniDmmSlot={
               miniDmmVisible ? (
                 <MiniDmmBar
@@ -2976,12 +3109,19 @@ export function App() {
                 />
               ) : null
             }
-            remoteControlState={remoteControlOpen ? remoteControlState : null}
+            remoteControlState={remoteControlOpen && !reviewedWaveform ? remoteControlState : null}
             remoteControlEditable={remoteControlCanvasActive}
             localCh1ShiftPx={activeLocalCh1ShiftPx}
             localCh2ShiftPx={activeLocalCh2ShiftPx}
             onLocalTraceShiftChange={(ch, deltaPx) => {
-              const capId = activeCapture?.id ?? null;
+              if (reviewingHistory) {
+                setHistoryView((previous) => ({
+                  ...previous,
+                  [ch === 0 ? "ch1ShiftPx" : "ch2ShiftPx"]: deltaPx,
+                }));
+                return;
+              }
+              const capId = activeCaptureId;
               if (!capId) return;
               setLocalTraceOffsetState((prev) => {
                 const same = prev.captureId === capId;
@@ -3021,8 +3161,8 @@ export function App() {
             envelopeStyle={settings.envelopeStyle ?? "band"}
             persistenceMode={persistenceMode}
             persistence={activePersistence}
-            persistenceFrameCount={persistenceFrameCount}
-            persistenceRevision={persistenceRevision}
+            persistenceFrameCount={reviewedWaveform ? activePersistence?.frameCount ?? 0 : persistenceFrameCount}
+            persistenceRevision={reviewedWaveform ? 0 : persistenceRevision}
             canvasFontScale={settings.canvasFontScale ?? 1}
             showCh1={showCh1}
             showCh2={showCh2}
@@ -3064,15 +3204,9 @@ export function App() {
                 protocol: { ...normalizeProtocolConfig(s.protocol), enabled },
               }))
             }
-            onViewChange={(view) =>
-              setViewState({ captureId: activeCapture?.id ?? null, view })
-            }
-            onXyViewChange={(view) =>
-              setXyViewState({ captureId: activeCapture?.id ?? null, view })
-            }
-            onFftViewChange={(view) =>
-              setFftViewState({ captureId: activeCapture?.id ?? null, view })
-            }
+            onViewChange={(view) => handlePlotViewChange("yt", view)}
+            onXyViewChange={(view) => handlePlotViewChange("xy", view)}
+            onFftViewChange={(view) => handlePlotViewChange("fft", view)}
             onCursorsChange={setCursors}
             onToggleCh1={setShowCh1}
             onToggleCh2={setShowCh2}
@@ -3091,7 +3225,10 @@ export function App() {
             onViewModeChange={(viewMode) => setSettings((s) => ({ ...s, viewMode }))}
             onEnvelopeStyleChange={(envelopeStyle) => setSettings((s) => ({ ...s, envelopeStyle }))}
             onPersistenceModeChange={handlePersistenceModeChange}
-            onClearPersistence={clearPersistence}
+            onClearPersistence={() => {
+              if (reviewedWaveform) setReviewFrames([reviewedWaveform]);
+              else clearPersistence();
+            }}
             onCanvasFontScaleChange={(canvasFontScale) =>
               setSettings((s) => ({ ...s, canvasFontScale }))
             }
@@ -3155,6 +3292,7 @@ export function App() {
         logOpen={logOpen}
         undoLabel={deletedUndo?.title ?? null}
         onSelect={(id) => {
+          setReviewFrames(null);
           setLivePreview(null);
           setSelectedId(id);
         }}
