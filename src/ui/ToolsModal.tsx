@@ -87,8 +87,68 @@ export interface ToolsModalProps {
   onLoadXyDemo: () => void;
   onLoadUartDemo: () => void;
   onLoadI2cDemo: () => void;
+  onLoadOneWireDemo: () => void;
+  onLoadLedDemo: () => void;
+  onLoadModbusDemo: () => void;
   onLoadFftDemo: () => void;
 }
+
+const DEMO_TRACES = [
+  {
+    load: "onLoadPhosphorDemo",
+    label: "Digital Phosphor",
+    whatItDoes: "Phosphor draws frequently hit pixels brighter. The 60,000-sample AM signal has a bright core, a halo of Gaussian noise, and three rare glitches.",
+    tryIt: "Load the trace and switch between Line and Phosphor. Look for the faint glitches in Phosphor and see how the dense signal stands out from the noise.",
+  },
+  {
+    load: "onLoadSincDemo",
+    label: "Windowed Sinc Interpolation",
+    whatItDoes: "Sinc interpolation uses a 15-tap Blackman-windowed filter to reconstruct a smooth, band-limited waveform from sparse samples.",
+    tryIt: "Load the 48-sample ringing pulse at 50 ns/div. Toggle between Line and Sinc, then zoom into the ringing to see how each view connects the sample points.",
+  },
+  {
+    load: "onLoadXyDemo",
+    label: "XY (Lissajous)",
+    whatItDoes: "XY mode plots CH1 horizontally and CH2 vertically. Two 1 kHz sine waves with a 60° phase difference produce a Lissajous ellipse.",
+    tryIt: "Load the trace in XY + Phosphor. Read the measured phase difference, then use the XY cursors to inspect the slope across the ellipse.",
+  },
+  {
+    load: "onLoadUartDemo",
+    label: "UART + PWM",
+    whatItDoes: "CH1 sends “ZeeBench!” at 115,200 baud using 8N1 framing. CH2 carries a 5 kHz PWM signal with varying duty cycle.",
+    tryIt: "Load the trace and click a UART byte to zoom into its waveform. Then select PWM on CH2 and compare the duty cycle across successive pulses.",
+  },
+  {
+    load: "onLoadI2cDemo",
+    label: "I²C",
+    whatItDoes: "The 100 kHz I²C trace shows a write to address 0x3C with SCL on CH1 and SDA on CH2.",
+    tryIt: "Load the trace and click the decoded address, a data byte, and the stop event. Watch how SDA behaves while SCL is high.",
+  },
+  {
+    load: "onLoadOneWireDemo",
+    label: "1-Wire (DS18B20)",
+    whatItDoes: "Two DS18B20 transactions show reset and presence pulses, an eight-byte ROM ID, and a scratchpad read with a valid CRC.",
+    tryIt: "Load the trace and click Presence to see how the sensor answers the reset. Then select the 85 °C event to inspect the decoded scratchpad.",
+  },
+  {
+    load: "onLoadLedDemo",
+    label: "WS2812 / SK6812",
+    whatItDoes: "The waveform sends two groups of eight GRB pixels. The decoder reads the pulse widths and displays the resulting color swatches.",
+    tryIt: "Load the trace and click a pixel to compare the short and long high pulses. Find the low reset gap and see how the colors shift in the second update.",
+  },
+  {
+    load: "onLoadModbusDemo",
+    label: "Modbus RTU (RS-485)",
+    whatItDoes: "The differential RS-485 trace contains a Modbus holding-register request, a valid response, and an intentionally corrupted copy of the response.",
+    tryIt: "Load the trace and compare the two responses in the decoder. Find register value 0x002A and check which response reports a CRC error.",
+  },
+  {
+    load: "onLoadFftDemo",
+    label: "FFT Spectrum and Harmonics",
+    whatItDoes: "The 60,000-sample capture opens in FFT view. CH1 has a 10 kHz fundamental, about 5.1% THD, and a 137.5 kHz spur. CH2 has tones at 25 and 180 kHz.",
+    tryIt: "Load the trace and find the CH1 fundamental, harmonics, and spur. Switch the analysis channel to CH2 and compare its two peaks.",
+  },
+] as const;
 
 function hex32(v: number): string {
   return `0x${(v >>> 0).toString(16).toUpperCase().padStart(8, "0")}`;
@@ -203,6 +263,8 @@ function GallerySlotThumbnail({
 
 export function ToolsModal(props: ToolsModalProps) {
   const [tab, setTab] = useState<ToolsTab>(props.initialTab);
+  const [demoIndex, setDemoIndex] = useState(0);
+  const demo = DEMO_TRACES[demoIndex] ?? DEMO_TRACES[0];
   const [flashBaud, setFlashBaud] = useState<number>(1000000);
   const [autoResetPulse, setAutoResetPulse] = useState<boolean>(false);
   const [confirmedRisk, setConfirmedRisk] = useState<boolean>(false);
@@ -993,101 +1055,30 @@ export function ToolsModal(props: ToolsModalProps) {
 
         {tab === "demos" && (
           <div className="modal-body">
-            <p className="hint-text">
-              Load these purpose-built test captures to see how <strong>View: Phosphor</strong> and{" "}
-              <strong>View: Sinc</strong> differ from standard <strong>View: Line</strong>.
-            </p>
-
-            <div className="panel-section" style={{ marginBottom: 10 }}>
-              <h3>1. Digital-Phosphor Mode (View: Phosphor)</h3>
-              <p className="hint-text">
-                <strong>What it does:</strong> Instead of drawing every sample at the same flat
-                brightness, Phosphor counts how often the signal hits each pixel. Dense signal cores
-                glow bright while Gaussian noise fades into a soft haze and rare glitch spikes stay
-                visible — just like a bench DPO oscilloscope. During <strong>Live Waveform</strong>{" "}
-                streaming (both Fast 0x12 and 60k 0x11, in Y-T or XY), use the toolbar{" "}
-                <strong>Persist</strong> menu (<code>1 s</code>, <code>3 s</code>, <code>10 s</code>,
-                or <code>∞</code>) to overlay consecutive sweeps on top of each other.
-              </p>
-              <p className="hint-text">
-                <strong>Try it:</strong> Load the 60,000-sample noisy AM + glitch trace below, then
-                switch between <strong>View: Line</strong> (solid opaque yellow band) and{" "}
-                <strong>View: Phosphor</strong> (bright modulated core + faint 3 glitch spikes!).
-              </p>
-              <button className="primary" onClick={props.onLoadPhosphorDemo}>
-                Load 60k Phosphor Demo (switches to Phosphor)
+            <div className="ctrl-group">
+              <select
+                aria-label="Demo trace"
+                aria-describedby="demo-trace-description"
+                value={demo.load}
+                onChange={(event) => setDemoIndex(event.currentTarget.selectedIndex)}
+              >
+                {DEMO_TRACES.map(({ load, label }) => (
+                  <option key={load} value={load}>{label}</option>
+                ))}
+              </select>
+              <button type="button" className="primary" onClick={props[demo.load]}>
+                Load Demo
               </button>
             </div>
-
-            <div className="panel-section" style={{ marginBottom: 10 }}>
-              <h3>2. Windowed Sinc Interpolation (View: Sinc)</h3>
+            <div id="demo-trace-description" style={{ marginTop: 12 }}>
               <p className="hint-text">
-                <strong>What it does:</strong> At very fast timebases (&lt; 100 ns/div) or deep
-                horizontal zoom, there are fewer ADC samples than screen pixels.{" "}
-                <strong>View: Line</strong> connects dots with jagged straight segments;{" "}
-                <strong>View: Sinc</strong> applies a 15-tap Blackman-windowed sinc filter to
-                reconstruct the true smooth band-limited analog waveform passing through every
-                sample dot.
+                <strong>What it does</strong><br />
+                {demo.whatItDoes}
               </p>
               <p className="hint-text">
-                <strong>Try it:</strong> Load the 48-sample 50 ns/div ringing pulse below, then
-                toggle between <strong>View: Line</strong> (jagged polygon) and{" "}
-                <strong>View: Sinc</strong> (smooth ringing curve + sample dots).
+                <strong>Try it</strong><br />
+                {demo.tryIt}
               </p>
-              <button className="primary" onClick={props.onLoadSincDemo}>
-                Load 48-pt Sinc Demo (switches to Sinc)
-              </button>
-            </div>
-
-            <div className="panel-section" style={{ marginBottom: 10 }}>
-              <h3>3. XY (Lissajous) Mode &amp; Phase Inspection</h3>
-              <p className="hint-text">
-                <strong>What it does:</strong> Plots <strong>CH1</strong> on the horizontal axis
-                against <strong>CH2</strong> on the vertical axis using a true square 8×8 grid,
-                computing live phase shift (φ), lead/lag direction, Pearson correlation, and X/Y
-                cursor slopes for phase-shift inspection and I–V curves.
-              </p>
-              <p className="hint-text">
-                <strong>Try it:</strong> Load the 12,000-sample 1 kHz 60° phase-shifted sine pair
-                below to inspect its Lissajous ellipse in <strong>XY + Phosphor</strong> mode.
-              </p>
-              <button className="primary" onClick={props.onLoadXyDemo}>
-                Load XY Lissajous Demo (switches to XY + Phosphor)
-              </button>
-            </div>
-
-            <div className="panel-section" style={{ marginBottom: 10 }}>
-              <h3>4. Protocol Decoders (UART · I²C · SPI · PWM)</h3>
-              <p className="hint-text">
-                <strong>What it does:</strong> Thresholds CH1/CH2 into digital edges (on both 60k
-                FPGA captures and 300-px Gallery screenshots) and renders decoded hex/ASCII packet
-                bubbles directly on the waveform with click-to-zoom packet inspection.
-              </p>
-              <div className="ctrl-group">
-                <button className="primary" onClick={props.onLoadUartDemo}>
-                  Load UART 115.2k + PWM Demo
-                </button>
-                <button className="primary" onClick={props.onLoadI2cDemo}>
-                  Load I²C 100kHz Demo
-                </button>
-              </div>
-            </div>
-
-            <div className="panel-section">
-              <h3>5. FFT Spectrum Analyzer &amp; Harmonics (THD / SFDR)</h3>
-              <p className="hint-text">
-                <strong>What it does:</strong> Computes a windowed Radix-2 FFT (Hann, Blackman,
-                Flat-top, or Rectangular) in dBV, dBm, or Vrms using the capture&apos;s exact{" "}
-                <code>sampleRateHz</code>, with Linear/Log frequency scales, peak markers, H1–H10
-                harmonic analysis, THD, and SFDR.
-              </p>
-              <p className="hint-text">
-                <strong>Try it:</strong> Load the 60,000-sample 500 kSa/s demo below (CH1 = 10 kHz
-                with ~5.1% THD + 137.5 kHz switching spur; CH2 = 25 kHz + 180 kHz dual tone).
-              </p>
-              <button className="primary" onClick={props.onLoadFftDemo}>
-                Load 60k FFT Spectrum Demo (switches to FFT)
-              </button>
             </div>
           </div>
         )}

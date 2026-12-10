@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  createAddressableLedDemoCapture,
   createFftDemoCapture,
   createI2cDemoCapture,
+  createModbusDemoCapture,
+  createOneWireDemoCapture,
   createPhosphorDemoCapture,
   createSincDemoCapture,
   createUartDemoCapture,
@@ -2914,6 +2917,23 @@ export function App() {
     appendLog("Loaded 60k 500 kSa/s FFT Spectrum & Harmonics demo trace.", "ok");
   };
 
+  const loadSerialBusDemo = (item: CaptureItem, config: Partial<ProtocolDecodeConfig>): void => {
+    addCapture(item, false);
+    setPlotMode("yt");
+    setShowCh1(true);
+    if (item.ch2) setShowCh2(true);
+    setSettings((s) => ({
+      ...s,
+      viewMode: "line",
+      protocol: {
+        ...normalizeProtocolConfig(s.protocol), enabled: true, channel: "ch1", autoThreshold: true, ...config,
+      },
+    }));
+    setToolsTab(null);
+    setStatusText(item.title);
+    appendLog(`Loaded ${item.title.slice("Demo: ".length)} demo trace.`, "ok");
+  };
+
   const handleTogglePinnedMetric = useCallback((key: MetricKey) => {
     setSettings((s) => {
       const current = s.pinnedMetrics ?? [...DEFAULT_PINNED_METRICS];
@@ -3789,6 +3809,16 @@ export function App() {
           onLoadXyDemo={handleLoadXyDemo}
           onLoadUartDemo={handleLoadUartDemo}
           onLoadI2cDemo={handleLoadI2cDemo}
+          onLoadOneWireDemo={() => loadSerialBusDemo(createOneWireDemoCapture(), {
+            protocol: "onewire", oneWireDs18b20: true,
+          })}
+          onLoadLedDemo={() => loadSerialBusDemo(createAddressableLedDemoCapture(), {
+            protocol: "ws2812", ledColorOrder: "GRB",
+          })}
+          onLoadModbusDemo={() => loadSerialBusDemo(createModbusDemoCapture(), {
+            protocol: "modbus", modbusDifferential: true, modbusIdleHigh: true,
+            modbusAutoBaud: false, modbusBaud: 19200, modbusFraming: "8E1",
+          })}
           onLoadFftDemo={handleLoadFftDemo}
         />
       )}

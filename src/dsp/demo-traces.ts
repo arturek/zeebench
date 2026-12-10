@@ -5,7 +5,7 @@
  */
 
 import type { CaptureItem } from "../model/capture.ts";
-import { PIXELS_PER_DIV, SCREEN_CENTER_ADC } from "../parsers/units.ts";
+import { HORIZONTAL_DIVS, PIXELS_PER_DIV, SCREEN_CENTER_ADC } from "../parsers/units.ts";
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -34,6 +34,137 @@ function makeId(prefix: string): string {
     return crypto.randomUUID();
   }
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function serialDemoCapture(
+  name: string, bits: Uint8Array, sampleRateHz: number, timebaseLabel: string,
+  { seed, riseResponse = 0.8, differential = false }: {
+    seed: number; riseResponse?: number; differential?: boolean;
+  },
+): CaptureItem {
+  const vPerDiv = differential ? 2 : 1;
+  const rand = mulberry32(seed);
+  const ch1 = new Uint8Array(bits.length);
+  const ch2 = differential ? new Uint8Array(bits.length) : null;
+  let level = bits[0] ?? 0;
+  let commonNoise = 0;
+  for (let i = 0; i < bits.length; i++) {
+    const target = bits[i]!;
+    level += (target - level) * (target ? riseResponse : 0.8);
+    if (ch2) {
+      // Common-mode pickup moves both conductors together, with independent noise on each probe.
+      commonNoise = 0.85 * commonNoise + 0.04 * gaussian(rand);
+      const swing = 2.2 * (level - 0.5);
+      ch1[i] = voltsToScreenByte(2.5 + swing + commonNoise + 0.035 * gaussian(rand), vPerDiv);
+      ch2[i] = voltsToScreenByte(2.5 - swing + commonNoise + 0.035 * gaussian(rand), vPerDiv);
+    } else {
+      ch1[i] = voltsToScreenByte(3.3 * level + 0.05 * gaussian(rand), vPerDiv);
+    }
+  }
+  const channelScale = {
+    vdivV: vPerDiv, coupling: "DC", probe: "×1", probeMode: 0,
+    vOffsetV: 0, zeroVoltPixels: 0, measurements: null,
+  };
+  return {
+    id: makeId("demo_serial"), title: `Demo: ${name}`, kind: "fpga-dump",
+    createdAt: new Date().toISOString(), deviceModel: "zeebench Demo", rawBytes: ch1.slice(),
+    ch1: { kind: "raw", samples: ch1 }, ch2: ch2 ? { kind: "raw", samples: ch2 } : null,
+    visibleRange: null, lcd: null,
+    scopeState: {
+      timebaseLabel, timebaseNsPerDiv: (bits.length - 1) * 1e9 / (sampleRateHz * HORIZONTAL_DIVS),
+      sampleRateHz, bufferDepth: bits.length,
+      triggerSource: "CH1", triggerMode: "Normal", triggerEdge: "Fall",
+      triggerLevelV: differential ? 2.5 : 1.65, triggerDelayS: 0,
+      ch1: channelScale, ch2: differential ? { ...channelScale } : null,
+      cursorsXEnable: false, cursorsYEnable: false,
+      cursorX1Frac: 0.25, cursorX2Frac: 0.75, cursorY1Frac: 0.25, cursorY2Frac: 0.75, activeChannel: 0,
+    },
+  };
+}
+
+export function createOneWireDemoCapture(): CaptureItem {
+  const samplesPerUs = 2;
+  const bits = new Uint8Array(24_000 * samplesPerUs + 1).fill(1);
+  let timeUs = 1_500;
+  const pullLow = (durationUs: number, recoveryUs: number) => {
+    bits.fill(0, timeUs * samplesPerUs, (timeUs + durationUs) * samplesPerUs);
+    timeUs += durationUs + recoveryUs;
+  };
+  const reset = () => {
+    pullLow(500, 30);
+    pullLow(120, 350);
+  };
+  const send = (bytes: number[], zeroUs: number) => {
+    for (const byte of bytes) {
+      for (let bit = 0; bit < 8; bit++) {
+        const lowUs = (byte >>> bit) & 1 ? 6 : zeroUs;
+        pullLow(lowUs, 70 - lowUs);
+      }
+    }
+  };
+
+  reset();
+  send([0x33], 60); // Read ROM
+  send([0x28, 0x4c, 0x3a, 0x97, 0x05, 0, 0, 0x7d], 45);
+  timeUs += 1_500;
+  reset();
+  send([0xcc, 0xbe], 60); // Skip ROM, Read Scratchpad
+  send([0x50, 0x05, 0x4b, 0x46, 0x7f, 0xff, 0x0c, 0x10, 0x1c], 45); // DS18B20 power-on scratchpad
+
+  // The open-drain bus rises more slowly through its pull-up than it falls.
+  return serialDemoCapture("1-Wire DS18B20", bits, samplesPerUs * 1e6, "2ms", {
+    seed: 1820, riseResponse: 0.38,
+  });
+}
+
+export function createAddressableLedDemoCapture(): CaptureItem {
+  const sampleRateHz = 20_000_000;
+  const bits = new Uint8Array(24_001); // 1.2 ms across the grid
+  let position = 3_000; // 150 µs idle before the first update
+  const rgb = [0xff0000, 0xff8000, 0xffff00, 0x00ff00, 0x00ffff, 0x0000ff, 0x8000ff, 0xff00ff];
+  const send = (pixels: number[]) => {
+    for (const pixel of pixels) {
+      const grb = ((pixel & 0x00ff00) << 8) | ((pixel & 0xff0000) >>> 8) | (pixel & 0xff);
+      for (let bit = 23; bit >= 0; bit--) {
+        bits.fill(1, position, position + (((grb >>> bit) & 1) ? 16 : 6));
+        position += 25; // 1.25 µs per bit
+      }
+    }
+  };
+  send(rgb);
+  position += 6_000; // 300 µs reset gap
+  send([...rgb.slice(1), rgb[0]!]);
+  return serialDemoCapture("WS2812 / SK6812 GRB pixels", bits, sampleRateHz, "100µs", { seed: 2812 });
+}
+
+export function createModbusDemoCapture(): CaptureItem {
+  const samplesPerBit = 25;
+  const sampleRateHz = 19_200 * samplesPerBit;
+  const bits = new Uint8Array(11_521).fill(1); // 24 ms across the grid
+  const idleGap = 1_100; // Over 3.5 character times at 19200 baud, 8E1
+  let position = idleGap;
+  const send = (frame: number[]) => {
+    for (const byte of frame) {
+      bits.fill(0, position, position + samplesPerBit);
+      position += samplesPerBit;
+      let parity = 0;
+      for (let bit = 0; bit < 8; bit++) {
+        const level = (byte >>> bit) & 1;
+        bits.fill(level, position, position + samplesPerBit);
+        position += samplesPerBit;
+        parity ^= level;
+      }
+      bits.fill(parity, position, position + samplesPerBit);
+      position += 2 * samplesPerBit; // Even parity bit and one idle-high stop bit
+    }
+    position += idleGap;
+  };
+  send([0x01, 0x03, 0, 0, 0, 1, 0x84, 0x0a]); // Read one holding register at address 0
+  send([0x01, 0x03, 2, 0, 42, 0x39, 0x9b]);
+  send([0x01, 0x03, 2, 0, 42, 0x39, 0x9a]); // Deliberate CRC error
+  return serialDemoCapture("Modbus RTU over RS-485", bits, sampleRateHz, "2ms", {
+    seed: 485, differential: true,
+  });
 }
 
 /**

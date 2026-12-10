@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   FFT_DB_PER_DIV_OPTIONS,
   FFT_IMPEDANCE_OPTIONS,
@@ -37,13 +37,20 @@ import {
   type MathScaleMode,
 } from "../dsp/math.ts";
 import {
+  DEFAULT_PROTOCOL_CONFIG,
+  LED_COLOR_ORDERS,
+  MODBUS_BAUD_PRESETS,
+  MODBUS_FRAMINGS,
+  PROTOCOL_LABELS,
   UART_STANDARD_BAUDS,
   formatDecodedForCopy,
   type DecodeChannel,
   type DecodedCopyFormat,
+  type DecodedItem,
+  type LedColorOrder,
+  type ModbusFraming,
   type ProtocolDecodeConfig,
   type ProtocolDecodeResult,
-  type ProtocolKind,
   type SpiBitOrder,
   type SpiMode,
   type UartParity,
@@ -79,6 +86,7 @@ import {
 import { unitYToVolts } from "../plot/decimate.ts";
 import { resolveMathTraceColor, type CursorState } from "../plot/scope-canvas.ts";
 import { DualRangeSlider } from "./DualRangeSlider.tsx";
+import { ProtocolSelector } from "./ProtocolSelector.tsx";
 
 export interface MeasurementPanelProps {
   capture: CaptureItem | null;
@@ -112,6 +120,82 @@ export interface MeasurementPanelProps {
   onProtocolConfigChange: (next: ProtocolDecodeConfig) => void;
   onFocusTimeRange: (startUnitX: number, endUnitX: number) => void;
   onCursorsChange: (next: CursorState) => void;
+}
+
+function ModbusBaudControl({ baud, auto, detectedBaud, onChange }: {
+  baud: number;
+  auto: boolean;
+  detectedBaud: number | null;
+  onChange: (baud: number, auto: boolean) => void;
+}) {
+  const [custom, setCustom] = useState(false);
+  const customId = useId();
+  const showCustom = !auto && (custom || !MODBUS_BAUD_PRESETS.includes(baud));
+  return (
+    <>
+      <span>Baud</span>
+      <select
+        aria-label="Modbus baud rate"
+        value={auto ? "auto" : showCustom ? "custom" : String(baud)}
+        onChange={(event) => {
+          const value = event.currentTarget.value;
+          setCustom(value === "custom");
+          onChange(value === "auto" || value === "custom" ? baud : Number(value), value === "auto");
+        }}
+      >
+        <option value="auto">Auto{auto && detectedBaud ? ` (${detectedBaud.toLocaleString()})` : ""}</option>
+        {MODBUS_BAUD_PRESETS.map((rate) => (
+          <option key={rate} value={rate}>{rate.toLocaleString()}</option>
+        ))}
+        <option value="custom">Custom</option>
+      </select>
+      {showCustom && (
+        <>
+          <label htmlFor={customId}>Custom</label>
+          <input
+            key={baud}
+            id={customId}
+            type="number"
+            step="any"
+            aria-label="Custom Modbus baud rate"
+            defaultValue={baud}
+            onBlur={(event) => {
+              const input = event.currentTarget;
+              const rate = input.valueAsNumber;
+              if (Number.isFinite(rate) && rate > 0) {
+                if (rate !== baud) onChange(rate, false);
+              } else {
+                input.value = String(baud);
+              }
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") event.currentTarget.blur();
+            }}
+          />
+        </>
+      )}
+    </>
+  );
+}
+
+function ModbusPacketFields({ packet, direction }: {
+  packet: NonNullable<DecodedItem["modbus"]>;
+  direction: DecodedItem["direction"];
+}) {
+  const arrow = direction === "request" ? "→" : direction === "response" ? "←" : "↔";
+  return (
+    <span className="proto-row-value proto-modbus-fields">
+      <span className="proto-modbus-direction" title={packet.role ?? "Direction undetermined"}>{arrow}</span>
+      {packet.unit !== undefined && (
+        <span className="proto-modbus-unit" title={`Unit ${packet.unit}`}>U{packet.unit}</span>
+      )}
+      {packet.warning && <span className="proto-modbus-warning" title={packet.warning}>!</span>}
+      {packet.functionCode && (
+        <span className="proto-modbus-function" title={packet.functionName}>{packet.functionCode}</span>
+      )}
+      <span className="proto-val">{packet.summary}</span>
+    </span>
+  );
 }
 
 export function MeasurementPanel({
@@ -1101,7 +1185,7 @@ export function MeasurementPanel({
               <span className="ch2-dot">Protocol Decoder</span>
               {!protocolOpen && protocolConfig.enabled && (
                 <span className="panel-collapsed-badge">
-                  {protocolConfig.protocol.toUpperCase()}
+                  {PROTOCOL_LABELS[protocolConfig.protocol]}
                   {protocolResult ? ` · ${protocolResult.items.length}` : ""}
                 </span>
               )}
@@ -1123,23 +1207,10 @@ export function MeasurementPanel({
           {protocolOpen && (
           <>
           <div className="math-grid">
-            <span>Proto</span>
-            <select
-              aria-label="Protocol type"
-              value={protocolConfig.protocol}
-              onChange={(e) =>
-                onProtocolConfigChange({
-                  ...protocolConfig,
-                  enabled: true,
-                  protocol: e.target.value as ProtocolKind,
-                })
-              }
-            >
-              <option value="uart">UART (Serial)</option>
-              <option value="i2c">I²C (SCL / SDA)</option>
-              <option value="spi">SPI (CLK / DATA)</option>
-              <option value="pwm">PWM (Duty / Freq)</option>
-            </select>
+            <ProtocolSelector
+              protocol={protocolConfig.protocol}
+              onChange={(protocol) => onProtocolConfigChange({ ...protocolConfig, enabled: true, protocol })}
+            />
 
             <span>Source</span>
             {protocolConfig.protocol === "i2c" || protocolConfig.protocol === "spi" ? (
@@ -1199,7 +1270,11 @@ export function MeasurementPanel({
                         className="ch-swatch"
                         style={{ background: ch === "ch1" ? "var(--ch1)" : "var(--ch2)" }}
                       />
-                      <span>{ch.toUpperCase()}</span>
+                      <span>
+                        {protocolConfig.protocol === "modbus" && protocolConfig.modbusDifferential
+                          ? (ch === "ch1" ? "CH1 − CH2" : "CH2 − CH1")
+                          : ch.toUpperCase()}
+                      </span>
                     </button>
                   );
                 })}
@@ -1273,6 +1348,83 @@ export function MeasurementPanel({
               </>
             )}
 
+            {protocolConfig.protocol === "onewire" && (
+              <>
+                <span>Device</span>
+                <select
+                  aria-label="1-Wire device profile"
+                  value={protocolConfig.oneWireDs18b20 ? "ds18b20" : "generic"}
+                  onChange={(e) => onProtocolConfigChange({
+                    ...protocolConfig, oneWireDs18b20: e.target.value === "ds18b20",
+                  })}
+                >
+                  <option value="generic">Generic</option>
+                  <option value="ds18b20">DS18B20</option>
+                </select>
+              </>
+            )}
+
+            {protocolConfig.protocol === "ws2812" && (
+              <>
+                <span>Color</span>
+                <select
+                  aria-label="LED byte order"
+                  value={protocolConfig.ledColorOrder ?? DEFAULT_PROTOCOL_CONFIG.ledColorOrder}
+                  onChange={(e) => onProtocolConfigChange({
+                    ...protocolConfig, ledColorOrder: e.target.value as LedColorOrder,
+                  })}
+                >
+                  {LED_COLOR_ORDERS.map((order) => <option key={order}>{order}</option>)}
+                </select>
+              </>
+            )}
+
+            {protocolConfig.protocol === "modbus" && (
+              <>
+                <span>Input</span>
+                <select
+                  aria-label="Modbus input"
+                  value={protocolConfig.modbusDifferential ? "differential" : "logic"}
+                  onChange={(e) => onProtocolConfigChange({
+                    ...protocolConfig, modbusDifferential: e.target.value === "differential",
+                  })}
+                >
+                  <option value="logic">Logic (UART / RXD)</option>
+                  <option value="differential">RS-485 pair</option>
+                </select>
+                <ModbusBaudControl
+                  baud={protocolConfig.modbusBaud ?? DEFAULT_PROTOCOL_CONFIG.modbusBaud}
+                  auto={protocolConfig.modbusAutoBaud === true}
+                  detectedBaud={protocolResult?.detectedBaud ?? null}
+                  onChange={(modbusBaud, modbusAutoBaud) => onProtocolConfigChange({
+                    ...protocolConfig, modbusBaud, modbusAutoBaud,
+                  })}
+                />
+                <span>Frame</span>
+                <div className="math-inline">
+                  <select
+                    aria-label="Modbus framing"
+                    value={protocolConfig.modbusFraming ?? DEFAULT_PROTOCOL_CONFIG.modbusFraming}
+                    onChange={(e) => onProtocolConfigChange({
+                      ...protocolConfig, modbusFraming: e.target.value as ModbusFraming,
+                    })}
+                  >
+                    {MODBUS_FRAMINGS.map((frame) => <option key={frame}>{frame}</option>)}
+                  </select>
+                  <select
+                    aria-label="Modbus idle polarity"
+                    value={protocolConfig.modbusIdleHigh !== false ? "high" : "low"}
+                    onChange={(e) => onProtocolConfigChange({
+                      ...protocolConfig, modbusIdleHigh: e.target.value === "high",
+                    })}
+                  >
+                    <option value="high">Idle High</option>
+                    <option value="low">Inverted</option>
+                  </select>
+                </div>
+              </>
+            )}
+
             {protocolConfig.protocol === "spi" && (
               <>
                 <span>SPI</span>
@@ -1323,6 +1475,7 @@ export function MeasurementPanel({
                         autoThreshold: false,
                         thresholdCh1V: protocolResult.thresholdCh1V ?? protocolConfig.thresholdCh1V,
                         thresholdCh2V: protocolResult.thresholdCh2V ?? protocolConfig.thresholdCh2V,
+                        modbusThresholdV: protocolResult.thresholdDifferentialV ?? protocolConfig.modbusThresholdV,
                       });
                     } else {
                       onProtocolConfigChange({ ...protocolConfig, autoThreshold });
@@ -1333,6 +1486,8 @@ export function MeasurementPanel({
               </label>
               {protocolConfig.autoThreshold ? (
                 <span className="status-mono">
+                  {protocolResult?.thresholdDifferentialV !== undefined
+                    ? `Δ:${formatVolts(protocolResult.thresholdDifferentialV)}` : ""}
                   {protocolResult?.thresholdCh1V !== null && protocolResult?.thresholdCh1V !== undefined
                     ? `1:${formatVolts(protocolResult.thresholdCh1V)}`
                     : ""}
@@ -1345,6 +1500,17 @@ export function MeasurementPanel({
                     ? `2:${formatVolts(protocolResult.thresholdCh2V)}`
                     : ""}
                 </span>
+              ) : protocolConfig.protocol === "modbus" && protocolConfig.modbusDifferential ? (
+                <input
+                  type="number"
+                  step="any"
+                  aria-label="Differential threshold voltage"
+                  value={Number((protocolConfig.modbusThresholdV ?? DEFAULT_PROTOCOL_CONFIG.modbusThresholdV).toPrecision(3))}
+                  onChange={(e) => {
+                    const modbusThresholdV = e.target.valueAsNumber;
+                    if (Number.isFinite(modbusThresholdV)) onProtocolConfigChange({ ...protocolConfig, modbusThresholdV });
+                  }}
+                />
               ) : (
                 <>
                   <input
@@ -1428,7 +1594,7 @@ export function MeasurementPanel({
                     >
                       {copiedTag === "values" ? "Copied ✓" : "Copy Values"}
                     </button>
-                    {protocolResult.protocol !== "pwm" && (
+                    {protocolResult.items.some((item) => item.bytes?.length || (item.value !== undefined && item.kind !== "pwm")) && (
                       <button
                         type="button"
                         title="Copy decoded bytes as space-separated hex"
@@ -1458,15 +1624,27 @@ export function MeasurementPanel({
 
                   <div className="proto-list" role="list" aria-label="Decoded packets">
                     {protocolResult.items.slice(0, 120).map((item) => (
-                      <div key={item.index} className={`proto-row-wrap kind-${item.kind}`}>
+                      <div key={item.index} className={`proto-row-wrap kind-${item.kind}`} data-direction={item.direction}>
                         <button
                           type="button"
-                          className="proto-row-main"
-                          title="Click to zoom viewport onto this packet"
+                          className={`proto-row-main${item.modbus ? " proto-row-modbus" : ""}`}
+                          aria-label={item.modbus ? `${formatTime(item.startTimeS)} · ${item.detail}` : undefined}
+                          title={item.modbus ? item.detail : "Click to zoom viewport onto this packet"}
                           onClick={() => onFocusTimeRange(item.startUnitX, item.endUnitX)}
                         >
                           <span className="proto-time">{formatTime(item.startTimeS)}</span>
-                          <span className="proto-val">{item.detail}</span>
+                          {item.modbus ? <ModbusPacketFields packet={item.modbus} direction={item.direction} /> : (
+                            <span className="proto-row-value">
+                              {item.swatch && (
+                                <span
+                                  aria-hidden="true"
+                                  className="proto-color-swatch"
+                                  style={{ backgroundColor: item.swatch }}
+                                />
+                              )}
+                              <span className="proto-val" title={item.detail}>{item.detail}</span>
+                            </span>
+                          )}
                         </button>
                         <button
                           type="button"

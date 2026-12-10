@@ -1,5 +1,5 @@
 /**
- * Software Protocol Decoders (UART, I²C, SPI, PWM) for zeebench.
+ * Software protocol decoders for zeebench.
  *
  * Works on both full-resolution 60k FPGA / ASCII raw captures AND 300-column
  * 2048-byte Gallery envelope captures by thresholding calibrated physical
@@ -13,8 +13,18 @@ import {
   type WaveformChannel,
 } from "../model/capture.ts";
 import { HORIZONTAL_DIVS, SCREEN_CENTER_ADC, formatDuty, formatFreq } from "../parsers/units.ts";
+import { decodeAddressableLeds, decodeModbusRtu, decodeOneWire } from "./serial-bus-decode.ts";
 
-export type ProtocolKind = "uart" | "i2c" | "spi" | "pwm";
+export const PROTOCOL_LABELS = {
+  uart: "UART", i2c: "I²C", spi: "SPI", pwm: "PWM",
+  onewire: "1-Wire", ws2812: "WS2812 / SK6812", modbus: "Modbus RTU",
+} as const;
+export type ProtocolKind = keyof typeof PROTOCOL_LABELS;
+export const LED_COLOR_ORDERS = ["GRB", "RGB", "BRG", "GRBW", "RGBW"] as const;
+export type LedColorOrder = typeof LED_COLOR_ORDERS[number];
+export const MODBUS_FRAMINGS = ["8E1", "8O1", "8N2", "8N1"] as const;
+export const MODBUS_BAUD_PRESETS: readonly number[] = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200];
+export type ModbusFraming = typeof MODBUS_FRAMINGS[number];
 export type DecodeChannel = "ch1" | "ch2";
 export type UartParity = "none" | "even" | "odd";
 export type SpiMode = 0 | 1 | 2 | 3;
@@ -23,7 +33,7 @@ export type SpiBitOrder = "msb" | "lsb";
 export interface ProtocolDecodeConfig {
   enabled: boolean;
   protocol: ProtocolKind;
-  /** Primary channel for UART / PWM (or SCL / CLK for I²C / SPI). */
+  /** Source channel, clock channel, or minuend for differential Modbus. */
   channel: DecodeChannel;
   autoThreshold: boolean;
   thresholdCh1V: number;
@@ -38,6 +48,14 @@ export interface ProtocolDecodeConfig {
   // SPI options
   spiMode: SpiMode;
   spiBitOrder: SpiBitOrder;
+  oneWireDs18b20: boolean;
+  ledColorOrder: LedColorOrder;
+  modbusDifferential: boolean;
+  modbusThresholdV: number;
+  modbusAutoBaud: boolean;
+  modbusBaud: number;
+  modbusFraming: ModbusFraming;
+  modbusIdleHigh: boolean;
 }
 
 export const DEFAULT_PROTOCOL_CONFIG: ProtocolDecodeConfig = {
@@ -55,6 +73,14 @@ export const DEFAULT_PROTOCOL_CONFIG: ProtocolDecodeConfig = {
   uartIdleHigh: true,
   spiMode: 0,
   spiBitOrder: "msb",
+  oneWireDs18b20: false,
+  ledColorOrder: "GRB",
+  modbusDifferential: false,
+  modbusThresholdV: 0,
+  modbusAutoBaud: false,
+  modbusBaud: 19200,
+  modbusFraming: "8E1",
+  modbusIdleHigh: true,
 };
 
 export const UART_STANDARD_BAUDS: readonly number[] = [
@@ -72,9 +98,21 @@ export interface DecodedItem {
   startTimeS: number;
   endTimeS: number;
   label: string;
+  intermediateLabels?: readonly string[];
   shortLabel: string;
+  direction?: "request" | "response";
   detail: string;
   value?: number;
+  bytes?: readonly number[];
+  swatch?: string;
+  modbus?: {
+    unit?: number;
+    role?: string;
+    functionCode?: string;
+    functionName: string;
+    summary: string;
+    warning?: string;
+  };
 }
 
 export interface ProtocolDecodeResult {
@@ -86,7 +124,8 @@ export interface ProtocolDecodeResult {
   /** Effective thresholds used for display on the plot. */
   thresholdCh1V: number | null;
   thresholdCh2V: number | null;
-  /** Detected or configured baud rate (UART only). */
+  thresholdDifferentialV?: number;
+  /** Detected or configured serial baud rate. */
   detectedBaud: number | null;
   /** True when decoded from a 300-px Gallery envelope capture. */
   fromEnvelope: boolean;
@@ -99,10 +138,7 @@ export function normalizeProtocolConfig(
 ): ProtocolDecodeConfig {
   if (!raw) return { ...DEFAULT_PROTOCOL_CONFIG };
   const protocol: ProtocolKind =
-    raw.protocol === "uart" ||
-    raw.protocol === "i2c" ||
-    raw.protocol === "spi" ||
-    raw.protocol === "pwm"
+    raw.protocol && Object.hasOwn(PROTOCOL_LABELS, raw.protocol)
       ? raw.protocol
       : DEFAULT_PROTOCOL_CONFIG.protocol;
   const channel: DecodeChannel = raw.channel === "ch2" ? "ch2" : "ch1";
@@ -143,6 +179,18 @@ export function normalizeProtocolConfig(
         : DEFAULT_PROTOCOL_CONFIG.uartIdleHigh,
     spiMode,
     spiBitOrder: raw.spiBitOrder === "lsb" ? "lsb" : "msb",
+    oneWireDs18b20: raw.oneWireDs18b20 === true,
+    ledColorOrder: raw.ledColorOrder && LED_COLOR_ORDERS.includes(raw.ledColorOrder)
+      ? raw.ledColorOrder : DEFAULT_PROTOCOL_CONFIG.ledColorOrder,
+    modbusDifferential: raw.modbusDifferential === true,
+    modbusThresholdV: typeof raw.modbusThresholdV === "number" && Number.isFinite(raw.modbusThresholdV)
+      ? raw.modbusThresholdV : DEFAULT_PROTOCOL_CONFIG.modbusThresholdV,
+    modbusAutoBaud: raw.modbusAutoBaud === true,
+    modbusBaud: typeof raw.modbusBaud === "number" && Number.isFinite(raw.modbusBaud) && raw.modbusBaud > 0
+      ? raw.modbusBaud : DEFAULT_PROTOCOL_CONFIG.modbusBaud,
+    modbusFraming: raw.modbusFraming && MODBUS_FRAMINGS.includes(raw.modbusFraming)
+      ? raw.modbusFraming : DEFAULT_PROTOCOL_CONFIG.modbusFraming,
+    modbusIdleHigh: raw.modbusIdleHigh !== false,
   };
 }
 
@@ -232,7 +280,7 @@ export function thresholdToDigital(
   return { bits, thresholdV, isFlat: false };
 }
 
-function estimateUartBaud(bits: Uint8Array, dtS: number): number | null {
+function estimateUartBaud(bits: Uint8Array, dtS: number, snapToStandard = true): number | null {
   if (bits.length < 4 || dtS <= 0) return null;
   const widths: number[] = [];
   let runStart = 0;
@@ -256,6 +304,7 @@ function estimateUartBaud(bits: Uint8Array, dtS: number): number | null {
   if (bitTime <= 0) return null;
 
   const rawBaud = 1 / bitTime;
+  if (!snapToStandard) return Math.round(rawBaud);
   // Snap to standard baud rate if within 12%
   let bestStd: number | null = null;
   let bestErr = 0.12;
@@ -302,6 +351,8 @@ export function decodeUart(
   const startLevel = idleLevel === 1 ? 0 : 1;
   const hasParity = config.uartParity !== "none" ? 1 : 0;
   const frameBits = 1 + config.uartDataBits + hasParity + config.uartStopBits;
+  const stopCenter = 1 + config.uartDataBits + hasParity + 0.5;
+  const lastStopCenter = config.protocol === "modbus" ? frameBits - 0.5 : stopCenter;
   const denom = Math.max(1, n - 1);
 
   const items: DecodedItem[] = [];
@@ -318,7 +369,7 @@ export function decodeUart(
     if (bits[i - 1] === idleLevel && bits[i] === startLevel) {
       const startPos = i - 0.5;
       const frameEndPos = startPos + frameBits * bitSamples;
-      if (startPos + (1 + config.uartDataBits + hasParity + 0.5) * bitSamples >= n) {
+      if (startPos + lastStopCenter * bitSamples >= n) {
         break;
       }
 
@@ -343,8 +394,8 @@ export function decodeUart(
         parityOk = checkParity(val, config.uartDataBits, pBit, config.uartParity);
       }
 
-      const stopRaw = sampleAt(startPos + (1.5 + config.uartDataBits + hasParity) * bitSamples);
-      const stopOk = stopRaw === idleLevel;
+      const stopOk = sampleAt(startPos + stopCenter * bitSamples) === idleLevel &&
+        sampleAt(startPos + lastStopCenter * bitSamples) === idleLevel;
       const ok = parityOk && stopOk;
 
       const hx = hex2(val);
@@ -373,8 +424,8 @@ export function decodeUart(
       else if (val === 0x0a || val === 0x0d) asciiChars.push(" ");
       else asciiChars.push("·");
 
-      // Advance to middle of first stop bit so back-to-back bytes resync cleanly
-      const nextScan = Math.floor(startPos + (1 + config.uartDataBits + hasParity + 0.5) * bitSamples);
+      // Advance to the stop bit so back-to-back bytes resync cleanly.
+      const nextScan = Math.floor(startPos + lastStopCenter * bitSamples);
       i = Math.max(i + 1, nextScan);
       continue;
     }
@@ -699,6 +750,42 @@ export function decodePwm(
   };
 }
 
+function decodeModbusCapture(bits: Uint8Array, dtS: number, config: ProtocolDecodeConfig) {
+  const framing = config.modbusFraming;
+  const characterBits = framing === "8N1" ? 10 : 11;
+  const uartConfig: ProtocolDecodeConfig = {
+    ...config, uartAutoBaud: false, uartDataBits: 8,
+    uartParity: framing === "8E1" ? "even" : framing === "8O1" ? "odd" : "none",
+    uartStopBits: framing === "8N2" ? 2 : 1, uartIdleHigh: config.modbusIdleHigh,
+  };
+  const decodeAtBaud = (baud: number) => {
+    const uart = decodeUart(bits, dtS, { ...uartConfig, uartBaud: baud });
+    return decodeModbusRtu(uart.items, bits.length, dtS, baud, characterBits);
+  };
+  if (!config.modbusAutoBaud) {
+    return { ...decodeAtBaud(config.modbusBaud), detectedBaud: config.modbusBaud };
+  }
+
+  const estimatedBaud = estimateUartBaud(bits, dtS, false);
+  if (estimatedBaud !== null) {
+    // Prefer a nominal rate when the measured bit period and CRC support it.
+    const candidates = Array.from(new Set([...MODBUS_BAUD_PRESETS, config.modbusBaud]))
+      .sort((a, b) => Math.abs(a - estimatedBaud) - Math.abs(b - estimatedBaud));
+    if (!candidates.includes(estimatedBaud)) candidates.push(estimatedBaud);
+    for (const baud of candidates) {
+      if (baud * dtS > 0.25) continue;
+      const decoded = decodeAtBaud(baud);
+      if (decoded.items.some((item) => item.kind === "data")) return { ...decoded, detectedBaud: baud };
+    }
+  }
+  return {
+    items: [],
+    summary: "Modbus baud rate undetected",
+    detectedBaud: null,
+    warning: "Auto needs a complete frame with a valid CRC. Check the framing and capture timebase, or select the baud rate manually.",
+  };
+}
+
 /**
  * Run the configured protocol decoder on `capture` (supports both raw FPGA/ASCII
  * captures and 300-column 2048-byte Gallery envelope captures).
@@ -716,19 +803,28 @@ export function decodeCaptureProtocol(
   const fromEnvelope = capture.ch1?.kind === "envelope" || capture.ch2?.kind === "envelope";
   const totalTimeS = (scale.tPerDivMs / 1000) * HORIZONTAL_DIVS;
 
-  if (config.protocol === "uart" || config.protocol === "pwm") {
+  if (config.protocol !== "i2c" && config.protocol !== "spi") {
     const ch = config.channel === "ch2" ? capture.ch2 : capture.ch1;
-    if (!ch) {
+    const differential = config.protocol === "modbus" && config.modbusDifferential;
+    const other = config.channel === "ch2" ? capture.ch1 : capture.ch2;
+    const fromEnvelope = ch?.kind === "envelope";
+    const differentialUnavailable = differential && (
+      ch?.kind !== "raw" || other?.kind !== "raw" || ch.samples.length !== other.samples.length
+    );
+    if (!ch || differentialUnavailable) {
+      const warning = differentialUnavailable
+        ? "Differential Modbus requires aligned raw samples from CH1 and CH2."
+        : `${config.channel.toUpperCase()} is not present in this capture.`;
       return {
         protocol: config.protocol,
         items: [],
-        summary: `${config.channel.toUpperCase()} unavailable`,
+        summary: differentialUnavailable ? "Requires raw CH1 & CH2" : `${config.channel.toUpperCase()} unavailable`,
         textPreview: null,
         thresholdCh1V: null,
         thresholdCh2V: null,
         detectedBaud: null,
         fromEnvelope,
-        warning: `${config.channel.toUpperCase()} is not present in this capture.`,
+        warning,
       };
     }
 
@@ -736,11 +832,21 @@ export function decodeCaptureProtocol(
     const vOff = config.channel === "ch2" ? scale.vOffCh2 : scale.vOffCh1;
     const manualThr = config.channel === "ch2" ? config.thresholdCh2V : config.thresholdCh1V;
     const volts = extractChannelVolts(capture, ch, vDiv, vOff, useVisibleSlice);
-    const dtS = volts.length > 1 ? totalTimeS / (volts.length - 1) : 0;
-    const dig = thresholdToDigital(volts, config.autoThreshold, manualThr);
+    if (differential && other) {
+      const otherVDiv = config.channel === "ch2" ? scale.vPerDivCh1 : scale.vPerDivCh2;
+      const otherVOff = config.channel === "ch2" ? scale.vOffCh1 : scale.vOffCh2;
+      const reference = extractChannelVolts(capture, other, otherVDiv, otherVOff, useVisibleSlice);
+      for (let i = 0; i < volts.length; i++) volts[i] = volts[i]! - reference[i]!;
+    }
+    const isNewDecoder = config.protocol !== "uart" && config.protocol !== "pwm";
+    const sampleRate = isNewDecoder && !fromEnvelope ? capture.scopeState?.sampleRateHz : undefined;
+    const dtS = sampleRate && sampleRate > 0 ? 1 / sampleRate :
+      volts.length > 1 ? totalTimeS / (volts.length - 1) : 0;
+    const dig = thresholdToDigital(volts, config.autoThreshold, differential ? config.modbusThresholdV : manualThr);
 
-    const thr1 = config.channel === "ch1" ? dig.thresholdV : null;
-    const thr2 = config.channel === "ch2" ? dig.thresholdV : null;
+    const thr1 = !differential && config.channel === "ch1" ? dig.thresholdV : null;
+    const thr2 = !differential && config.channel === "ch2" ? dig.thresholdV : null;
+    const thresholdDifferentialV = differential ? dig.thresholdV : undefined;
 
     if (dig.isFlat) {
       return {
@@ -750,9 +856,29 @@ export function decodeCaptureProtocol(
         textPreview: null,
         thresholdCh1V: thr1,
         thresholdCh2V: thr2,
+        thresholdDifferentialV,
         detectedBaud: null,
         fromEnvelope,
         warning: "Signal is flat or below threshold hysteresis.",
+      };
+    }
+
+    if (isNewDecoder) {
+      let decoded;
+      let detectedBaud: number | null = null;
+      if (config.protocol === "onewire") {
+        decoded = decodeOneWire(dig.bits, dtS, config.oneWireDs18b20);
+      } else if (config.protocol === "ws2812") {
+        decoded = decodeAddressableLeds(dig.bits, dtS, config.ledColorOrder);
+      } else {
+        const modbus = decodeModbusCapture(dig.bits, dtS, config);
+        detectedBaud = modbus.detectedBaud;
+        decoded = modbus;
+      }
+      return {
+        ...decoded, protocol: config.protocol, textPreview: null,
+        thresholdCh1V: thr1, thresholdCh2V: thr2, thresholdDifferentialV, detectedBaud,
+        fromEnvelope, warning: decoded.warning ?? null,
       };
     }
 
@@ -804,7 +930,7 @@ export function decodeCaptureProtocol(
       thresholdCh2V: null,
       detectedBaud: null,
       fromEnvelope,
-      warning: `${config.protocol.toUpperCase()} requires both CH1 (clock) and CH2 (data).`,
+      warning: `${PROTOCOL_LABELS[config.protocol]} requires both CH1 and CH2.`,
     };
   }
 
@@ -874,8 +1000,8 @@ export function formatDecodedForCopy(
 
   if (format === "hex") {
     const bytes = result.items
-      .filter((it) => typeof it.value === "number" && it.kind !== "pwm")
-      .map((it) => hex2(it.value!));
+      .flatMap((it) => it.bytes ?? (typeof it.value === "number" && it.kind !== "pwm" ? [it.value] : []))
+      .map(hex2);
     return bytes.join(" ");
   }
 

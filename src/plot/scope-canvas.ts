@@ -967,6 +967,8 @@ function drawProtocolOverlay(
   const laneTop = rect.top + Math.round(22 * fontScale);
   const laneH = Math.round(20 * fontScale);
   const laneMidY = laneTop + laneH / 2;
+  const swatchSize = Math.round(10 * fontScale);
+  const swatchGap = Math.round(4 * fontScale);
 
   ctx.save();
   ctx.font = monoFont(10.5, fontScale, 600);
@@ -989,20 +991,22 @@ function drawProtocolOverlay(
     const clampedX0 = Math.max(rect.left - 8, x0);
     const clampedX1 = Math.min(rect.right + 8, Math.max(clampedX0 + 2, x1));
     const w = clampedX1 - clampedX0;
-    const style = protocolBubbleStyle(item.kind, theme);
+    const style = protocolBubbleStyle(item.kind === "data" && item.direction === "request" ? "addr" : item.kind, theme);
+    const tip = item.direction ? Math.min(7 * fontScale, w * 0.28) : Math.min(4.5, w * 0.22);
+    const leftTip = item.direction === "request" ? 0 : tip;
+    const rightTip = item.direction === "response" ? 0 : tip;
 
     ctx.fillStyle = style.fill;
     ctx.strokeStyle = style.stroke;
     ctx.lineWidth = 1.1;
 
     if (w >= 12) {
-      const tip = Math.min(4.5, w * 0.22);
       ctx.beginPath();
-      ctx.moveTo(clampedX0 + tip, laneTop);
-      ctx.lineTo(clampedX1 - tip, laneTop);
+      ctx.moveTo(clampedX0 + leftTip, laneTop);
+      ctx.lineTo(clampedX1 - rightTip, laneTop);
       ctx.lineTo(clampedX1, laneMidY);
-      ctx.lineTo(clampedX1 - tip, laneTop + laneH);
-      ctx.lineTo(clampedX0 + tip, laneTop + laneH);
+      ctx.lineTo(clampedX1 - rightTip, laneTop + laneH);
+      ctx.lineTo(clampedX0 + leftTip, laneTop + laneH);
       ctx.lineTo(clampedX0, laneMidY);
       ctx.closePath();
       ctx.fill();
@@ -1011,21 +1015,39 @@ function drawProtocolOverlay(
       ctx.fillRect(clampedX0, laneTop + 1, Math.max(1.5, w), laneH - 2);
     }
 
-    // Fit full label, else shortLabel, else skip text when zoomed way out
-    const visX0 = Math.max(rect.left, clampedX0);
-    const visX1 = Math.min(rect.right, clampedX1);
+    // Keep pixel colors visible even when the hex labels are too wide.
+    const visX0 = Math.max(rect.left, clampedX0 + (w >= 12 && item.direction ? leftTip : 0));
+    const visX1 = Math.min(rect.right, clampedX1 - (w >= 12 && item.direction ? rightTip : 0));
     const visW = visX1 - visX0;
-    if (visW >= 14) {
-      let text = "";
-      if (ctx.measureText(item.label).width + 10 <= visW) {
-        text = item.label;
-      } else if (ctx.measureText(item.shortLabel).width + 6 <= visW) {
-        text = item.shortLabel;
+    if (visW <= 0) continue;
+    const textSpace = visW - (item.swatch ? swatchSize + swatchGap : 0);
+    let text = "";
+    if (textSpace >= 14) {
+      if (ctx.measureText(item.label).width + 10 <= textSpace) text = item.label;
+      else text = item.intermediateLabels?.find((label) => ctx.measureText(label).width + 8 <= textSpace)
+        ?? (ctx.measureText(item.shortLabel).width + 6 <= textSpace ? item.shortLabel : "");
+    }
+
+    let textX = (visX0 + visX1) / 2;
+    if (item.swatch) {
+      const chipW = text ? swatchSize : Math.min(swatchSize * 1.5, visW >= 5 ? visW - 2 : Math.max(1, visW));
+      let chipX = text
+        ? textX - (ctx.measureText(text).width + chipW + swatchGap) / 2
+        : textX - chipW / 2;
+      if (chipW < 2) chipX = Math.floor(chipX);
+      const chipY = laneMidY - swatchSize / 2;
+      ctx.fillStyle = item.swatch;
+      ctx.fillRect(chipX, chipY, chipW, swatchSize);
+      if (chipW >= 4) {
+        ctx.strokeStyle = theme === "dark" ? "#a3adba" : "#596474";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(chipX, chipY, chipW, swatchSize);
       }
-      if (text) {
-        ctx.fillStyle = style.text;
-        ctx.fillText(text, (visX0 + visX1) / 2, laneMidY + 0.5);
-      }
+      textX += (chipW + swatchGap) / 2;
+    }
+    if (text) {
+      ctx.fillStyle = style.text;
+      ctx.fillText(text, textX, laneMidY + 0.5);
     }
   }
   ctx.restore();

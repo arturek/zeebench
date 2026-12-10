@@ -13,9 +13,10 @@ import {
   type ComputedMathTrace,
   type MathChannelConfig,
 } from "../dsp/math.ts";
-import type {
-  ProtocolDecodeConfig,
-  ProtocolDecodeResult,
+import {
+  PROTOCOL_LABELS,
+  type ProtocolDecodeConfig,
+  type ProtocolDecodeResult,
 } from "../dsp/protocol-decode.ts";
 import type { PlotMode, XyData } from "../dsp/xy.ts";
 import type { TransportMode } from "../transport/platform.ts";
@@ -1594,11 +1595,11 @@ export function ScopeViewport(props: ScopeViewportProps) {
               type="button"
               className={props.protocolConfig.enabled ? "primary" : ""}
               disabled={isLcd}
-              title={`Toggle Protocol Decoder (${props.protocolConfig.protocol.toUpperCase()}) — configure in right sidebar`}
+              title={`Toggle Protocol Decoder (${PROTOCOL_LABELS[props.protocolConfig.protocol]}) — configure in right sidebar`}
               onClick={() => props.onToggleProtocol(!props.protocolConfig.enabled)}
             >
               {props.protocolConfig.enabled
-                ? `Decode: ${props.protocolConfig.protocol.toUpperCase()}`
+                ? `Decode: ${PROTOCOL_LABELS[props.protocolConfig.protocol]}`
                 : "Decode"}
             </button>
           )}
