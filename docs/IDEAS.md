@@ -22,7 +22,7 @@ Ideas for future improvements, grouped by whether they work with **existing ZeeT
 ### 3. Hardware & Interop Conveniences
 - [x] **One-Click Bulk Gallery Import from Flash (`0x17 PERSIST`):** Read the screenshot index (`0x080BF000`) and occupied 2048 B slots (`0x080C0000`, up to 63 waveforms) directly over USB in ~1–2 s — and allow extracting them from offline `.zwflsh` backups — without manually scrolling through Gallery on the scope.
 - [ ] **Direct sigrok / PulseView (`.sr`) Export:** Package 60k captures as native `.sr` archives (ZIP + metadata + channel data) for one-click opening in PulseView.
-- [ ] **Keyboard Shortcuts:** Bench hotkeys (`Space` = capture/freeze, `L` = live waveform, `M` = DMM, `R` = reset zoom, `C` = toggle cursors).
+- [x] **Keyboard Shortcuts:** Configurable bench hotkeys (`Space` = capture/freeze, `L` = live waveform, `M` = DMM, `R` = reset zoom, `C` = toggle cursors, `?` = customize).
 
 ### 4. Multimeter (DMM) Enhancements
 - [x] **Software Relative (Δ / Tare) & Shunt/Power Calculator:** Zero out lead resistance/offset in software, or enter a known shunt/load resistance to show live `I = V/R` or `P = V²/R` alongside the meter reading.

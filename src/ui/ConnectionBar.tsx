@@ -1,4 +1,9 @@
 import {
+  getEffectiveBinding,
+  type KeyboardShortcutsConfig,
+  type ShortcutActionId,
+} from "../model/shortcuts.ts";
+import {
   DEVICE_VARIANT_LABELS,
   type DeviceVariant,
 } from "../parsers/screenshot.ts";
@@ -39,6 +44,7 @@ export interface ConnectionBarProps {
   dmmStreaming: boolean;
   showWinUsbHelp: boolean;
   showWindowsMhsNotice: boolean;
+  shortcutsConfig: KeyboardShortcutsConfig;
   onTransportModeChange: (mode: TransportMode) => void;
   onDismissWindowsMhsNotice: () => void;
   onTargetBaudChange: (baud: number) => void;
@@ -62,6 +68,7 @@ export interface ConnectionBarProps {
   onToggleDmm: () => void;
   onOpenTools: (tab: "arb" | "gallery" | "flash" | "firmware" | "demos") => void;
   onStartTour: () => void;
+  onOpenShortcuts: () => void;
   onToggleWinUsbHelp: () => void;
 }
 
@@ -103,6 +110,11 @@ export function ConnectionBar(props: ConnectionBarProps) {
   const transportAvailable = isWebSerial ? webSerialAvailable : webUsbAvailable;
   const transportName = isWebSerial ? "Web Serial" : "WebUSB";
   const canCmd = connected && !busy && pollMode === null && !dmmStreaming;
+  const withShortcut = (title: string, actionId: ShortcutActionId): string => {
+    if (!props.shortcutsConfig.enabled) return title;
+    const binding = getEffectiveBinding(props.shortcutsConfig, actionId);
+    return binding ? `${title} (${binding})` : title;
+  };
   const liveLabel =
     liveActiveSubmode === "envelope"
       ? "ENV"
@@ -256,6 +268,14 @@ export function ConnectionBar(props: ConnectionBarProps) {
             ? UI Tour
           </button>
 
+          <button
+            className="ghost"
+            onClick={props.onOpenShortcuts}
+            title={withShortcut("Configure keyboard shortcuts", "openShortcuts")}
+          >
+            Keys
+          </button>
+
           <button className="ghost" onClick={props.onToggleWinUsbHelp}>
             ? USB Setup
           </button>
@@ -273,7 +293,10 @@ export function ConnectionBar(props: ConnectionBarProps) {
           <button
             className="ghost theme-btn"
             onClick={props.onCycleTheme}
-            title={`Theme: ${props.themeMode} (click to switch Dark / Light / Auto)`}
+            title={withShortcut(
+              `Theme: ${props.themeMode} (click to switch Dark / Light / Auto)`,
+              "cycleTheme",
+            )}
             aria-label={`Theme: ${props.themeMode}`}
           >
             {props.themeMode === "dark" && (
@@ -315,10 +338,18 @@ export function ConnectionBar(props: ConnectionBarProps) {
       <div className="top-row">
         <div className="ctrl-group">
           <div className="ctrl-group" data-tour="capture-controls">
-            <button disabled={!canCmd} onClick={props.onCaptureLcd}>
+            <button
+              disabled={!canCmd}
+              onClick={props.onCaptureLcd}
+              title={withShortcut("Capture 320×240 LCD screenshot", "captureLcd")}
+            >
               LCD Screenshot
             </button>
-            <button disabled={!canCmd} onClick={props.onCaptureFpga}>
+            <button
+              disabled={!canCmd}
+              onClick={props.onCaptureFpga}
+              title={withShortcut("Capture 60k FPGA waveform", "captureOrFreeze")}
+            >
               FPGA Capture
             </button>
             <div className="sep" />
@@ -326,6 +357,7 @@ export function ConnectionBar(props: ConnectionBarProps) {
               className={pollMode === "lcd" ? "active" : ""}
               disabled={!connected || (busy && pollMode !== "lcd") || pollMode === "fpga"}
               onClick={() => props.onTogglePoll("lcd")}
+              title={withShortcut("Toggle continuous Live LCD streaming", "toggleLiveLcd")}
             >
               {pollMode === "lcd" ? "Stop Live LCD" : "Live LCD"}
             </button>
@@ -333,11 +365,12 @@ export function ConnectionBar(props: ConnectionBarProps) {
               className={pollMode === "fpga" ? "active" : ""}
               disabled={!connected || (busy && pollMode !== "fpga") || pollMode === "lcd"}
               onClick={() => props.onTogglePoll("fpga")}
-              title={
+              title={withShortcut(
                 supportsEnvelope && liveWaveformMode === "fast"
                   ? "Stream fast 300-column envelopes (0x12, ~20–25+ FPS); automatically fetches a full 60k FPGA capture on Stop/Freeze"
-                  : "Stream full 60k FPGA waveform captures (0x11)"
-              }
+                  : "Stream full 60k FPGA waveform captures (0x11)",
+                "toggleLiveWaveform",
+              )}
             >
               {pollMode === "fpga" ? "Stop Live Waveform" : "Live Waveform"}
             </button>
@@ -354,7 +387,11 @@ export function ConnectionBar(props: ConnectionBarProps) {
               </select>
             )}
             {hasLivePreview && !dmmViewOpen && (
-              <button className="primary" onClick={props.onFreezeLive}>
+              <button
+                className="primary"
+                onClick={props.onFreezeLive}
+                title={withShortcut("Freeze live preview to Gallery", "captureOrFreeze")}
+              >
                 Freeze to Gallery
               </button>
             )}
@@ -364,7 +401,10 @@ export function ConnectionBar(props: ConnectionBarProps) {
                 className={remoteControlVisible ? "active" : ""}
                 disabled={dmmStreaming}
                 onClick={props.onToggleRemoteControl}
-                title="Show/hide Remote Oscilloscope & Signal Generator Control bar (0x15 / 0x95)"
+                title={withShortcut(
+                  "Show/hide Remote Oscilloscope & Signal Generator Control bar (0x15 / 0x95)",
+                  "toggleRemoteBar",
+                )}
               >
                 Remote
               </button>
@@ -374,11 +414,12 @@ export function ConnectionBar(props: ConnectionBarProps) {
                 className={miniDmmVisible ? "active" : ""}
                 disabled={dmmStreaming}
                 onClick={props.onToggleMiniDmm}
-                title={
+                title={withShortcut(
                   miniDmmEnabledOnScope
                     ? "Toggle live Mini-DMM overlay strip (Mini-DMM active on scope)"
-                    : "Show/hide live Mini-DMM overlay strip (polled via 0x13 without leaving scope mode)"
-                }
+                    : "Show/hide live Mini-DMM overlay strip (polled via 0x13 without leaving scope mode)",
+                  "toggleMiniDmm",
+                )}
               >
                 {miniDmmEnabledOnScope ? "Mini-DMM ●" : "Mini-DMM"}
               </button>
@@ -387,7 +428,10 @@ export function ConnectionBar(props: ConnectionBarProps) {
               className={dmmViewOpen ? "active" : ""}
               disabled={busy && !dmmViewOpen}
               onClick={props.onToggleDmm}
-              title="Switch to Digital Multimeter view (FS9922 @ 2400 baud or framed 0x13)"
+              title={withShortcut(
+                "Switch to Digital Multimeter view (FS9922 @ 2400 baud or framed 0x13)",
+                "toggleDmm",
+              )}
             >
               {dmmViewOpen ? "Scope View" : "Multimeter (DMM)"}
             </button>

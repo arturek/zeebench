@@ -30,6 +30,11 @@ import {
   type ManualScale,
 } from "../model/capture.ts";
 import { DEFAULT_PINNED_METRICS, type MetricKey } from "../model/metrics.ts";
+import {
+  DEFAULT_SHORTCUTS_CONFIG,
+  normalizeShortcutsConfig,
+  type KeyboardShortcutsConfig,
+} from "../model/shortcuts.ts";
 import type { DeviceVariant } from "../parsers/screenshot.ts";
 import {
   normalizePersistenceMode,
@@ -76,6 +81,7 @@ export interface AppSettings {
   useVisibleSlice: boolean;
   manualScale: ManualScale;
   dmmShunt: DmmShuntConfig;
+  shortcuts: KeyboardShortcutsConfig;
   tourSeen: boolean;
 }
 
@@ -106,6 +112,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   useVisibleSlice: true,
   manualScale: DEFAULT_MANUAL_SCALE,
   dmmShunt: { ...DEFAULT_DMM_SHUNT_CONFIG },
+  shortcuts: { ...DEFAULT_SHORTCUTS_CONFIG, bindings: {} },
   tourSeen: false,
 };
 
@@ -151,6 +158,7 @@ export function loadSettings(): AppSettings {
       protocol: normalizeProtocolConfig(parsed.protocol),
       fft: normalizeFftConfig(parsed.fft),
       dmmShunt: normalizeDmmShuntConfig(parsed.dmmShunt),
+      shortcuts: normalizeShortcutsConfig(parsed.shortcuts),
       manualScale: {
         ...DEFAULT_MANUAL_SCALE,
         ...(parsed.manualScale ?? {}),

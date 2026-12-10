@@ -37,6 +37,7 @@ import {
   captureFromZwShot,
   capturesToZwCapRecords,
   exportCaptureCsv,
+  getSampleCount,
   resolveCaptureScale,
   type CaptureItem,
 } from "./model/capture.ts";
@@ -49,6 +50,13 @@ import {
   type DmmTareState,
 } from "./model/dmm-math.ts";
 import { DEFAULT_PINNED_METRICS, type MetricKey } from "./model/metrics.ts";
+import {
+  eventToShortcut,
+  isEditableEventTarget,
+  matchShortcutAction,
+  normalizeShortcutsConfig,
+  type ShortcutActionId,
+} from "./model/shortcuts.ts";
 import { detectAndParse } from "./parsers/detect.ts";
 import {
   FS9922_BAUD_RATE,
@@ -83,7 +91,16 @@ import {
   type HistoryView,
 } from "./parsers/waveform-history.ts";
 import { parseZwShot } from "./parsers/zwshot.ts";
-import { UNIT_VIEW, type PlotView } from "./plot/decimate.ts";
+import {
+  UNIT_VIEW,
+  X_LIMITS,
+  Y_LIMITS,
+  axisSpan,
+  isUnitView,
+  panAxis,
+  zoomAxisAt,
+  type PlotView,
+} from "./plot/decimate.ts";
 import {
   PhosphorPersistenceAccumulator,
   replayWaveformPersistence,
@@ -91,8 +108,9 @@ import {
   type PersistenceMode,
   type PersistenceRenderData,
 } from "./plot/persistence.ts";
-import { renderCapturePngBlob, type CursorState } from "./plot/scope-canvas.ts";
+import { renderCapturePngBlob, type CursorState, type ViewMode } from "./plot/scope-canvas.ts";
 import { toHex } from "./protocol/bytes.ts";
+import { SCOPE_ACT_AUTO } from "./protocol/frame.ts";
 import { playCaptureBeep } from "./storage/audio.ts";
 import {
   DEFAULT_SETTINGS,
@@ -148,6 +166,7 @@ import { MeasurementPanel } from "./ui/MeasurementPanel.tsx";
 import { MiniDmmBar } from "./ui/MiniDmmBar.tsx";
 import { ScopeControlBar } from "./ui/ScopeControlBar.tsx";
 import { ScopeViewport } from "./ui/ScopeViewport.tsx";
+import { ShortcutsModal } from "./ui/ShortcutsModal.tsx";
 import {
   ToolsModal,
   type FlashBackupState,
@@ -340,6 +359,10 @@ export function App() {
     () => normalizeFftConfig(settings.fft),
     [settings.fft],
   );
+  const shortcutsConfig = useMemo(
+    () => normalizeShortcutsConfig(settings.shortcuts),
+    [settings.shortcuts],
+  );
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
@@ -374,6 +397,7 @@ export function App() {
   // Tools modal state (Flash Backup + Experimental Firmware Flasher + Demo Traces)
   const [toolsTab, setToolsTab] = useState<ToolsTab | null>(null);
   const [legalTab, setLegalTab] = useState<LegalTab | null>(null);
+  const [shortcutsModalOpen, setShortcutsModalOpen] = useState(false);
   const [supportsFlashBackup, setSupportsFlashBackup] = useState<boolean | null>(null);
   const [supportsGenWave, setSupportsGenWave] = useState<boolean | null>(null);
   const [genWaveStatus, setGenWaveStatus] = useState<GenWaveStatus | null>(null);
@@ -2868,6 +2892,7 @@ export function App() {
     if (flashingActive) return;
     setToolsTab(null);
     setLegalTab(null);
+    setShortcutsModalOpen(false);
     if (dmmViewOpen && !dmmStreaming) {
       setDmmViewOpen(false);
     }
@@ -2923,6 +2948,271 @@ export function App() {
     setSettings((s) => ({ ...s, windowsMhsNoticeDismissed: true }));
   };
 
+  const VIEW_MODE_CYCLE: readonly ViewMode[] = ["line", "phosphor", "sinc", "dot", "smooth"];
+
+  const zoomActivePlot = (scale: number): void => {
+    if (plotMode === "xy") {
+      const next: PlotView = {
+        x: zoomAxisAt(activeXyView.x, 0.5, scale, 8 / 200, Y_LIMITS),
+        y: zoomAxisAt(activeXyView.y, 0.5, scale, 8 / 200, Y_LIMITS),
+      };
+      handlePlotViewChange("xy", isUnitView(next) ? UNIT_VIEW : next);
+      return;
+    }
+    if (plotMode === "fft") {
+      const bins = fftResult?.primary?.binCount ?? 20;
+      const minSpan = Math.min(1, 10 / Math.max(20, bins));
+      const next: PlotView = {
+        ...activeFftView,
+        x: zoomAxisAt(activeFftView.x, 0.5, scale, minSpan, X_LIMITS),
+      };
+      handlePlotViewChange("fft", isUnitView(next) ? UNIT_VIEW : next);
+      return;
+    }
+    const totalSamples = Math.max(10, activeCapture ? getSampleCount(activeCapture) : 60_000);
+    const minSpan = Math.min(1, 10 / totalSamples);
+    const next: PlotView = {
+      ...activeView,
+      x: zoomAxisAt(activeView.x, 0.5, scale, minSpan, X_LIMITS),
+    };
+    handlePlotViewChange("yt", isUnitView(next) ? UNIT_VIEW : next);
+  };
+
+  const panActivePlot = (dir: -1 | 1): void => {
+    const view =
+      plotMode === "xy" ? activeXyView : plotMode === "fft" ? activeFftView : activeView;
+    const step = dir * 0.15 * axisSpan(view.x);
+    if (step === 0) return;
+    handlePlotViewChange(plotMode, {
+      ...view,
+      x: panAxis(view.x, step, X_LIMITS),
+    });
+  };
+
+  const stepSavedCapture = (dir: -1 | 1): void => {
+    if (captures.length === 0) return;
+    const curIdx = activeCapture ? captures.findIndex((c) => c.id === activeCapture.id) : -1;
+    const nextIdx =
+      curIdx < 0
+        ? dir > 0
+          ? 0
+          : captures.length - 1
+        : Math.max(0, Math.min(captures.length - 1, curIdx + dir));
+    const target = captures[nextIdx];
+    if (!target) return;
+    setReviewFrames(null);
+    setLivePreview(null);
+    setSelectedId(target.id);
+  };
+
+  const dispatchShortcutAction = (actionId: ShortcutActionId): void => {
+    switch (actionId) {
+      case "openShortcuts":
+        setShortcutsModalOpen(true);
+        return;
+      case "cycleTheme":
+        handleCycleTheme();
+        return;
+      case "toggleLog":
+        setLogOpen((v) => !v);
+        return;
+      case "toggleDmm":
+        if (!busy || dmmViewOpen) handleToggleDmm();
+        return;
+      case "toggleMiniDmm":
+        if (connected && supportsDmm && !dmmViewOpen && !dmmStreaming) {
+          handleToggleMiniDmm();
+        }
+        return;
+      case "captureOrFreeze":
+        if (dmmViewOpen) return;
+        if (livePreview !== null && reviewedWaveform === null) {
+          void handleFreezeLive();
+        } else if (connected && !busy && pollMode === null && !dmmStreaming) {
+          void handleCaptureFpga();
+        }
+        return;
+      case "toggleLiveWaveform":
+        if (
+          !dmmViewOpen &&
+          connected &&
+          !(busy && pollMode !== "fpga") &&
+          pollMode !== "lcd" &&
+          !dmmStreaming
+        ) {
+          void handleTogglePoll("fpga");
+        }
+        return;
+      case "captureLcd":
+        if (!dmmViewOpen && connected && !busy && pollMode === null && !dmmStreaming) {
+          void handleCaptureLcd();
+        }
+        return;
+      case "toggleLiveLcd":
+        if (
+          !dmmViewOpen &&
+          connected &&
+          !(busy && pollMode !== "lcd") &&
+          pollMode !== "fpga" &&
+          !dmmStreaming
+        ) {
+          void handleTogglePoll("lcd");
+        }
+        return;
+      case "resetZoom":
+        if (dmmViewOpen) return;
+        handlePlotViewChange(plotMode, UNIT_VIEW);
+        return;
+      case "zoomIn":
+        if (!dmmViewOpen) zoomActivePlot(1 / 1.35);
+        return;
+      case "zoomOut":
+        if (!dmmViewOpen) zoomActivePlot(1.35);
+        return;
+      case "panLeft":
+        if (!dmmViewOpen) panActivePlot(-1);
+        return;
+      case "panRight":
+        if (!dmmViewOpen) panActivePlot(1);
+        return;
+      case "toggleFft":
+        if (!dmmViewOpen) setPlotMode((m) => (m === "fft" ? "yt" : "fft"));
+        return;
+      case "toggleXy":
+        if (!dmmViewOpen) setPlotMode((m) => (m === "xy" ? "yt" : "xy"));
+        return;
+      case "cycleViewMode":
+        if (dmmViewOpen) return;
+        setSettings((s) => {
+          const idx = VIEW_MODE_CYCLE.indexOf(s.viewMode);
+          const next = VIEW_MODE_CYCLE[(idx + 1) % VIEW_MODE_CYCLE.length] ?? "line";
+          return { ...s, viewMode: next };
+        });
+        return;
+      case "toggleCh1":
+        if (!dmmViewOpen) setShowCh1((v) => !v);
+        return;
+      case "toggleCh2":
+        if (!dmmViewOpen) setShowCh2((v) => !v);
+        return;
+      case "toggleCursors":
+        if (dmmViewOpen) return;
+        setCursors((c) => {
+          const next = !(c.xEnabled || c.yEnabled);
+          return { ...c, xEnabled: next, yEnabled: next };
+        });
+        return;
+      case "toggleXCursors":
+        if (!dmmViewOpen) setCursors((c) => ({ ...c, xEnabled: !c.xEnabled }));
+        return;
+      case "toggleYCursors":
+        if (!dmmViewOpen) setCursors((c) => ({ ...c, yEnabled: !c.yEnabled }));
+        return;
+      case "toggleProtocol":
+        if (dmmViewOpen) return;
+        setSettings((s) => ({
+          ...s,
+          protocol: {
+            ...normalizeProtocolConfig(s.protocol),
+            enabled: !normalizeProtocolConfig(s.protocol).enabled,
+          },
+        }));
+        return;
+      case "clearPersistence":
+        if (dmmViewOpen) return;
+        if (reviewedWaveform) setReviewFrames([reviewedWaveform]);
+        else clearPersistence();
+        return;
+      case "toggleRemoteBar":
+        if (connected && supportsControl && !dmmViewOpen && !dmmStreaming) {
+          setSettings((s) => ({
+            ...s,
+            remoteControlOpen: !(s.remoteControlOpen ?? DEFAULT_SETTINGS.remoteControlOpen),
+          }));
+        }
+        return;
+      case "remoteRunStop":
+        if (remoteControlCanvasActive && !remoteControlBusy && remoteControlState) {
+          const nextRunState = remoteControlState.runState === 0 ? 1 : 0;
+          void runRemoteControl((l) => l.setScopeRunState(nextRunState), "Set run state");
+        }
+        return;
+      case "remoteSingle":
+        if (
+          remoteControlCanvasActive &&
+          !remoteControlBusy &&
+          remoteControlState &&
+          !remoteControlState.rollActive
+        ) {
+          void runRemoteControl((l) => l.setScopeRunState(2), "Set run state");
+        }
+        return;
+      case "remoteAuto":
+        if (remoteControlCanvasActive && !remoteControlBusy && remoteControlState) {
+          void runRemoteControl((l) => l.runScopeAction(SCOPE_ACT_AUTO), "Scope action", true);
+        }
+        return;
+      case "remoteTimebaseFaster":
+        if (remoteControlCanvasActive && !remoteControlBusy && remoteControlState) {
+          const minTb = remoteControlState.ch2Enabled ? 3 : 2;
+          if (remoteControlState.timebaseIndex > minTb) {
+            const target = Math.max(minTb, remoteControlState.timebaseIndex - 1);
+            void runRemoteControl((l) => l.setScopeTimebase(target), "Set timebase");
+          }
+        }
+        return;
+      case "remoteTimebaseSlower":
+        if (remoteControlCanvasActive && !remoteControlBusy && remoteControlState) {
+          if (remoteControlState.timebaseIndex < 30) {
+            const target = Math.min(30, remoteControlState.timebaseIndex + 1);
+            void runRemoteControl((l) => l.setScopeTimebase(target), "Set timebase");
+          }
+        }
+        return;
+      case "prevCapture":
+        stepSavedCapture(-1);
+        return;
+      case "nextCapture":
+        stepSavedCapture(1);
+        return;
+      case "savePng":
+        if (activeCapture) void handleSavePng();
+        return;
+      case "copyPng":
+        if (activeCapture) void handleCopyPng();
+        return;
+    }
+  };
+
+  const shortcutDispatchRef = useRef(dispatchShortcutAction);
+  shortcutDispatchRef.current = dispatchShortcutAction;
+
+  const modalOrTourOpen =
+    toolsTab !== null ||
+    legalTab !== null ||
+    tourOpen ||
+    shortcutsModalOpen ||
+    flashingActive;
+
+  useEffect(() => {
+    if (!shortcutsConfig.enabled || modalOrTourOpen) return;
+
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.defaultPrevented || e.isComposing) return;
+      if (isEditableEventTarget(e.target)) return;
+      const binding = eventToShortcut(e);
+      if (!binding) return;
+      const action = matchShortcutAction(shortcutsConfig, binding);
+      if (!action) return;
+      e.preventDefault();
+      if (e.repeat && !action.allowRepeat) return;
+      shortcutDispatchRef.current(action.id);
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [shortcutsConfig, modalOrTourOpen]);
+
   return (
     <div className="app-shell">
       <ConnectionBar
@@ -2955,6 +3245,7 @@ export function App() {
         dmmStreaming={dmmStreaming}
         showWinUsbHelp={showWinUsbHelp}
         showWindowsMhsNotice={showWindowsMhsNotice}
+        shortcutsConfig={shortcutsConfig}
         onTransportModeChange={handleTransportModeChange}
         onDismissWindowsMhsNotice={handleDismissWindowsMhsNotice}
         onTargetBaudChange={(targetBaud) => setSettings((s) => ({ ...s, targetBaud }))}
@@ -2990,6 +3281,7 @@ export function App() {
         onToggleDmm={handleToggleDmm}
         onOpenTools={(tab) => setToolsTab(tab)}
         onStartTour={handleStartTour}
+        onOpenShortcuts={() => setShortcutsModalOpen(true)}
         onToggleWinUsbHelp={() => setShowWinUsbHelp((v) => !v)}
       />
 
@@ -3435,6 +3727,14 @@ export function App() {
           savedCaptureCount={captures.length}
           onClose={() => setLegalTab(null)}
           onClearLocalData={handleClearLocalData}
+        />
+      )}
+
+      {shortcutsModalOpen && (
+        <ShortcutsModal
+          config={shortcutsConfig}
+          onChange={(shortcuts) => setSettings((s) => ({ ...s, shortcuts }))}
+          onClose={() => setShortcutsModalOpen(false)}
         />
       )}
 
