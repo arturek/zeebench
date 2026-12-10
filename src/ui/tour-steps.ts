@@ -50,12 +50,12 @@ export const UI_TOUR_STEPS: readonly TourStep[] = [
       "Connect to a CH340 Zeeweii scope over Web Serial (desktop default) or WebUSB (Android default / optional WinUSB on Windows).",
     bullets: [
       {
-        label: "Auto-baud",
-        text: "Automatically detects ZeeTweak 5.x and upgrades to your Target rate (1.5M / 2M). Uncheck for silent 115200 stock/passive mode.",
+        label: "Connect",
+        text: "First-time Connect opens a method picker comparing Web Serial vs WebUSB and remembers your choice for one-click Connect & Reconnect later.",
       },
       {
-        label: "Windows",
-        text: "Click ? USB Setup for the one-time CH340 'Disable ModemHandShake' setting (Web Serial) or Zadig WinUSB driver step (WebUSB). Device variant, ? DSO3D12 Keys, and theme sit on the right.",
+        label: "Link Setup",
+        text: "Configure Target baud (1.5M / 2M), Auto-baud (uncheck for 115200 passive/stock mode), DATA_ACK window, legacy Gallery variant, OS setup guides, and HELLO / Switch Baud.",
       },
     ],
     placement: "bottom",

@@ -56,6 +56,7 @@ export type LiveWaveformMode = "fast" | "full";
 
 export interface AppSettings {
   transportMode: TransportMode | null;
+  hasConnectedOnce: boolean;
   windowsMhsNoticeDismissed: boolean;
   initialBaud: number;
   targetBaud: number;
@@ -87,6 +88,7 @@ export interface AppSettings {
 
 export const DEFAULT_SETTINGS: AppSettings = {
   transportMode: null,
+  hasConnectedOnce: false,
   windowsMhsNoticeDismissed: false,
   initialBaud: 115200,
   targetBaud: 1500000,
@@ -148,6 +150,7 @@ export function loadSettings(): AppSettings {
       ...DEFAULT_SETTINGS,
       ...parsed,
       transportMode: normalizeTransportMode(parsed.transportMode),
+      hasConnectedOnce: Boolean(parsed.hasConnectedOnce),
       windowsMhsNoticeDismissed: Boolean(parsed.windowsMhsNoticeDismissed),
       ackWindow: normalizeAckWindow(parsed.ackWindow),
       liveWaveformMode: parsed.liveWaveformMode === "full" ? "full" : "fast",

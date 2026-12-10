@@ -158,6 +158,7 @@ import {
   type LiveActiveSubmode,
   type PollMode,
 } from "./ui/ConnectionBar.tsx";
+import { ConnectionModal } from "./ui/ConnectionModal.tsx";
 import { DiagnosticDrawer, type LogEntry } from "./ui/DiagnosticDrawer.tsx";
 import { DmmView } from "./ui/DmmView.tsx";
 import { GalleryStrip } from "./ui/GalleryStrip.tsx";
@@ -329,7 +330,10 @@ export function App() {
     }
   }, []);
   const [statusText, setStatusText] = useState("Ready");
-  const [showWinUsbHelp, setShowWinUsbHelp] = useState(false);
+  const [connectionModalMode, setConnectionModalMode] = useState<
+    "initial-connect" | "settings" | null
+  >(null);
+  const [connectionModalHint, setConnectionModalHint] = useState<string | null>(null);
   const [tourOpen, setTourOpen] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
   const [systemLight, setSystemLight] = useState<boolean>(() =>
@@ -1304,7 +1308,10 @@ export function App() {
         connectedTransportModeRef.current = null;
         if (reason) appendLog(reason, "warn");
         if (reason && wasWindowsWebSerial && elapsedSinceOpen < 3500) {
-          setShowWinUsbHelp(true);
+          setConnectionModalHint(
+            "Port dropped right after opening on Windows. Enable 'Disable ModemHandShake' in Device Manager (CH340 -> Properties -> Port Settings -> Advanced) or switch to WebUSB.",
+          );
+          setConnectionModalMode("settings");
           appendLog(
             "Hint: Port dropped right after opening on Windows. If the DSO3D12 powered off, enable 'Disable ModemHandShake' in Device Manager (CH340 -> Properties -> Port Settings -> Advanced) or switch to WebUSB.",
             "warn",
@@ -1343,6 +1350,9 @@ export function App() {
       transportRef.current = transport;
       linkRef.current = link;
       setConnected(true);
+      setSettings((s) => ({ ...s, transportMode: mode, hasConnectedOnce: true }));
+      setConnectionModalMode(null);
+      setConnectionModalHint(null);
       setDeviceLabel(transport.deviceLabel);
       setCurrentBaud(transport.baudRate);
       setStatusText("Auto-detecting scope baud...");
@@ -1450,10 +1460,12 @@ export function App() {
     [appendLog, attachTransport],
   );
 
-  const handleConnect = async (): Promise<void> => {
+  const handleConnect = async (overrideMode?: TransportMode): Promise<void> => {
+    const mode = overrideMode ?? activeTransportMode;
+    const isInitialConnect = !(settingsRef.current.hasConnectedOnce ?? false);
     setBusy(true);
     try {
-      if (activeTransportMode === "webserial") {
+      if (mode === "webserial") {
         const port = await WebSerialTransport.requestPort(true);
         await attachSerialPort(port);
       } else {
@@ -1462,41 +1474,55 @@ export function App() {
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      const label = activeTransportMode === "webserial" ? "Web Serial" : "WebUSB";
+      const label = mode === "webserial" ? "Web Serial" : "WebUSB";
       appendLog(`${label} connect failed: ${msg}`, "err");
-      if (activeTransportMode === "webusb" && /claim|access|denied|protected/i.test(msg)) {
-        setShowWinUsbHelp(true);
-        appendLog(
+      const isCancelled = /no port selected|no device selected|cancel/i.test(msg);
+      if (mode === "webusb" && /claim|access|denied|protected/i.test(msg)) {
+        const hint =
           hostPlatform === "linux"
-            ? "Hint: On Linux, the kernel ch341 driver claims CH340 by default. Run 'sudo rmmod ch341' (with udev uaccess rule) to use WebUSB, or switch transport to Web Serial."
+            ? "On Linux, the kernel ch341 driver claims CH340 by default. Run 'sudo rmmod ch341' (with udev uaccess rule) to use WebUSB, or switch transport to Web Serial."
             : hostPlatform === "macos"
-              ? "Hint: On macOS, the built-in AppleUSBCHCOM driver locks CH340 interfaces. Switch transport to Web Serial."
-              : "Hint: On Windows, use Zadig (Options -> List All Devices -> USB Serial 1A86:7523 -> WinUSB), or switch transport to Web Serial with 'Disable ModemHandShake'.",
-          "warn",
-        );
+              ? "On macOS, the built-in AppleUSBCHCOM driver locks CH340 interfaces. Switch transport to Web Serial."
+              : "On Windows, use Zadig (Options -> List All Devices -> USB Serial 1A86:7523 -> WinUSB), or switch transport to Web Serial with 'Disable ModemHandShake'.";
+        setConnectionModalHint(hint);
+        setConnectionModalMode(isInitialConnect ? "initial-connect" : "settings");
+        appendLog(`Hint: ${hint}`, "warn");
       } else if (
-        activeTransportMode === "webserial" &&
+        mode === "webserial" &&
         hostPlatform === "windows" &&
-        !/no port selected|cancel/i.test(msg)
+        !isCancelled
       ) {
-        setShowWinUsbHelp(true);
-        appendLog(
-          "Hint: On Windows, ensure the WCH CH340 driver has 'Disable ModemHandShake' enabled and no other app holds the COM port (or switch to WebUSB).",
-          "warn",
-        );
+        const hint =
+          "On Windows, ensure the WCH CH340 driver has 'Disable ModemHandShake' enabled and no other app holds the COM port (or switch to WebUSB).";
+        setConnectionModalHint(hint);
+        setConnectionModalMode(isInitialConnect ? "initial-connect" : "settings");
+        appendLog(`Hint: ${hint}`, "warn");
+      } else if (isInitialConnect) {
+        const hint = isCancelled
+          ? "No device was selected. If your scope didn't appear in the browser picker, try switching between Web Serial and WebUSB below or check the driver setup."
+          : msg;
+        setConnectionModalHint(hint);
+        setConnectionModalMode("initial-connect");
       }
     } finally {
       setBusy(false);
     }
   };
 
-  const handleReconnect = async (): Promise<void> => {
+  const handleReconnect = async (overrideMode?: TransportMode): Promise<void> => {
+    const mode = overrideMode ?? activeTransportMode;
+    const isInitialConnect = !(settingsRef.current.hasConnectedOnce ?? false);
     setBusy(true);
     try {
-      if (activeTransportMode === "webserial") {
+      if (mode === "webserial") {
         const known = await WebSerialTransport.getKnownPorts();
         if (known.length === 0) {
-          appendLog("No remembered serial port. Click 'Select & Connect Serial' first.", "warn");
+          const msg = "No remembered serial port. Click 'Select & Connect' first.";
+          appendLog(msg, "warn");
+          if (isInitialConnect) {
+            setConnectionModalHint(msg);
+            setConnectionModalMode("initial-connect");
+          }
           return;
         }
         const first = known[0];
@@ -1504,17 +1530,36 @@ export function App() {
       } else {
         const known = await Ch340WebUsbTransport.getKnownDevices();
         if (known.length === 0) {
-          appendLog("No remembered USB device. Click 'Select & Connect USB' first.", "warn");
+          const msg = "No remembered USB device. Click 'Select & Connect' first.";
+          appendLog(msg, "warn");
+          if (isInitialConnect) {
+            setConnectionModalHint(msg);
+            setConnectionModalMode("initial-connect");
+          }
           return;
         }
         const first = known[0];
         if (first) await attachUsbDevice(first);
       }
     } catch (err) {
-      appendLog(`Reconnect failed: ${err instanceof Error ? err.message : String(err)}`, "err");
+      const msg = err instanceof Error ? err.message : String(err);
+      appendLog(`Reconnect failed: ${msg}`, "err");
+      if (isInitialConnect) {
+        setConnectionModalHint(msg);
+        setConnectionModalMode("initial-connect");
+      }
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleRequestConnect = (): void => {
+    if (!(settings.hasConnectedOnce ?? false) && (webUsbAvailable || webSerialAvailable)) {
+      setConnectionModalHint(null);
+      setConnectionModalMode("initial-connect");
+      return;
+    }
+    void handleConnect();
   };
 
   const handleHello = async (): Promise<void> => {
@@ -2932,20 +2977,8 @@ export function App() {
     });
   };
 
-  const showWindowsMhsNotice =
-    hostPlatform === "windows" &&
-    activeTransportMode === "webserial" &&
-    webSerialAvailable &&
-    !connected &&
-    !(settings.windowsMhsNoticeDismissed ?? false) &&
-    !showWinUsbHelp;
-
   const handleTransportModeChange = (transportMode: TransportMode): void => {
     setSettings((s) => ({ ...s, transportMode }));
-  };
-
-  const handleDismissWindowsMhsNotice = (): void => {
-    setSettings((s) => ({ ...s, windowsMhsNoticeDismissed: true }));
   };
 
   const VIEW_MODE_CYCLE: readonly ViewMode[] = ["line", "phosphor", "sinc", "dot", "smooth"];
@@ -3188,6 +3221,7 @@ export function App() {
   shortcutDispatchRef.current = dispatchShortcutAction;
 
   const modalOrTourOpen =
+    connectionModalMode !== null ||
     toolsTab !== null ||
     legalTab !== null ||
     tourOpen ||
@@ -3216,9 +3250,8 @@ export function App() {
   return (
     <div className="app-shell">
       <ConnectionBar
-        hostPlatform={hostPlatform}
         transportMode={activeTransportMode}
-        defaultTransportMode={defaultTransportMode}
+        transportRemembered={Boolean(settings.hasConnectedOnce)}
         webUsbAvailable={webUsbAvailable}
         webSerialAvailable={webSerialAvailable}
         connected={connected}
@@ -3243,30 +3276,18 @@ export function App() {
         hasLivePreview={livePreview !== null && reviewedWaveform === null}
         dmmViewOpen={dmmViewOpen}
         dmmStreaming={dmmStreaming}
-        showWinUsbHelp={showWinUsbHelp}
-        showWindowsMhsNotice={showWindowsMhsNotice}
         shortcutsConfig={shortcutsConfig}
-        onTransportModeChange={handleTransportModeChange}
-        onDismissWindowsMhsNotice={handleDismissWindowsMhsNotice}
-        onTargetBaudChange={(targetBaud) => setSettings((s) => ({ ...s, targetBaud }))}
-        onToggleAutoBaud={(autoBaudOnConnect) =>
-          setSettings((s) => ({ ...s, autoBaudOnConnect }))
-        }
-        onAckWindowChange={(ackWindow) => {
-          linkRef.current?.setAckWindow(ackWindow);
-          setSettings((s) => ({ ...s, ackWindow }));
-        }}
         onLiveWaveformModeChange={(liveWaveformMode: LiveWaveformMode) =>
           setSettings((s) => ({ ...s, liveWaveformMode }))
         }
         onCycleTheme={handleCycleTheme}
-        onVariantChange={(deviceVariant) => setSettings((s) => ({ ...s, deviceVariant }))}
-        onConnect={() => void handleConnect()}
+        onConnect={handleRequestConnect}
         onReconnect={() => void handleReconnect()}
         onDisconnect={() => void disconnect()}
-        onHello={() => void handleHello()}
-        onSwitchBaud={() => void handleSwitchBaud()}
-        onAutoBaud={() => void handleAutoBaud()}
+        onOpenConnectionSettings={() => {
+          setConnectionModalHint(null);
+          setConnectionModalMode("settings");
+        }}
         onCaptureLcd={() => void handleCaptureLcd()}
         onCaptureFpga={() => void handleCaptureFpga()}
         onTogglePoll={(mode) => void handleTogglePoll(mode)}
@@ -3282,7 +3303,6 @@ export function App() {
         onOpenTools={(tab) => setToolsTab(tab)}
         onStartTour={handleStartTour}
         onOpenShortcuts={() => setShortcutsModalOpen(true)}
-        onToggleWinUsbHelp={() => setShowWinUsbHelp((v) => !v)}
       />
 
       {dmmViewOpen ? (
@@ -3486,7 +3506,7 @@ export function App() {
             busy={busy || pollMode !== null || dmmStreaming}
             tourOpen={tourOpen}
             tourSeen={settings.tourSeen ?? false}
-            onConnect={() => void handleConnect()}
+            onConnect={handleRequestConnect}
             onCaptureFpga={() => void handleCaptureFpga()}
             onCaptureLcd={() => void handleCaptureLcd()}
             onStartTour={handleStartTour}
@@ -3613,6 +3633,58 @@ export function App() {
           onClear={() => setLogs([])}
           onCopy={() => void handleCopyLog()}
           onClose={() => setLogOpen(false)}
+        />
+      )}
+
+      {connectionModalMode !== null && (
+        <ConnectionModal
+          mode={connectionModalMode}
+          hostPlatform={hostPlatform}
+          transportMode={activeTransportMode}
+          defaultTransportMode={defaultTransportMode}
+          webUsbAvailable={webUsbAvailable}
+          webSerialAvailable={webSerialAvailable}
+          connected={connected}
+          busy={busy}
+          canCmd={connected && !busy && pollMode === null && !dmmStreaming}
+          deviceLabel={deviceLabel}
+          currentBaud={currentBaud}
+          targetBaud={settings.targetBaud}
+          autoBaudOnConnect={settings.autoBaudOnConnect ?? true}
+          ackWindow={settings.ackWindow ?? 4}
+          deviceVariant={settings.deviceVariant}
+          hintMessage={connectionModalHint}
+          onTransportModeChange={handleTransportModeChange}
+          onTargetBaudChange={(targetBaud) => setSettings((s) => ({ ...s, targetBaud }))}
+          onToggleAutoBaud={(autoBaudOnConnect) =>
+            setSettings((s) => ({ ...s, autoBaudOnConnect }))
+          }
+          onAckWindowChange={(ackWindow) => {
+            linkRef.current?.setAckWindow(ackWindow);
+            setSettings((s) => ({ ...s, ackWindow }));
+          }}
+          onVariantChange={(deviceVariant) => setSettings((s) => ({ ...s, deviceVariant }))}
+          onConnectWithMode={(mode) => {
+            handleTransportModeChange(mode);
+            setConnectionModalHint(null);
+            void handleConnect(mode);
+          }}
+          onReconnectWithMode={(mode) => {
+            handleTransportModeChange(mode);
+            setConnectionModalHint(null);
+            void handleReconnect(mode);
+          }}
+          onDisconnect={() => {
+            setConnectionModalHint(null);
+            void disconnect();
+          }}
+          onHello={() => void handleHello()}
+          onSwitchBaud={() => void handleSwitchBaud()}
+          onAutoBaud={() => void handleAutoBaud()}
+          onClose={() => {
+            setConnectionModalHint(null);
+            setConnectionModalMode(null);
+          }}
         />
       )}
 
