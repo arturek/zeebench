@@ -8,6 +8,7 @@ export interface GalleryStripProps {
   selectedId: string | null;
   liveActive: boolean;
   canExportWaveform: boolean;
+  canExportZwCap: boolean;
   canExportAny: boolean;
   beepEnabled: boolean;
   logOpen: boolean;
@@ -108,7 +109,7 @@ export function GalleryStrip(props: GalleryStripProps) {
           />
           <button onClick={() => fileInputRef.current?.click()}>Open File…</button>
           <button
-            disabled={!props.canExportWaveform}
+            disabled={!props.canExportZwCap}
             onClick={props.onSaveZwCap}
             title="Save the currently selected waveform capture to .zwcap"
           >

@@ -30,6 +30,7 @@ export interface FlashBackupState {
 }
 
 export interface ToolsModalProps {
+  openOscConnected: boolean;
   initialTab: ToolsTab;
   connected: boolean;
   busy: boolean;
@@ -421,13 +422,13 @@ export function ToolsModal(props: ToolsModalProps) {
             </p>
 
             <div className="ctrl-group" style={{ marginBottom: 10 }}>
-              <button
+              {!props.openOscConnected && <button
                 className="primary"
                 disabled={!props.connected || props.busy}
                 onClick={props.onStartGalleryRead}
               >
                 {props.galleryProgress ? "Reading Gallery..." : "Read Scope Gallery (USB)"}
-              </button>
+              </button>}
 
               <input
                 ref={galleryFileRef}
@@ -633,7 +634,7 @@ export function ToolsModal(props: ToolsModalProps) {
               430,080 B) containing factory UUID, settings, scope &amp; DMM calibration, and all 63
               saved Gallery screenshots. Requires <strong>ZeeTweak 5.x</strong> firmware with{" "}
               <code>CAP_FLASH (0x80)</code>.
-              {props.connected && props.currentBaud < 1_000_000 && (
+              {props.connected && !props.openOscConnected && props.currentBaud < 1_000_000 && (
                 <>
                   {" "}
                   <strong>Tip:</strong> Switch to <strong>1M</strong> or <strong>2M</strong> baud
@@ -643,13 +644,13 @@ export function ToolsModal(props: ToolsModalProps) {
             </p>
 
             <div className="ctrl-group" style={{ marginBottom: 10 }}>
-              <button
+              {!props.openOscConnected && <button
                 className="primary"
                 disabled={!props.connected || props.busy}
                 onClick={props.onStartFlashBackup}
               >
                 {props.flashProgress ? "Reading Flash..." : "Backup Persistent Flash (USB)"}
-              </button>
+              </button>}
 
               <input
                 ref={flashFileRef}
@@ -1010,7 +1011,7 @@ export function ToolsModal(props: ToolsModalProps) {
               </label>
 
               <div className="ctrl-group">
-                <button
+                {!props.openOscConnected && <button
                   className="danger"
                   disabled={
                     !props.connected ||
@@ -1021,7 +1022,7 @@ export function ToolsModal(props: ToolsModalProps) {
                   onClick={() => props.onStartFirmwareFlash(flashBaud, autoResetPulse)}
                 >
                   {props.flashingActive ? "Flashing..." : "Flash Validated App Image (Experimental)"}
-                </button>
+                </button>}
                 {props.flashingActive && (
                   <button onClick={props.onCancelFirmwareFlash}>Cancel</button>
                 )}

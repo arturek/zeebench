@@ -35,8 +35,12 @@ import {
   type XyData,
 } from "../dsp/xy.ts";
 import {
+  captureTimeAtUnitX,
+  captureTimeSpanS,
+  captureZeroOffsetPx,
   getSampleCount,
   sampleChannelAtUnitX,
+  toScreenChannel,
   type CaptureItem,
   type ResolvedScale,
   type WaveformChannel,
@@ -449,6 +453,7 @@ function getSlice(
   capture: CaptureItem,
   useVisibleSlice: boolean,
 ): WaveformChannel {
+  ch = toScreenChannel(ch);
   if (ch.kind === "envelope" || !useVisibleSlice || !capture.visibleRange) {
     return ch;
   }
@@ -1146,6 +1151,7 @@ export function renderScopeCanvas(
   const ch2View = shiftViewY(view, ch2ShiftPx);
   const effVOffCh1 = scale.vOffCh1 - (ch1ShiftPx / PIXELS_PER_DIV) * scale.vPerDivCh1;
   const effVOffCh2 = scale.vOffCh2 - (ch2ShiftPx / PIXELS_PER_DIV) * scale.vPerDivCh2;
+  const primary = capture?.ch1 && showCh1 ? 1 : capture?.ch2 && showCh2 ? 2 : null;
   const effScale =
     ch1ShiftPx !== 0 || ch2ShiftPx !== 0
       ? { ...scale, vOffCh1: effVOffCh1, vOffCh2: effVOffCh2 }
@@ -1269,7 +1275,7 @@ export function renderScopeCanvas(
 
   // Pink interactive measurement cursors
   const { cursors, hoveredCursor } = opts;
-  const totalTimeS = (scale.tPerDivMs / 1000) * HORIZONTAL_DIVS;
+  const totalTimeS = captureTimeSpanS(capture, scale);
 
   if (cursors.xEnabled) {
     const sx1 = axisToScreen(view.x, cursors.x1);
@@ -1297,7 +1303,7 @@ export function renderScopeCanvas(
 
       // Top grab handle pill
       ctx.font = monoFont(10, fs, 600);
-      const tag = `${label} ${formatTime(unitX * totalTimeS)}`;
+      const tag = `${label} ${formatTime(captureTimeAtUnitX(capture, scale, unitX))}`;
       const pillH = Math.round(15 * fs);
       const tw = ctx.measureText(tag).width + Math.round(8 * fs);
       const hx = Math.max(rect.left + 2, Math.min(rect.right - tw - 2, px - tw / 2));
@@ -1381,8 +1387,10 @@ export function renderScopeCanvas(
 
       // Left grab handle pill
       ctx.font = monoFont(10, fs, 600);
-      const v1 = unitYToVolts(unitY, scale.vPerDivCh1, effVOffCh1);
-      const tag = `${label} ${formatVolts(v1)}`;
+      const v = primary === 2
+        ? unitYToVolts(unitY, scale.vPerDivCh2, effVOffCh2)
+        : unitYToVolts(unitY, scale.vPerDivCh1, effVOffCh1);
+      const tag = `${label} ${formatVolts(v)}`;
       const pillH = Math.round(15 * fs);
       const tw = ctx.measureText(tag).width + Math.round(8 * fs);
       const hy = Math.max(rect.top + 2, Math.min(rect.bottom - pillH - 2, py - pillH / 2));
@@ -1406,9 +1414,9 @@ export function renderScopeCanvas(
 
   // Ground (0 V) handles on inside-left edge + Trigger level handle on inside-right edge
   const ch1OffPx =
-    ro?.ch1OffsetPx ?? (st?.ch1 ? st.ch1.zeroVoltPixels + ch1ShiftPx : capture?.ch1 ? ch1ShiftPx : null);
+    ro?.ch1OffsetPx ?? (capture?.ch1 ? (st?.ch1?.zeroVoltPixels ?? captureZeroOffsetPx(capture.ch1) ?? 0) + ch1ShiftPx : null);
   const ch2OffPx =
-    ro?.ch2OffsetPx ?? (st?.ch2 ? st.ch2.zeroVoltPixels + ch2ShiftPx : capture?.ch2 ? ch2ShiftPx : null);
+    ro?.ch2OffsetPx ?? (capture?.ch2 ? (st?.ch2?.zeroVoltPixels ?? captureZeroOffsetPx(capture.ch2) ?? 0) + ch2ShiftPx : null);
   const trigSrcNum: 0 | 1 = ro
     ? ro.trigSource
     : st?.triggerSource === "CH2"
@@ -1589,7 +1597,7 @@ export function renderScopeCanvas(
     ctx.textBaseline = "middle";
 
     // CH1 Voltage labels (left)
-    if (showCh1) {
+    if (showCh1 && (!capture || capture.ch1)) {
       ctx.fillStyle = pal.ch1;
       ctx.textAlign = "right";
       for (let j = 0; j <= VERTICAL_DIVS; j += 2) {
@@ -1627,10 +1635,9 @@ export function renderScopeCanvas(
     ctx.fillStyle = pal.timeLabel;
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
-    const totalTimeS = (scale.tPerDivMs / 1000) * HORIZONTAL_DIVS;
     for (let i = 0; i <= HORIZONTAL_DIVS; i += 2) {
       const sx = i / HORIZONTAL_DIVS;
-      const t = axisToData(view.x, sx) * totalTimeS;
+      const t = captureTimeAtUnitX(capture, scale, axisToData(view.x, sx));
       ctx.fillText(formatTime(t), rect.left + sx * rect.width, rect.bottom + 7);
     }
   }
@@ -1721,25 +1728,28 @@ export function renderScopeCanvas(
       const dt = Math.abs(cursors.x2 - cursors.x1) * totalTimeS;
       const freq = dt > 0 ? formatFreq(1 / dt) : "—";
       let xLine = `Δt ${formatTime(dt)} (${freq})`;
-      if (capture?.ch1 && showCh1) {
+      if (capture && primary) {
+        const ch = primary === 1 ? capture.ch1 : capture.ch2;
+        const vDiv = primary === 1 ? scale.vPerDivCh1 : scale.vPerDivCh2;
+        const vOff = primary === 1 ? scale.vOffCh1 : scale.vOffCh2;
         const p1 = sampleChannelAtUnitX(
           capture,
-          capture.ch1,
+          ch,
           cursors.x1,
           opts.useVisibleSlice,
-          scale.vPerDivCh1,
-          scale.vOffCh1,
+          vDiv,
+          vOff,
         );
         const p2 = sampleChannelAtUnitX(
           capture,
-          capture.ch1,
+          ch,
           cursors.x2,
           opts.useVisibleSlice,
-          scale.vPerDivCh1,
-          scale.vOffCh1,
+          vDiv,
+          vOff,
         );
         if (p1 && p2) {
-          xLine += ` · CH1 ΔV ${formatVolts(p2.volts - p1.volts)}`;
+          xLine += ` · CH${primary} ΔV ${formatVolts(p2.volts - p1.volts)}`;
         }
       }
       for (const mt of mathTraces) {
@@ -1756,7 +1766,8 @@ export function renderScopeCanvas(
         unitYToVolts(cursors.y2, scale.vPerDivCh1, scale.vOffCh1) -
           unitYToVolts(cursors.y1, scale.vPerDivCh1, scale.vOffCh1),
       );
-      let yText = `Y ΔV1 ${formatVolts(dv1)}`;
+      let yText = "Y";
+      if (!capture?.timing || (capture.ch1 && showCh1)) yText += ` ΔV1 ${formatVolts(dv1)}`;
       if (capture?.ch2 && showCh2) {
         const dv2 = Math.abs(
           unitYToVolts(cursors.y2, scale.vPerDivCh2, scale.vOffCh2) -

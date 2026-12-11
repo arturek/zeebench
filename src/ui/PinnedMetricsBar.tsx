@@ -15,7 +15,7 @@ import {
   type PlotMode,
   type XyData,
 } from "../dsp/xy.ts";
-import type { CaptureItem, ResolvedScale } from "../model/capture.ts";
+import { captureTimeSpanS, type CaptureItem, type ResolvedScale } from "../model/capture.ts";
 import {
   ALL_METRICS,
   computeFallbackMeasurements,
@@ -23,7 +23,6 @@ import {
   type MetricKey,
 } from "../model/metrics.ts";
 import {
-  HORIZONTAL_DIVS,
   formatFreq,
   formatSampleRate,
   formatTime,
@@ -90,17 +89,17 @@ export function PinnedMetricsBar({
     [pinnedMetrics],
   );
 
-  const totalTimeS = (scale.tPerDivMs / 1000) * HORIZONTAL_DIVS;
+  const totalTimeS = captureTimeSpanS(capture, scale);
   const dtS = Math.abs(cursors.x2 - cursors.x1) * totalTimeS;
   const cursorFreqHz = dtS > 0 ? 1 / dtS : Number.NaN;
-  const dv1 = Math.abs(
-    unitYToVolts(cursors.y2, scale.vPerDivCh1, scale.vOffCh1) -
-      unitYToVolts(cursors.y1, scale.vPerDivCh1, scale.vOffCh1),
-  );
+  const primaryIsCh2 = (!showCh1 || !capture.ch1) && hasCh2;
+  const primaryVoltsPerDiv = primaryIsCh2 ? scale.vPerDivCh2 : scale.vPerDivCh1;
+  const dv = Math.abs(unitYToVolts(cursors.y2, primaryVoltsPerDiv, 0) -
+    unitYToVolts(cursors.y1, primaryVoltsPerDiv, 0));
 
   const gatedPrimary = useMemo(() => {
     if (plotMode !== "yt" || !cursors.xEnabled) return null;
-    const useCh2 = !showCh1 && hasCh2;
+    const useCh2 = (!showCh1 || !capture.ch1) && hasCh2;
     const ch = useCh2 ? capture.ch2 : capture.ch1;
     const vDiv = useCh2 ? scale.vPerDivCh2 : scale.vPerDivCh1;
     const vOff = useCh2 ? scale.vOffCh2 : scale.vOffCh1;
@@ -142,8 +141,8 @@ export function PinnedMetricsBar({
           </div>
           <div className="hud-sub">
             {st && st.sampleRateHz > 0 ? `${formatSampleRate(st.sampleRateHz)} · ` : ""}
-            <span className="ch1-dot">{formatVolts(scale.vPerDivCh1)}</span>
-            {hasCh2 && (
+            <span className={primaryIsCh2 ? "ch2-dot" : "ch1-dot"}>{formatVolts(primaryVoltsPerDiv)}</span>
+            {hasCh2 && !primaryIsCh2 && (
               <>
                 {" / "}
                 <span className="ch2-dot">{formatVolts(scale.vPerDivCh2)}</span>
@@ -344,7 +343,9 @@ export function PinnedMetricsBar({
                   </div>
                 )}
                 {cursors.yEnabled && (
-                  <div className="hud-val pink dual">ΔV1 {formatVolts(dv1)}</div>
+                  <div className="hud-val pink dual">
+                    ΔV{primaryIsCh2 ? "2" : "1"} {formatVolts(dv)}
+                  </div>
                 )}
               </>
             )}
@@ -360,10 +361,9 @@ export function PinnedMetricsBar({
             <div className="hud-val pink dual">
               <span className="hud-ch-tag">PP</span>
               {formatVolts(gatedPrimary.data.pkPkV)}
-              <span className="hud-inline-sub">
-                {" · RMS "}
-                {formatVolts(gatedPrimary.data.rmsV)}
-              </span>
+              {Number.isFinite(gatedPrimary.data.rmsV) && (
+                <span className="hud-inline-sub"> · RMS {formatVolts(gatedPrimary.data.rmsV)}</span>
+              )}
             </div>
             <div className="hud-sub">
               {Number.isFinite(gatedPrimary.data.freqHz)
@@ -372,7 +372,9 @@ export function PinnedMetricsBar({
               {gatedPrimary.data.pulseCount > 0 ? `${gatedPrimary.data.pulseCount}p · ` : ""}
               {Number.isFinite(gatedPrimary.data.riseTimeS)
                 ? `Tr ${formatTime(gatedPrimary.data.riseTimeS)}`
-                : `Mean ${formatVolts(gatedPrimary.data.meanV)}`}
+                : Number.isFinite(gatedPrimary.data.meanV)
+                  ? `Mean ${formatVolts(gatedPrimary.data.meanV)}`
+                  : formatTime(gatedPrimary.data.spanS)}
             </div>
           </div>
         )}

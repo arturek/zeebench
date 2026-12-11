@@ -11,6 +11,23 @@ import {
 } from "./gated.ts";
 
 describe("Cursor-Gated Measurements (X1–X2)", () => {
+  it("uses only the covered bounds and bucket timing for calibrated previews", () => {
+    const cap = captureFromAscii({ ch1: Uint8Array.of(), ch2: null }, Uint8Array.of());
+    cap.timing = { startS: -0.002, stepS: 0.001 };
+    cap.ch1 = {
+      kind: "envelope",
+      min: Uint8Array.of(118, 118, 0),
+      max: Uint8Array.of(138, 138, 255),
+      calibration: { zeroCode: 128, voltsPerCode: 0.1 },
+    };
+    const m = computeCursorGatedMeasurements(cap, cap.ch1, 0.5, 0, false, 1, 0, 0.002);
+    expect(m).toMatchObject({ sampleCount: 2, minV: -1, maxV: 1, pkPkV: 2, spanS: 0.001 });
+    expect(m?.meanV).toBeNaN();
+    expect(m?.rmsV).toBeNaN();
+    expect(m?.freqHz).toBeNaN();
+    expect(m?.pulseCount).toBeNaN();
+  });
+
   it("computes Vpp, Mean, RMS, Freq, Duty, Pulse Count, and 10%-90% Rise/Fall on trapezoidal PWM", () => {
     // 1 kHz PWM (T = 1 ms), 30% duty, 0V..4V, 20 µs linear rise, 40 µs linear fall, fs = 1 MHz (dt = 1 µs)
     const dtS = 1e-6;

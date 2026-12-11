@@ -12,7 +12,7 @@
  */
 
 import {
-  screenByteToVolts,
+  sampleCodeToVolts,
   type CaptureItem,
   type ResolvedScale,
   type WaveformChannel,
@@ -791,7 +791,7 @@ function extractVolts(
     const volts = new Float32Array(n);
     for (let i = 0; i < n; i++) {
       const mid = ((ch.min[i] ?? SCREEN_CENTER_ADC) + (ch.max[i] ?? SCREEN_CENTER_ADC)) / 2;
-      volts[i] = screenByteToVolts(mid, vPerDiv, vOffset);
+      volts[i] = sampleCodeToVolts(ch, mid, vPerDiv, vOffset);
     }
     return { volts, fromEnvelope: true };
   }
@@ -802,7 +802,7 @@ function extractVolts(
       : ch.samples;
   const volts = new Float32Array(slice.length);
   for (let i = 0; i < slice.length; i++) {
-    volts[i] = screenByteToVolts(slice[i] ?? SCREEN_CENTER_ADC, vPerDiv, vOffset);
+    volts[i] = sampleCodeToVolts(ch, slice[i] ?? SCREEN_CENTER_ADC, vPerDiv, vOffset);
   }
   return { volts, fromEnvelope: false };
 }
@@ -813,6 +813,9 @@ function resolveCaptureSampleRate(
   sampleCount: number,
   fromEnvelope: boolean,
 ): { sampleRateHz: number; exact: boolean } {
+  if (!fromEnvelope && capture.timing) {
+    return { sampleRateHz: 1 / capture.timing.stepS, exact: true };
+  }
   if (!fromEnvelope && capture.scopeState && capture.scopeState.sampleRateHz > 0) {
     return { sampleRateHz: capture.scopeState.sampleRateHz, exact: true };
   }
@@ -837,6 +840,7 @@ export function computeCaptureFft(
   if (!capture || capture.kind === "lcd-screenshot" || (!capture.ch1 && !capture.ch2)) {
     return null;
   }
+  if (capture.timing && (capture.ch1?.kind === "envelope" || capture.ch2?.kind === "envelope")) return null;
 
   let ch1: FftChannelSpectrum | null = null;
   let ch2: FftChannelSpectrum | null = null;

@@ -8,12 +8,19 @@ import {
   type DeviceVariant,
 } from "../parsers/screenshot.ts";
 import type { LiveWaveformMode, ThemeMode } from "../storage/db.ts";
-import type { TransportMode } from "../transport/platform.ts";
+import type { ScopeSession } from "../transport/scope-session.ts";
+import {
+  DEVICE_FAMILY_LABELS,
+  type DeviceFamily,
+  type TransportMode,
+} from "../transport/platform.ts";
 
 export type PollMode = "lcd" | "fpga" | null;
 export type LiveActiveSubmode = "lcd" | "envelope" | "fpga" | null;
 
 export interface ConnectionBarProps {
+  openOscCapabilities: ScopeSession["capabilities"] | null;
+  deviceFamily: DeviceFamily;
   transportMode: TransportMode;
   transportRemembered: boolean;
   webUsbAvailable: boolean;
@@ -65,6 +72,7 @@ function fmtBaud(baud: number): string {
 
 export function ConnectionBar(props: ConnectionBarProps) {
   const {
+    deviceFamily,
     transportMode,
     transportRemembered,
     webUsbAvailable,
@@ -96,8 +104,12 @@ export function ConnectionBar(props: ConnectionBarProps) {
   const transportAvailable = isWebSerial ? webSerialAvailable : webUsbAvailable;
   const anyTransportAvailable = webUsbAvailable || webSerialAvailable;
   const transportName = isWebSerial ? "Web Serial" : "WebUSB";
+  const familyLabel = DEVICE_FAMILY_LABELS[deviceFamily];
   const canCmd = connected && !busy && pollMode === null && !dmmStreaming;
-  const linkSummaryTitle = `USB & Link Setup (${transportName}, Target ${fmtBaud(targetBaud)}, ${autoBaudOnConnect ? "Auto-baud" : "115200 passive"}, Win ${ackWindow}, ${DEVICE_VARIANT_LABELS[deviceVariant]})`;
+  const openOsc = props.openOscCapabilities;
+  const linkSummaryTitle = openOsc || deviceFamily === "openosc"
+    ? "USB & Link Setup (OpenOSC CDC · Experimental)"
+    : `USB & Link Setup (${familyLabel}, ${transportName}, Target ${fmtBaud(targetBaud)}, ${autoBaudOnConnect ? "Auto-baud" : "115200 passive"}, Win ${ackWindow}, ${DEVICE_VARIANT_LABELS[deviceVariant]})`;
   const withShortcut = (title: string, actionId: ShortcutActionId): string => {
     if (!props.shortcutsConfig.enabled) return title;
     const binding = getEffectiveBinding(props.shortcutsConfig, actionId);
@@ -125,7 +137,7 @@ export function ConnectionBar(props: ConnectionBarProps) {
           <span className={`badge ${connected ? "ok" : ""}`}>
             {connected ? `Connected · ${deviceLabel}` : "Disconnected"}
           </span>
-          {connected && (
+          {connected && !openOsc && (
             <span className={`badge ${currentBaud >= 1_000_000 ? "ok" : "warn"}`}>
               Active: {fmtBaud(currentBaud)}
             </span>
@@ -155,8 +167,8 @@ export function ConnectionBar(props: ConnectionBarProps) {
                 onClick={props.onConnect}
                 title={
                   transportRemembered
-                    ? `Connect via ${transportName}`
-                    : "Choose connection method (Web Serial or WebUSB) and connect"
+                    ? `Connect ${familyLabel} via ${transportName}`
+                    : "Choose device family and connection method and connect"
                 }
               >
                 {transportRemembered ? "Connect" : "Connect…"}
@@ -166,8 +178,8 @@ export function ConnectionBar(props: ConnectionBarProps) {
                 onClick={props.onReconnect}
                 title={
                   isWebSerial
-                    ? "Reconnect to previously authorized serial port without picker"
-                    : "Reconnect to previously authorized CH340 USB device without picker"
+                    ? `Reconnect to previously authorized ${familyLabel} serial port without picker`
+                    : `Reconnect to previously authorized ${familyLabel} CH340 USB device without picker`
                 }
               >
                 Reconnect
@@ -176,7 +188,7 @@ export function ConnectionBar(props: ConnectionBarProps) {
           ) : (
             <button
               className="danger"
-              disabled={busy && pollMode === null}
+              disabled={!openOsc && busy && pollMode === null}
               onClick={props.onDisconnect}
             >
               Disconnect
@@ -263,42 +275,42 @@ export function ConnectionBar(props: ConnectionBarProps) {
       <div className="top-row">
         <div className="ctrl-group">
           <div className="ctrl-group" data-tour="capture-controls">
-            <button
+            {!openOsc && <button
               disabled={!canCmd}
               onClick={props.onCaptureLcd}
               title={withShortcut("Capture 320×240 LCD screenshot", "captureLcd")}
             >
               LCD Screenshot
-            </button>
+            </button>}
             <button
-              disabled={!canCmd}
+              disabled={openOsc ? !openOsc.waveform || busy : !canCmd}
               onClick={props.onCaptureFpga}
-              title={withShortcut("Capture 60k FPGA waveform", "captureOrFreeze")}
+              title={withShortcut(openOsc ? "Read a calibrated waveform" : "Capture 60k FPGA waveform", "captureOrFreeze")}
             >
-              FPGA Capture
+              {openOsc ? "Capture Waveform" : "FPGA Capture"}
             </button>
             <div className="sep" />
-            <button
+            {!openOsc && <button
               className={pollMode === "lcd" ? "active" : ""}
               disabled={!connected || (busy && pollMode !== "lcd") || pollMode === "fpga"}
               onClick={() => props.onTogglePoll("lcd")}
               title={withShortcut("Toggle continuous Live LCD streaming", "toggleLiveLcd")}
             >
               {pollMode === "lcd" ? "Stop Live LCD" : "Live LCD"}
-            </button>
-            <button
+            </button>}
+            {(!openOsc || openOsc.preview) && <button
               className={pollMode === "fpga" ? "active" : ""}
               disabled={!connected || (busy && pollMode !== "fpga") || pollMode === "lcd"}
               onClick={() => props.onTogglePoll("fpga")}
               title={withShortcut(
-                supportsEnvelope && liveWaveformMode === "fast"
+                openOsc ? "Stream calibrated min/max previews" : supportsEnvelope && liveWaveformMode === "fast"
                   ? "Stream fast 300-column envelopes (0x12, ~20–25+ FPS); automatically fetches a full 60k FPGA capture on Stop/Freeze"
                   : "Stream full 60k FPGA waveform captures (0x11)",
                 "toggleLiveWaveform",
               )}
             >
               {pollMode === "fpga" ? "Stop Live Waveform" : "Live Waveform"}
-            </button>
+            </button>}
             {connected && supportsEnvelope && (
               <select
                 aria-label="Live waveform transfer mode"
@@ -349,7 +361,7 @@ export function ConnectionBar(props: ConnectionBarProps) {
                 {miniDmmEnabledOnScope ? "Mini-DMM ●" : "Mini-DMM"}
               </button>
             )}
-            <button
+            {!openOsc && <button
               className={dmmViewOpen ? "active" : ""}
               disabled={busy && !dmmViewOpen}
               onClick={props.onToggleDmm}
@@ -359,16 +371,16 @@ export function ConnectionBar(props: ConnectionBarProps) {
               )}
             >
               {dmmViewOpen ? "Scope View" : "Multimeter (DMM)"}
-            </button>
+            </button>}
           </div>
           <div className="sep" />
           <div className="ctrl-group" data-tour="tools-controls">
-            <button
+            {!openOsc && <button
               onClick={() => props.onOpenTools("arb")}
               title="Draw, synthesize by math formula, or replay a captured trace into the signal generator (0x14 SET_GEN_WAVE)"
             >
               Arb Wave
-            </button>
+            </button>}
             <button
               onClick={() => props.onOpenTools("gallery")}
               title="Read all saved Gallery waveforms from scope flash (0x17) or offline .zwflsh/.bin backups to preview and save images"
@@ -382,7 +394,7 @@ export function ConnectionBar(props: ConnectionBarProps) {
         </div>
         <span className="status-mono">
           {connected
-            ? "Passive push active (Gallery 2048 B & Stock ASCII auto-detected)"
+            ? openOsc ? "OpenOSC · USB CDC (Experimental)" : "Passive push active (Gallery 2048 B & Stock ASCII auto-detected)"
             : `Offline mode · Drop .zwcap / .bin / .txt files or connect via ${transportName}`}
         </span>
       </div>

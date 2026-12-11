@@ -8,7 +8,7 @@
  */
 
 import {
-  screenByteToVolts,
+  sampleCodeToVolts,
   type CaptureItem,
   type ResolvedScale,
   type WaveformChannel,
@@ -470,7 +470,7 @@ function extractVolts(
     const out = new Float32Array(n);
     for (let i = 0; i < n; i++) {
       const mid = ((ch.min[i] ?? SCREEN_CENTER_ADC) + (ch.max[i] ?? SCREEN_CENTER_ADC)) / 2;
-      out[i] = screenByteToVolts(mid, vPerDiv, vOffset);
+      out[i] = sampleCodeToVolts(ch, mid, vPerDiv, vOffset);
     }
     return out;
   }
@@ -482,7 +482,7 @@ function extractVolts(
   const n = slice.length;
   const out = new Float32Array(n);
   for (let i = 0; i < n; i++) {
-    out[i] = screenByteToVolts(slice[i] ?? SCREEN_CENTER_ADC, vPerDiv, vOffset);
+    out[i] = sampleCodeToVolts(ch, slice[i] ?? SCREEN_CENTER_ADC, vPerDiv, vOffset);
   }
   return out;
 }
@@ -525,6 +525,7 @@ export function computeMathTrace(
   if (!config.enabled || !capture || capture.kind === "lcd-screenshot") {
     return null;
   }
+  if (capture.timing && (capture.ch1?.kind === "envelope" || capture.ch2?.kind === "envelope")) return null;
 
   const opDef = getMathOpDef(config.op);
   if (opDef.needsCh1 && !capture.ch1) return null;
@@ -608,7 +609,7 @@ export function computeMathTrace(
     offset = auto.offset;
   }
 
-  const sampleRateHz = capture.scopeState?.sampleRateHz ?? 0;
+  const sampleRateHz = capture.timing ? 1 / capture.timing.stepS : capture.scopeState?.sampleRateHz ?? 0;
   const cutoffHz = estimateFilterCutoffHz(config.filter, filterWindow, sampleRateHz);
 
   const filterTag =

@@ -116,6 +116,16 @@ describe("arb-wave safe math formula parser", () => {
 });
 
 describe("arb-wave capture replay and file import/export", () => {
+  it("replays calibrated ADC and inverted screen ramps with the same rising polarity", () => {
+    const rising = Uint8Array.from({ length: ARB_WAVE_LEN }, (_, i) => i);
+    const adc = makeTestCapture(rising);
+    adc.ch1!.calibration = { zeroCode: 128, voltsPerCode: 0.01 };
+    const screen = makeTestCapture(rising.map((code) => 255 - code));
+    const options = { channel: 1, autoNormalize: false } as const;
+    expect(extractWaveFromCapture(adc, options)).toEqual(rising);
+    expect(extractWaveFromCapture(screen, options)).toEqual(rising);
+  });
+
   it("extracts and inverts screen coordinates from raw FPGA captures and cursor subranges", () => {
     // 1024-sample ramp from screen top (0 -> DAC 255) to bottom (255 -> DAC 0)
     const raw = new Uint8Array(1024);

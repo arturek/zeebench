@@ -62,6 +62,8 @@ import {
   type XyData,
 } from "../dsp/xy.ts";
 import {
+  captureTimeAtUnitX,
+  captureTimeSpanS,
   computeChannelStats,
   getSampleCount,
   sampleChannelAtUnitX,
@@ -75,7 +77,6 @@ import {
   type MetricKey,
 } from "../model/metrics.ts";
 import {
-  HORIZONTAL_DIVS,
   PIXELS_PER_DIV,
   formatDuty,
   formatFreq,
@@ -262,9 +263,9 @@ export function MeasurementPanel({
   };
 
   const readonly = scale.fromMetadata;
-  const totalTimeS = (scale.tPerDivMs / 1000) * HORIZONTAL_DIVS;
-  const t1S = cursors.x1 * totalTimeS;
-  const t2S = cursors.x2 * totalTimeS;
+  const totalTimeS = captureTimeSpanS(capture, scale);
+  const t1S = captureTimeAtUnitX(capture, scale, cursors.x1);
+  const t2S = captureTimeAtUnitX(capture, scale, cursors.x2);
   const dtS = Math.abs(t2S - t1S);
   const cursorFreqHz = dtS > 0 ? 1 / dtS : Number.NaN;
 
@@ -477,7 +478,7 @@ export function MeasurementPanel({
         </div>
         <div className="meta-note">
           {readonly
-            ? `Scales from capture metadata (${st?.timebaseLabel}/div)`
+            ? `Scales from capture metadata (${st?.timebaseLabel ?? formatTime(scale.tPerDivMs / 1000)}/div)`
             : "Manual scales (applies to uncalibrated ASCII dumps)"}
         </div>
       </section>
@@ -1169,7 +1170,7 @@ export function MeasurementPanel({
       )}
 
       {/* Protocol Decoder (UART / I²C / SPI / PWM — works on raw & Gallery captures) */}
-      {!isXy && !isFft && (
+      {!isXy && !isFft && !(capture?.timing && capture.kind === "live-envelope") && (
         <section className={`panel-section ${protocolOpen ? "" : "collapsed"}`}>
           <h3>
             <button
@@ -1870,12 +1871,14 @@ export function MeasurementPanel({
               })()
             ) : (
               <>
-                <div className="readout-row">
-                  <span className="ch1-dot">CH1 ΔV</span>
-                  <span>
-                    {formatVolts(dvCh1)} ({formatVolts(y1Ch1)} / {formatVolts(y2Ch1)})
-                  </span>
-                </div>
+                {(!capture || capture.ch1) && (
+                  <div className="readout-row">
+                    <span className="ch1-dot">CH1 ΔV</span>
+                    <span>
+                      {formatVolts(dvCh1)} ({formatVolts(y1Ch1)} / {formatVolts(y2Ch1)})
+                    </span>
+                  </div>
+                )}
                 {capture?.ch2 && (
                   <div className="readout-row">
                     <span className="ch2-dot">CH2 ΔV</span>
@@ -1924,6 +1927,11 @@ export function MeasurementPanel({
             </thead>
             <tbody>
               <tr>
+                <td>Span</td>
+                <td>{gatedCh1 ? formatTime(gatedCh1.spanS) : "—"}</td>
+                {gatedCh2 && <td>{formatTime(gatedCh2.spanS)}</td>}
+              </tr>
+              <tr>
                 <td>Vpp</td>
                 <td>{gatedCh1 ? formatVolts(gatedCh1.pkPkV) : "—"}</td>
                 {gatedCh2 && <td>{formatVolts(gatedCh2.pkPkV)}</td>}
@@ -1965,8 +1973,8 @@ export function MeasurementPanel({
               </tr>
               <tr>
                 <td>+Pulses</td>
-                <td>{gatedCh1 ? gatedCh1.pulseCount : "—"}</td>
-                {gatedCh2 && <td>{gatedCh2.pulseCount}</td>}
+                <td>{gatedCh1 && Number.isFinite(gatedCh1.pulseCount) ? gatedCh1.pulseCount : "—"}</td>
+                {gatedCh2 && <td>{Number.isFinite(gatedCh2.pulseCount) ? gatedCh2.pulseCount : "—"}</td>}
               </tr>
               <tr>
                 <td>Rise 10–90%</td>
@@ -1995,6 +2003,12 @@ export function MeasurementPanel({
               <span className="k">Time span</span>
               <span>{formatTime(totalTimeS)}</span>
             </div>
+            {capture.timing && capture.kind !== "live-envelope" && (
+              <div className="readout-row">
+                <span className="k">Sample rate</span>
+                <span>{formatSampleRate(1 / capture.timing.stepS)}</span>
+              </div>
+            )}
             {st && (
               <>
                 <div className="readout-row">

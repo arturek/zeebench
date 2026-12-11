@@ -11,7 +11,7 @@
 
 import { toHex } from "../protocol/bytes.ts";
 import { calcCh340Divisor, type Ch340Divisor } from "./ch340-math.ts";
-import type { TransportMode } from "./platform.ts";
+import type { ByteStreamTransport } from "./byte-transport.ts";
 
 export const CH340_REQ_READ_VERSION = 0x5f;
 export const CH340_REQ_WRITE_REG = 0x9a;
@@ -30,18 +30,11 @@ export const CH340_USB_FILTERS: USBDeviceFilter[] = [
   { vendorId: 0x1a86 },
 ];
 
-export interface ByteTransport {
-  readonly transportKind?: TransportMode;
+export interface ByteTransport extends ByteStreamTransport {
   readonly baudRate: number;
-  readonly deviceLabel: string;
   readonly chipVersion: string;
-  readonly isConnected: boolean;
-  write(bytes: Uint8Array): Promise<void>;
   setBaud(baudRate: number): Promise<Ch340Divisor>;
   setModemLines?(dtr: boolean, rts: boolean): Promise<void>;
-  onData(listener: (chunk: Uint8Array) => void): () => void;
-  onDisconnect(listener: (reason?: string) => void): () => void;
-  close(): Promise<void>;
 }
 
 export interface Ch340ConnectOptions {

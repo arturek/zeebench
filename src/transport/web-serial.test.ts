@@ -2,7 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import {
   detectHostPlatform,
   getDefaultTransportMode,
+  normalizeDeviceFamily,
   normalizeTransportMode,
+  resolveEffectiveTransportMode,
 } from "./platform.ts";
 import {
   DEFAULT_SERIAL_BUFFER_SIZE,
@@ -191,9 +193,86 @@ describe("getDefaultTransportMode", () => {
     expect(normalizeTransportMode("invalid")).toBeNull();
     expect(normalizeTransportMode(undefined)).toBeNull();
   });
+
+  it("normalizes persisted device families safely", () => {
+    expect(normalizeDeviceFamily("auto")).toBe("auto");
+    expect(normalizeDeviceFamily("zeeweii")).toBe("zeeweii");
+    expect(normalizeDeviceFamily("openosc")).toBe("openosc");
+    expect(normalizeDeviceFamily("invalid")).toBe("auto");
+    expect(normalizeDeviceFamily(undefined)).toBe("auto");
+  });
+
+  it("resolves effective transport mode per device family", () => {
+    expect(
+      resolveEffectiveTransportMode({
+        family: "openosc",
+        preferredTransport: "webusb",
+        defaultTransport: "webusb",
+        webSerialAvailable: false,
+        webUsbAvailable: true,
+      }),
+    ).toBe("webserial");
+
+    expect(
+      resolveEffectiveTransportMode({
+        family: "auto",
+        preferredTransport: "webusb",
+        defaultTransport: "webserial",
+        webSerialAvailable: true,
+        webUsbAvailable: true,
+      }),
+    ).toBe("webusb");
+
+    expect(
+      resolveEffectiveTransportMode({
+        family: "zeeweii",
+        preferredTransport: "webserial",
+        defaultTransport: "webusb",
+        webSerialAvailable: false,
+        webUsbAvailable: true,
+      }),
+    ).toBe("webusb");
+
+    expect(
+      resolveEffectiveTransportMode({
+        family: "auto",
+        preferredTransport: null,
+        defaultTransport: "webserial",
+        webSerialAvailable: true,
+        webUsbAvailable: true,
+      }),
+    ).toBe("webserial");
+  });
 });
 
 describe("WebSerialTransport", () => {
+  it("asserts CDC DTR once and streams bytes through the common transport", async () => {
+    const port = new MockSerialPort();
+    port.getInfo = () => ({ usbVendorId: 0x0483, usbProductId: 0x572a });
+    const transport = await WebSerialTransport.openCdc(port);
+    expect(port.signalCalls).toEqual([{ dataTerminalReady: true, requestToSend: false }]);
+    const listener = vi.fn();
+    transport.onData(listener);
+    port.pushRx(Uint8Array.of(10, 0, 255));
+    await vi.waitFor(() => expect(listener).toHaveBeenCalledWith(Uint8Array.of(10, 0, 255)));
+    await transport.close();
+    expect(port.closeCalls).toBe(1);
+  });
+
+  it("logs a CDC signal failure and leaves the serial port usable", async () => {
+    const port = new MockSerialPort();
+    port.failSetSignals = true;
+    const onWarning = vi.fn();
+    const onError = vi.fn();
+    const transport = await WebSerialTransport.openCdc(port, { onWarning, onError });
+    expect(onWarning).toHaveBeenCalledWith(expect.stringContaining("Could not set CDC modem signals"));
+    expect(onError).not.toHaveBeenCalled();
+    await transport.write(Uint8Array.of(42));
+    expect(port.writtenChunks).toEqual([Uint8Array.of(42)]);
+    expect(port.closeCalls).toBe(0);
+    await transport.close();
+  });
+
   it("opens with 64 KiB buffer, clears DTR/RTS best-effort, and streams RX/TX", async () => {
     const port = new MockSerialPort();
     port.failSetSignals = true; // Should not fail open when driver rejects setSignals

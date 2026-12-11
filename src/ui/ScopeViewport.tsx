@@ -20,7 +20,7 @@ import {
 } from "../dsp/protocol-decode.ts";
 import type { PlotMode, XyData } from "../dsp/xy.ts";
 import type { TransportMode } from "../transport/platform.ts";
-import { getSampleCount, type CaptureItem, type ResolvedScale } from "../model/capture.ts";
+import { captureZeroOffsetPx, getSampleCount, type CaptureItem, type ResolvedScale } from "../model/capture.ts";
 import type { MetricKey } from "../model/metrics.ts";
 import {
   UNIT_VIEW,
@@ -122,6 +122,7 @@ export interface ScopeViewportProps {
   onRemoteSetTriggerLevelPx?: (px: number) => void;
   onRemoteRunAction?: (actionId: number) => void;
   onConnect: () => void;
+  openOscConnected: boolean;
   onCaptureFpga: () => void;
   onCaptureLcd: () => void;
   onStartTour: () => void;
@@ -271,12 +272,12 @@ export function ScopeViewport(props: ScopeViewportProps) {
 
   const baseCh1OffPx: number | null = remoteState
     ? remoteState.ch1.vertOffsetPx
-    : (capture?.scopeState?.ch1?.zeroVoltPixels ?? (capture?.ch1 ? 0 : null));
+    : (capture?.scopeState?.ch1?.zeroVoltPixels ?? captureZeroOffsetPx(capture?.ch1));
   const baseCh2OffPx: number | null = remoteState
     ? remoteState.ch2Enabled
       ? remoteState.ch2.vertOffsetPx
       : null
-    : (capture?.scopeState?.ch2?.zeroVoltPixels ?? (capture?.ch2 ? 0 : null));
+    : (capture?.scopeState?.ch2?.zeroVoltPixels ?? captureZeroOffsetPx(capture?.ch2));
 
   const effectiveCh1OffPx: number | null =
     remoteEditable && remoteDraft?.handle === "ch1"
@@ -1223,7 +1224,9 @@ export function ScopeViewport(props: ScopeViewportProps) {
               </div>
               <p className="stage-welcome-sub">
                 {props.connected
-                  ? "Scope connected — grab a waveform or screenshot, or take a quick tour of this UI."
+                  ? props.openOscConnected
+                    ? "OpenOSC connected. Capture a waveform or start a live preview."
+                    : "Scope connected — grab a waveform or screenshot, or take a quick tour of this UI."
                   : props.transportAvailable
                     ? `Connect a Zeeweii scope via ${props.transportMode === "webserial" ? "Web Serial" : "WebUSB"}, take a short introduction to this UI, or load a waveform.`
                     : "Web Serial / WebUSB requires Chrome or Edge — take a short UI tour, try demo traces, or open a saved file."}
@@ -1238,15 +1241,15 @@ export function ScopeViewport(props: ScopeViewportProps) {
                       disabled={props.busy}
                       onClick={props.onCaptureFpga}
                     >
-                      FPGA Capture
+                      {props.openOscConnected ? "Capture Waveform" : "FPGA Capture"}
                     </button>
-                    <button
+                    {!props.openOscConnected && <button
                       type="button"
                       disabled={props.busy}
                       onClick={props.onCaptureLcd}
                     >
                       LCD Screenshot
-                    </button>
+                    </button>}
                   </>
                 ) : (
                   <button
@@ -1590,7 +1593,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
             </>
           )}
 
-          {!isXy && !isFft && (
+          {!isXy && !isFft && !(capture?.timing && capture.kind === "live-envelope") && (
             <button
               type="button"
               className={props.protocolConfig.enabled ? "primary" : ""}
@@ -1604,7 +1607,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
             </button>
           )}
 
-          <button
+          {(!capture?.timing || (capture.kind !== "live-envelope" && capture.ch1 && capture.ch2)) && <button
             type="button"
             className={isXy ? "primary" : ""}
             disabled={isLcd}
@@ -1612,9 +1615,9 @@ export function ScopeViewport(props: ScopeViewportProps) {
             onClick={() => props.onPlotModeChange(isXy ? "yt" : "xy")}
           >
             XY
-          </button>
+          </button>}
 
-          <button
+          {(!capture?.timing || capture.kind !== "live-envelope") && <button
             type="button"
             className={isFft ? "primary" : ""}
             disabled={isLcd}
@@ -1622,7 +1625,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
             onClick={() => props.onPlotModeChange(isFft ? "yt" : "fft")}
           >
             FFT
-          </button>
+          </button>}
 
           {isXy && (
             <button

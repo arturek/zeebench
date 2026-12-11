@@ -3,10 +3,9 @@
  * for the big-readout measurement HUD and Auto-Measurements table.
  */
 
-import { screenByteToVolts, type WaveformChannel } from "./capture.ts";
+import { computeChannelStats, type WaveformChannel } from "./capture.ts";
 import type { ChannelMeasurements } from "../parsers/screenshot.ts";
 import {
-  SCREEN_CENTER_ADC,
   formatDuty,
   formatFreq,
   formatTime,
@@ -103,39 +102,9 @@ export function computeFallbackMeasurements(
   vPerDiv: number,
   vOffset: number,
 ): ChannelMeasurements | null {
-  if (!ch) return null;
-
-  let minV = Number.POSITIVE_INFINITY;
-  let maxV = Number.NEGATIVE_INFINITY;
-  let sumV = 0;
-  let sumSqV = 0;
-  let count = 0;
-
-  if (ch.kind === "raw") {
-    count = ch.samples.length;
-    if (count === 0) return null;
-    for (let i = 0; i < count; i++) {
-      const v = screenByteToVolts(ch.samples[i] ?? SCREEN_CENTER_ADC, vPerDiv, vOffset);
-      if (v < minV) minV = v;
-      if (v > maxV) maxV = v;
-      sumV += v;
-      sumSqV += v * v;
-    }
-  } else {
-    count = Math.min(ch.min.length, ch.max.length);
-    if (count === 0) return null;
-    for (let i = 0; i < count; i++) {
-      const v1 = screenByteToVolts(ch.min[i] ?? SCREEN_CENTER_ADC, vPerDiv, vOffset);
-      const v2 = screenByteToVolts(ch.max[i] ?? SCREEN_CENTER_ADC, vPerDiv, vOffset);
-      const lo = Math.min(v1, v2);
-      const hi = Math.max(v1, v2);
-      const mid = (v1 + v2) / 2;
-      if (lo < minV) minV = lo;
-      if (hi > maxV) maxV = hi;
-      sumV += mid;
-      sumSqV += mid * mid;
-    }
-  }
+  const stats = computeChannelStats(ch, vPerDiv, vOffset);
+  if (!stats) return null;
+  const { minV, maxV, avgV, rmsV } = stats;
 
   return {
     freqHz: Number.NaN,
@@ -146,8 +115,8 @@ export function computeFallbackMeasurements(
     minV,
     topV: Number.NaN,
     baseV: Number.NaN,
-    avgV: sumV / count,
-    rmsV: Math.sqrt(sumSqV / count),
+    avgV,
+    rmsV,
     posWidthS: Number.NaN,
     negWidthS: Number.NaN,
     posDutyPct: Number.NaN,

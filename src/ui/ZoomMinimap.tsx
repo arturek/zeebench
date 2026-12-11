@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { mathValueToUnitY, type ComputedMathTrace } from "../dsp/math.ts";
-import { getSampleCount, type CaptureItem, type WaveformChannel } from "../model/capture.ts";
+import { getSampleCount, toScreenChannel, type CaptureItem, type WaveformChannel } from "../model/capture.ts";
 import {
   UNIT_VIEW,
   X_LIMITS,
@@ -39,6 +39,7 @@ function getSlice(
   capture: CaptureItem,
   useVisibleSlice: boolean,
 ): WaveformChannel {
+  ch = toScreenChannel(ch);
   if (ch.kind === "envelope" || !useVisibleSlice || !capture.visibleRange) {
     return ch;
   }

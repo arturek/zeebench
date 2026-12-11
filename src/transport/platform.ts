@@ -10,7 +10,14 @@
  */
 
 export type TransportMode = "webusb" | "webserial";
+export type DeviceFamily = "auto" | "zeeweii" | "openosc";
 export type HostPlatform = "windows" | "macos" | "linux" | "android" | "unknown";
+
+export const DEVICE_FAMILY_LABELS: Record<DeviceFamily, string> = {
+  auto: "Auto",
+  zeeweii: "Zeeweii",
+  openosc: "OpenOSC",
+};
 
 interface NavigatorWithUAData extends Navigator {
   userAgentData?: {
@@ -80,4 +87,37 @@ export function normalizeTransportMode(value: unknown): TransportMode | null {
     return value;
   }
   return null;
+}
+
+export function normalizeDeviceFamily(value: unknown): DeviceFamily {
+  if (value === "auto" || value === "zeeweii" || value === "openosc") {
+    return value;
+  }
+  return "auto";
+}
+
+export function resolveEffectiveTransportMode(options: {
+  family: DeviceFamily;
+  preferredTransport: TransportMode | null;
+  defaultTransport: TransportMode;
+  webSerialAvailable: boolean;
+  webUsbAvailable: boolean;
+}): TransportMode {
+  const {
+    family,
+    preferredTransport,
+    defaultTransport,
+    webSerialAvailable,
+    webUsbAvailable,
+  } = options;
+  if (family === "openosc") {
+    return "webserial";
+  }
+  if (preferredTransport === "webserial") {
+    return webSerialAvailable || !webUsbAvailable ? "webserial" : "webusb";
+  }
+  if (preferredTransport === "webusb") {
+    return webUsbAvailable || !webSerialAvailable ? "webusb" : "webserial";
+  }
+  return defaultTransport;
 }

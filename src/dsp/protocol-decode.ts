@@ -7,7 +7,7 @@
  */
 
 import {
-  screenByteToVolts,
+  sampleCodeToVolts,
   type CaptureItem,
   type ResolvedScale,
   type WaveformChannel,
@@ -218,7 +218,7 @@ function extractChannelVolts(
     const out = new Float32Array(n);
     for (let i = 0; i < n; i++) {
       const mid = ((ch.min[i] ?? SCREEN_CENTER_ADC) + (ch.max[i] ?? SCREEN_CENTER_ADC)) / 2;
-      out[i] = screenByteToVolts(mid, vPerDiv, vOffset);
+      out[i] = sampleCodeToVolts(ch, mid, vPerDiv, vOffset);
     }
     return out;
   }
@@ -230,7 +230,7 @@ function extractChannelVolts(
   const n = slice.length;
   const out = new Float32Array(n);
   for (let i = 0; i < n; i++) {
-    out[i] = screenByteToVolts(slice[i] ?? SCREEN_CENTER_ADC, vPerDiv, vOffset);
+    out[i] = sampleCodeToVolts(ch, slice[i] ?? SCREEN_CENTER_ADC, vPerDiv, vOffset);
   }
   return out;
 }
@@ -796,11 +796,31 @@ export function decodeCaptureProtocol(
   config: ProtocolDecodeConfig,
   useVisibleSlice: boolean,
 ): ProtocolDecodeResult | null {
+  const result = decodeCaptureProtocolRelative(capture, scale, config, useVisibleSlice);
+  const originS = capture?.timing?.startS ?? 0;
+  if (!result || originS === 0) return result;
+  return {
+    ...result,
+    items: result.items.map((item) => ({
+      ...item,
+      startTimeS: originS + item.startTimeS,
+      endTimeS: originS + item.endTimeS,
+    })),
+  };
+}
+
+function decodeCaptureProtocolRelative(
+  capture: CaptureItem | null,
+  scale: ResolvedScale,
+  config: ProtocolDecodeConfig,
+  useVisibleSlice: boolean,
+): ProtocolDecodeResult | null {
   if (!config.enabled || !capture || capture.kind === "lcd-screenshot") {
     return null;
   }
 
   const fromEnvelope = capture.ch1?.kind === "envelope" || capture.ch2?.kind === "envelope";
+  if (capture.timing && fromEnvelope) return null;
   const totalTimeS = (scale.tPerDivMs / 1000) * HORIZONTAL_DIVS;
 
   if (config.protocol !== "i2c" && config.protocol !== "spi") {
@@ -840,8 +860,9 @@ export function decodeCaptureProtocol(
     }
     const isNewDecoder = config.protocol !== "uart" && config.protocol !== "pwm";
     const sampleRate = isNewDecoder && !fromEnvelope ? capture.scopeState?.sampleRateHz : undefined;
-    const dtS = sampleRate && sampleRate > 0 ? 1 / sampleRate :
-      volts.length > 1 ? totalTimeS / (volts.length - 1) : 0;
+    const dtS = capture.timing?.stepS ?? (
+      sampleRate && sampleRate > 0 ? 1 / sampleRate : volts.length > 1 ? totalTimeS / (volts.length - 1) : 0
+    );
     const dig = thresholdToDigital(volts, config.autoThreshold, differential ? config.modbusThresholdV : manualThr);
 
     const thr1 = !differential && config.channel === "ch1" ? dig.thresholdV : null;
@@ -937,7 +958,7 @@ export function decodeCaptureProtocol(
   const v1 = extractChannelVolts(capture, capture.ch1, scale.vPerDivCh1, scale.vOffCh1, useVisibleSlice);
   const v2 = extractChannelVolts(capture, capture.ch2, scale.vPerDivCh2, scale.vOffCh2, useVisibleSlice);
   const n = Math.min(v1.length, v2.length);
-  const dtS = n > 1 ? totalTimeS / (n - 1) : 0;
+  const dtS = capture.timing?.stepS ?? (n > 1 ? totalTimeS / (n - 1) : 0);
 
   const d1 = thresholdToDigital(v1.subarray(0, n), config.autoThreshold, config.thresholdCh1V);
   const d2 = thresholdToDigital(v2.subarray(0, n), config.autoThreshold, config.thresholdCh2V);

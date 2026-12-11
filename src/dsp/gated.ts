@@ -6,7 +6,7 @@
  */
 
 import {
-  screenByteToVolts,
+  sampleCodeToVolts,
   type CaptureItem,
   type WaveformChannel,
 } from "../model/capture.ts";
@@ -411,12 +411,40 @@ export function computeCursorGatedMeasurements(
   const i0 = Math.max(0, Math.min(totalLen - 1, Math.round(loFrac * (totalLen - 1))));
   const i1 = Math.max(i0, Math.min(totalLen - 1, Math.round(hiFrac * (totalLen - 1))));
   const count = i1 - i0 + 1;
+  const dtS = capture.timing?.stepS ?? (totalLen > 1 && totalTimeS > 0 ? totalTimeS / (totalLen - 1) : 0);
+
+  if (capture.timing && ch.kind === "envelope") {
+    let minV = Number.POSITIVE_INFINITY;
+    let maxV = Number.NEGATIVE_INFINITY;
+    for (let i = i0; i <= i1; i++) {
+      const a = sampleCodeToVolts(ch, ch.min[i]!, vPerDiv, vOffset);
+      const b = sampleCodeToVolts(ch, ch.max[i]!, vPerDiv, vOffset);
+      minV = Math.min(minV, a, b);
+      maxV = Math.max(maxV, a, b);
+    }
+    return {
+      sampleCount: count,
+      spanS: (count - 1) * dtS,
+      minV,
+      maxV,
+      pkPkV: maxV - minV,
+      meanV: NaN,
+      rmsV: NaN,
+      baseV: NaN,
+      topV: NaN,
+      freqHz: NaN,
+      periodS: NaN,
+      dutyPct: NaN,
+      pulseCount: NaN,
+      riseTimeS: NaN,
+      fallTimeS: NaN,
+    };
+  }
 
   const volts = new Float32Array(count);
   for (let i = 0; i < count; i++) {
-    volts[i] = screenByteToVolts(getByte(i0 + i), vPerDiv, vOffset);
+    volts[i] = sampleCodeToVolts(ch, getByte(i0 + i), vPerDiv, vOffset);
   }
 
-  const dtS = totalLen > 1 && totalTimeS > 0 ? totalTimeS / (totalLen - 1) : 0;
   return computeGatedMeasurementsFromVolts(volts, dtS);
 }

@@ -3395,6 +3395,12 @@ button.ghost:hover:not(:disabled) {
   color: var(--muted);
 }
 
+.conn-family-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
 .conn-method-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3402,6 +3408,7 @@ button.ghost:hover:not(:disabled) {
 }
 
 @media (max-width: 640px) {
+  .conn-family-grid,
   .conn-method-grid {
     grid-template-columns: 1fr;
   }

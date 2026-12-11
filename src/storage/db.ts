@@ -45,7 +45,12 @@ import {
   type EnvelopeStyle,
   type ViewMode,
 } from "../plot/scope-canvas.ts";
-import { normalizeTransportMode, type TransportMode } from "../transport/platform.ts";
+import {
+  normalizeDeviceFamily,
+  normalizeTransportMode,
+  type DeviceFamily,
+  type TransportMode,
+} from "../transport/platform.ts";
 
 const DB_NAME = "zeebench-v1";
 const STORE_CAPTURES = "captures";
@@ -55,6 +60,7 @@ export type ThemeMode = "dark" | "light" | "auto";
 export type LiveWaveformMode = "fast" | "full";
 
 export interface AppSettings {
+  deviceFamily: DeviceFamily;
   transportMode: TransportMode | null;
   hasConnectedOnce: boolean;
   windowsMhsNoticeDismissed: boolean;
@@ -87,6 +93,7 @@ export interface AppSettings {
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
+  deviceFamily: "auto",
   transportMode: null,
   hasConnectedOnce: false,
   windowsMhsNoticeDismissed: false,
@@ -149,6 +156,7 @@ export function loadSettings(): AppSettings {
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
+      deviceFamily: normalizeDeviceFamily(parsed.deviceFamily),
       transportMode: normalizeTransportMode(parsed.transportMode),
       hasConnectedOnce: Boolean(parsed.hasConnectedOnce),
       windowsMhsNoticeDismissed: Boolean(parsed.windowsMhsNoticeDismissed),

@@ -10,6 +10,7 @@
 import { extractXyData, type XyData } from "../dsp/xy.ts";
 import {
   getSampleCount,
+  toScreenChannel,
   resolveCaptureScale,
   type CaptureItem,
   type ManualScale,
@@ -145,6 +146,7 @@ function getEffectiveChannelSlice(
   ch: WaveformChannel,
   useVisibleSlice: boolean,
 ): WaveformChannel {
+  ch = toScreenChannel(ch);
   if (ch.kind === "envelope") return ch;
   if (!useVisibleSlice || !capture.visibleRange) return ch;
   const start = Math.max(0, Math.min(ch.samples.length, capture.visibleRange.start));

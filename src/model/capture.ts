@@ -25,18 +25,21 @@ export type CaptureKind =
   | "ascii-dump"
   | "lcd-screenshot";
 
-export type WaveformChannel =
+export type WaveformChannel = {
+  /** ADC-code calibration. Legacy captures contain screen-coordinate bytes. */
+  calibration?: { voltsPerCode: number; zeroCode: number };
+} & (
   | {
       kind: "raw";
-      /** Screen-coordinate samples (0 = top/positive, 127 = 0V center, 255 = bottom/negative). */
+      /** Calibrated ADC codes or legacy inverted screen-coordinate bytes. */
       samples: Uint8Array;
     }
   | {
       kind: "envelope";
-      /** Screen-coordinate per-pixel min/max arrays (300 px). */
+      /** Minimum and maximum codes in the stored coordinate system. */
       min: Uint8Array;
       max: Uint8Array;
-    };
+    });
 
 export interface LcdImageData {
   width: number;
@@ -51,6 +54,8 @@ export interface CaptureItem {
   title: string;
   createdAt: string;
   deviceModel: string;
+  deviceFirmware?: string;
+  timing?: { startS: number; stepS: number };
   rawBytes: Uint8Array;
   ch1: WaveformChannel | null;
   ch2: WaveformChannel | null;
@@ -94,6 +99,7 @@ export interface ChannelStats {
   minV: number;
   maxV: number;
   avgV: number;
+  rmsV: number;
 }
 
 export interface SampleReadout {
@@ -122,7 +128,7 @@ export function sampleChannelAtUnitX(
     const mn = ch.min[idx] ?? SCREEN_CENTER_ADC;
     const mx = ch.max[idx] ?? SCREEN_CENTER_ADC;
     const mid = (mn + mx) / 2;
-    return { index: idx, screenByte: mid, volts: screenByteToVolts(mid, vPerDiv, vOffset) };
+    return { index: idx, screenByte: sampleCodeToScreenByte(ch, mid), volts: sampleCodeToVolts(ch, mid, vPerDiv, vOffset) };
   }
   const slice =
     useVisibleSlice && capture.visibleRange
@@ -131,10 +137,10 @@ export function sampleChannelAtUnitX(
   if (slice.length === 0) return null;
   const idx = Math.round(clamped * (slice.length - 1));
   const raw = slice[idx] ?? SCREEN_CENTER_ADC;
-  return { index: idx, screenByte: raw, volts: screenByteToVolts(raw, vPerDiv, vOffset) };
+  return { index: idx, screenByte: sampleCodeToScreenByte(ch, raw), volts: sampleCodeToVolts(ch, raw, vPerDiv, vOffset) };
 }
 
-function makeId(): string {
+export function makeId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
   }
@@ -149,6 +155,45 @@ export function screenByteToVolts(screenByte: number, vPerDiv: number, vOffset: 
   return vOffset + ((SCREEN_CENTER_ADC - screenByte) * vPerDiv) / PIXELS_PER_DIV;
 }
 
+export function sampleCodeToVolts(ch: WaveformChannel, code: number, vPerDiv: number, vOffset: number): number {
+  const c = ch.calibration;
+  return c ? (code - c.zeroCode) * c.voltsPerCode : screenByteToVolts(code, vPerDiv, vOffset);
+}
+
+function sampleCodeToScreenByte(ch: WaveformChannel, code: number): number {
+  return ch.calibration ? 255 - code : code;
+}
+
+const screenChannels = new WeakMap<WaveformChannel, WaveformChannel>();
+
+/** Project ADC codes to screen coordinates without changing the saved samples. */
+export function toScreenChannel(ch: WaveformChannel): WaveformChannel {
+  if (!ch.calibration) return ch;
+  const existing = screenChannels.get(ch);
+  if (existing) return existing;
+  const invert = (codes: Uint8Array) => codes.map((code) => sampleCodeToScreenByte(ch, code));
+  const screen: WaveformChannel = ch.kind === "raw"
+    ? { kind: "raw", samples: invert(ch.samples) }
+    : { kind: "envelope", min: invert(ch.max), max: invert(ch.min) };
+  screenChannels.set(ch, screen);
+  return screen;
+}
+
+export function captureZeroOffsetPx(ch: WaveformChannel | null | undefined): number | null {
+  if (!ch) return null;
+  return ch.calibration ? SCREEN_CENTER_ADC - sampleCodeToScreenByte(ch, ch.calibration.zeroCode) : 0;
+}
+
+export function captureTimeSpanS(capture: CaptureItem | null, scale: Pick<ResolvedScale, "tPerDivMs">): number {
+  return capture?.timing
+    ? Math.max(0, getSampleCount(capture) - 1) * capture.timing.stepS
+    : (scale.tPerDivMs / 1000) * HORIZONTAL_DIVS;
+}
+
+export function captureTimeAtUnitX(capture: CaptureItem | null, scale: Pick<ResolvedScale, "tPerDivMs">, unitX: number): number {
+  return (capture?.timing?.startS ?? 0) + unitX * captureTimeSpanS(capture, scale);
+}
+
 /**
  * Resolve the active scale for a capture without ever mutating manual scales.
  */
@@ -158,9 +203,17 @@ export function resolveCaptureScale(
 ): ResolvedScale {
   const s = capture?.scopeState ?? null;
   if (!s) {
+    const c1 = capture?.ch1?.calibration;
+    const c2 = capture?.ch2?.calibration;
+    const spanS = captureTimeSpanS(capture, manual);
     return {
       ...manual,
-      fromMetadata: false,
+      vPerDivCh1: c1 ? c1.voltsPerCode * PIXELS_PER_DIV : manual.vPerDivCh1,
+      vPerDivCh2: c2 ? c2.voltsPerCode * PIXELS_PER_DIV : manual.vPerDivCh2,
+      vOffCh1: c1 ? (128 - c1.zeroCode) * c1.voltsPerCode : manual.vOffCh1,
+      vOffCh2: c2 ? (128 - c2.zeroCode) * c2.voltsPerCode : manual.vOffCh2,
+      tPerDivMs: spanS > 0 ? spanS * 1000 / HORIZONTAL_DIVS : manual.tPerDivMs,
+      fromMetadata: Boolean(c1 || c2 || capture?.timing),
       probeCh1: null,
       probeCh2: null,
       couplingCh1: null,
@@ -204,29 +257,43 @@ export function computeChannelStats(
     let minV = Number.POSITIVE_INFINITY;
     let maxV = Number.NEGATIVE_INFINITY;
     let sumV = 0;
+    let sumSqV = 0;
     for (let i = 0; i < ch.samples.length; i++) {
-      const v = screenByteToVolts(ch.samples[i] ?? SCREEN_CENTER_ADC, vPerDiv, vOffset);
+      const v = sampleCodeToVolts(ch, ch.samples[i] ?? SCREEN_CENTER_ADC, vPerDiv, vOffset);
       if (v < minV) minV = v;
       if (v > maxV) maxV = v;
       sumV += v;
+      sumSqV += v * v;
     }
-    return { count: ch.samples.length, minV, maxV, avgV: sumV / ch.samples.length };
+    const count = ch.samples.length;
+    return { count, minV, maxV, avgV: sumV / count, rmsV: Math.sqrt(sumSqV / count) };
   }
   const n = Math.min(ch.min.length, ch.max.length);
   if (n === 0) return null;
   let minV = Number.POSITIVE_INFINITY;
   let maxV = Number.NEGATIVE_INFINITY;
   let sumV = 0;
+  let sumSqV = 0;
   for (let i = 0; i < n; i++) {
-    const v1 = screenByteToVolts(ch.min[i] ?? SCREEN_CENTER_ADC, vPerDiv, vOffset);
-    const v2 = screenByteToVolts(ch.max[i] ?? SCREEN_CENTER_ADC, vPerDiv, vOffset);
+    const v1 = sampleCodeToVolts(ch, ch.min[i] ?? SCREEN_CENTER_ADC, vPerDiv, vOffset);
+    const v2 = sampleCodeToVolts(ch, ch.max[i] ?? SCREEN_CENTER_ADC, vPerDiv, vOffset);
     const lo = Math.min(v1, v2);
     const hi = Math.max(v1, v2);
     if (lo < minV) minV = lo;
     if (hi > maxV) maxV = hi;
-    sumV += (v1 + v2) / 2;
+    if (!ch.calibration) {
+      const mid = (v1 + v2) / 2;
+      sumV += mid;
+      sumSqV += mid * mid;
+    }
   }
-  return { count: n, minV, maxV, avgV: sumV / n };
+  return {
+    count: n,
+    minV,
+    maxV,
+    avgV: ch.calibration ? NaN : sumV / n,
+    rmsV: ch.calibration ? NaN : Math.sqrt(sumSqV / n),
+  };
 }
 
 // ── Builders from parsed formats ───────────────────────────────────────────
@@ -393,7 +460,7 @@ export function captureFromZwCapRecord(rec: ZwCapRecord, index: number): Capture
 export function capturesToZwCapRecords(captures: readonly CaptureItem[]): ZwCapRecord[] {
   const out: ZwCapRecord[] = [];
   for (const cap of captures) {
-    if (cap.kind === "lcd-screenshot" || !cap.ch1) continue;
+    if (cap.kind === "lcd-screenshot" || cap.timing || !cap.ch1) continue;
     const waveforms: ZwCapWaveform[] = [];
     const pushChannel = (ch: WaveformChannel, num: 1 | 2): void => {
       if (ch.kind === "raw") {
@@ -447,75 +514,34 @@ export function exportCaptureCsv(
   mathTraces: readonly { csvColumn: string; samples: Float32Array }[] = [],
 ): string {
   const n = getSampleCount(capture);
-  if (n === 0 || !capture.ch1) {
-    return "";
-  }
-  const totalTimeS = (scale.tPerDivMs / 1000) * HORIZONTAL_DIVS;
-  const dt = n > 1 ? totalTimeS / (n - 1) : 0;
-  const activeMath = mathTraces.filter((m) => m.samples.length === n);
-  const mathHeader = activeMath.map((m) => `,${m.csvColumn}`).join("");
+  if (!n) return "";
 
-  if (capture.ch1.kind === "envelope") {
-    const hasCh2 = capture.ch2?.kind === "envelope";
-    const lines: string[] = [
-      (hasCh2
-        ? "index,time_s,ch1_min_V,ch1_max_V,ch2_min_V,ch2_max_V"
-        : "index,time_s,ch1_min_V,ch1_max_V") + mathHeader,
-    ];
-    for (let i = 0; i < n; i++) {
-      const t = (i * dt).toExponential(6);
-      const c1Lo = screenByteToVolts(
-        capture.ch1.max[i] ?? SCREEN_CENTER_ADC,
-        scale.vPerDivCh1,
-        scale.vOffCh1,
-      );
-      const c1Hi = screenByteToVolts(
-        capture.ch1.min[i] ?? SCREEN_CENTER_ADC,
-        scale.vPerDivCh1,
-        scale.vOffCh1,
-      );
-      const mSuffix = activeMath.map((m) => `,${(m.samples[i] ?? 0).toFixed(6)}`).join("");
-      if (hasCh2 && capture.ch2?.kind === "envelope") {
-        const c2Lo = screenByteToVolts(
-          capture.ch2.max[i] ?? SCREEN_CENTER_ADC,
-          scale.vPerDivCh2,
-          scale.vOffCh2,
-        );
-        const c2Hi = screenByteToVolts(
-          capture.ch2.min[i] ?? SCREEN_CENTER_ADC,
-          scale.vPerDivCh2,
-          scale.vOffCh2,
-        );
-        lines.push(
-          `${i},${t},${c1Lo.toFixed(6)},${c1Hi.toFixed(6)},${c2Lo.toFixed(6)},${c2Hi.toFixed(6)}${mSuffix}`,
-        );
+  const channels = [
+    { name: "ch1", ch: capture.ch1, div: scale.vPerDivCh1, offset: scale.vOffCh1 },
+    { name: "ch2", ch: capture.ch2, div: scale.vPerDivCh2, offset: scale.vOffCh2 },
+  ];
+  const math = mathTraces.filter((m) => m.samples.length === n);
+  const headers = channels.flatMap(({ name, ch }) => {
+    if (!ch) return [];
+    return ch.kind === "raw" ? [name + "_V"] : [name + "_min_V", name + "_max_V"];
+  });
+  const lines = [["index", "time_s", ...headers, ...math.map((m) => m.csvColumn)].join(",")];
+  const dt = capture.timing?.stepS ?? (n > 1 ? captureTimeSpanS(capture, scale) / (n - 1) : 0);
+  const startS = capture.timing?.startS ?? 0;
+  for (let i = 0; i < n; i++) {
+    const row = [String(i), (startS + i * dt).toExponential(6)];
+    for (const { ch, div, offset } of channels) {
+      if (!ch) continue;
+      if (ch.kind === "raw") {
+        row.push(sampleCodeToVolts(ch, ch.samples[i] ?? SCREEN_CENTER_ADC, div, offset).toFixed(6));
       } else {
-        lines.push(`${i},${t},${c1Lo.toFixed(6)},${c1Hi.toFixed(6)}${mSuffix}`);
+        const a = sampleCodeToVolts(ch, ch.min[i] ?? SCREEN_CENTER_ADC, div, offset);
+        const b = sampleCodeToVolts(ch, ch.max[i] ?? SCREEN_CENTER_ADC, div, offset);
+        row.push(Math.min(a, b).toFixed(6), Math.max(a, b).toFixed(6));
       }
     }
-    return lines.join("\n") + "\n";
-  }
-
-  const hasCh2 = capture.ch2?.kind === "raw";
-  const lines: string[] = [(hasCh2 ? "index,time_s,ch1_V,ch2_V" : "index,time_s,ch1_V") + mathHeader];
-  for (let i = 0; i < n; i++) {
-    const t = (i * dt).toExponential(6);
-    const v1 = screenByteToVolts(
-      capture.ch1.samples[i] ?? SCREEN_CENTER_ADC,
-      scale.vPerDivCh1,
-      scale.vOffCh1,
-    );
-    const mSuffix = activeMath.map((m) => `,${(m.samples[i] ?? 0).toFixed(6)}`).join("");
-    if (hasCh2 && capture.ch2?.kind === "raw") {
-      const v2 = screenByteToVolts(
-        capture.ch2.samples[i] ?? SCREEN_CENTER_ADC,
-        scale.vPerDivCh2,
-        scale.vOffCh2,
-      );
-      lines.push(`${i},${t},${v1.toFixed(6)},${v2.toFixed(6)}${mSuffix}`);
-    } else {
-      lines.push(`${i},${t},${v1.toFixed(6)}${mSuffix}`);
-    }
+    for (const trace of math) row.push((trace.samples[i] ?? 0).toFixed(6));
+    lines.push(row.join(","));
   }
   return lines.join("\n") + "\n";
 }

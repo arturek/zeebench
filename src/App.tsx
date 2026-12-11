@@ -41,6 +41,7 @@ import {
   capturesToZwCapRecords,
   exportCaptureCsv,
   getSampleCount,
+  makeId as makeFreshCaptureId,
   resolveCaptureScale,
   type CaptureItem,
 } from "./model/capture.ts";
@@ -84,7 +85,6 @@ import {
 import { buildZipArchive, isZipArchive } from "./parsers/zip.ts";
 import { serializeZwCap } from "./parsers/zwcap.ts";
 import { parseZwDump } from "./parsers/zwdump.ts";
-import { parseZwEnv } from "./parsers/zwenv.ts";
 import { buildPersistManifest, parseZwFlash } from "./parsers/zwflsh.ts";
 import {
   deserializeWaveformHistory,
@@ -136,12 +136,19 @@ import {
 import {
   detectHostPlatform,
   getDefaultTransportMode,
+  normalizeDeviceFamily,
+  resolveEffectiveTransportMode,
+  type DeviceFamily,
   type TransportMode,
 } from "./transport/platform.ts";
 import {
+  CH340_SERIAL_FILTERS,
   isWebSerialSupported,
   WebSerialTransport,
 } from "./transport/web-serial.ts";
+import { connectOpenOsc, OPENOSC_USB_FILTER, serialDeviceFamily } from "./transport/openosc.ts";
+import type { ScopeSession } from "./transport/scope-session.ts";
+import { createZeeweiiSession } from "./transport/zeeweii-session.ts";
 import {
   flashW806AppImage,
   type FlashProgress,
@@ -208,13 +215,6 @@ const DEFAULT_HISTORY_VIEW: HistoryView = {
   ch2ShiftPx: 0,
 };
 
-function makeFreshCaptureId(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  return `cap_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
-}
-
 function formatScopeCapsLog(info: ScopeInfo): string {
   return `envelope: ${info.supportsEnvelope ? "YES" : "no"}, framed DMM: ${info.supportsDmm ? "YES" : "no"}, arb wave: ${info.supportsGenWave ? "YES" : "no"}, remote ctrl: ${info.supportsControl ? "YES" : "no"}, flash backup: ${info.supportsFlashBackup ? "YES" : "no"}, window: ${info.supportsWindow ? "YES" : "no"}`;
 }
@@ -260,16 +260,14 @@ export function App() {
       }),
     [hostPlatform, webUsbAvailable, webSerialAvailable],
   );
-  const activeTransportMode: TransportMode = (() => {
-    const pref = settings.transportMode;
-    if (pref === "webserial") {
-      return webSerialAvailable || !webUsbAvailable ? "webserial" : "webusb";
-    }
-    if (pref === "webusb") {
-      return webUsbAvailable || !webSerialAvailable ? "webusb" : "webserial";
-    }
-    return defaultTransportMode;
-  })();
+  const activeDeviceFamily: DeviceFamily = normalizeDeviceFamily(settings.deviceFamily);
+  const activeTransportMode: TransportMode = resolveEffectiveTransportMode({
+    family: activeDeviceFamily,
+    preferredTransport: settings.transportMode,
+    defaultTransport: defaultTransportMode,
+    webSerialAvailable,
+    webUsbAvailable,
+  });
   const transportAvailable =
     activeTransportMode === "webserial" ? webSerialAvailable : webUsbAvailable;
 
@@ -277,6 +275,9 @@ export function App() {
   const connectedAtRef = useRef(0);
   const connectedTransportModeRef = useRef<TransportMode | null>(null);
   const linkRef = useRef<ZeeTweakLink | null>(null);
+  const sessionRef = useRef<ScopeSession | null>(null);
+  const openOscPollRunRef = useRef<AbortController | null>(null);
+  const [openOscSession, setOpenOscSession] = useState<ScopeSession | null>(null);
   const pollActiveRef = useRef<PollMode>(null);
   const freezeOnStopRef = useRef(false);
   const skipStopFullCaptureRef = useRef(false);
@@ -455,6 +456,8 @@ export function App() {
       setGenWaveStatus(null);
     }
     const hasEnv = Boolean(info?.supportsEnvelope);
+    const session = sessionRef.current;
+    if (session?.identity.family === "zeeweii") session.capabilities.preview = hasEnv;
     const hasDmm = Boolean(info?.supportsDmm);
     const hasCtrl = Boolean(info?.supportsControl);
     supportsEnvelopeRef.current = hasEnv;
@@ -481,12 +484,22 @@ export function App() {
     }
     livePreviewRafRef.current = null;
     const pending = pendingLivePreviewRef.current;
-    if (pending && pending.kind !== "lcd-screenshot") {
+    if (pending && pending.kind !== "lcd-screenshot" && !pending.timing) {
       setWaveformHistory(waveformHistoryRef.current.slice());
     }
     pendingLivePreviewRef.current = null;
     return pending;
   }, []);
+
+  const stopOpenOscPreview = useCallback(() => {
+    openOscPollRunRef.current?.abort();
+    openOscPollRunRef.current = null;
+    pollActiveRef.current = null;
+    setPollMode(null);
+    setLiveActiveSubmode(null);
+    setLiveFps(null);
+    cancelPendingLivePreview();
+  }, [cancelPendingLivePreview]);
 
   const publishLivePreview = useCallback((item: CaptureItem) => {
     setLivePreview(item);
@@ -503,7 +516,7 @@ export function App() {
   }, []);
 
   const scheduleLivePreview = useCallback((item: CaptureItem) => {
-    if (item.kind !== "lcd-screenshot") {
+    if (item.kind !== "lcd-screenshot" && !item.timing) {
       // Record each capture before requestAnimationFrame coalesces previews.
       const history = waveformHistoryRef.current;
       history.push({ ...item, id: `waveform-history-${++waveformFrameNumberRef.current}` });
@@ -675,8 +688,12 @@ export function App() {
       }
       skipStopFullCaptureRef.current = true;
       pollActiveRef.current = null;
+      openOscPollRunRef.current?.abort();
+      openOscPollRunRef.current = null;
       linkRef.current?.dispose();
-      void transportRef.current?.close();
+      const session = sessionRef.current;
+      if (session) void session.close();
+      else void transportRef.current?.close();
     };
   }, []);
 
@@ -685,6 +702,12 @@ export function App() {
     if (livePreview) return livePreview;
     return captures.find((c) => c.id === selectedId) ?? captures[captures.length - 1] ?? null;
   }, [reviewedWaveform, livePreview, captures, selectedId]);
+  const calibratedPreview = Boolean(activeCapture?.timing && activeCapture.kind === "live-envelope");
+  const canUseFft = !calibratedPreview;
+  const canUseXy = !activeCapture?.timing || (!calibratedPreview && Boolean(activeCapture.ch1 && activeCapture.ch2));
+  useEffect(() => {
+    if ((plotMode === "fft" && !canUseFft) || (plotMode === "xy" && !canUseXy)) setPlotMode("yt");
+  }, [canUseFft, canUseXy, plotMode]);
 
   const hasLiveWaveform = Boolean(livePreview && livePreview.kind !== "lcd-screenshot");
   useEffect(() => {
@@ -1268,6 +1291,8 @@ export function App() {
   );
 
   const disconnect = useCallback(async () => {
+    openOscPollRunRef.current?.abort();
+    openOscPollRunRef.current = null;
     clearDmmSilenceTimer();
     cancelPendingLivePreview();
     skipStopFullCaptureRef.current = true;
@@ -1282,11 +1307,14 @@ export function App() {
     setMiniDmmUserPref("auto");
     linkRef.current?.dispose();
     linkRef.current = null;
+    const session = sessionRef.current;
+    sessionRef.current = null;
+    setOpenOscSession(null);
     const t = transportRef.current;
     transportRef.current = null;
-    if (t) {
-      await t.close();
-    }
+    connectedTransportModeRef.current = null;
+    if (session) await session.close();
+    else if (t) await t.close();
     setConnected(false);
     setDeviceLabel("—");
     applyScopeInfo(null);
@@ -1305,6 +1333,7 @@ export function App() {
       connectedTransportModeRef.current = mode;
 
       transport.onDisconnect((reason) => {
+        if (transportRef.current !== transport) return;
         const elapsedSinceOpen = performance.now() - connectedAtRef.current;
         const wasWindowsWebSerial =
           hostPlatform === "windows" && connectedTransportModeRef.current === "webserial";
@@ -1334,6 +1363,7 @@ export function App() {
         setMiniDmmUserPref("auto");
         linkRef.current?.dispose();
         linkRef.current = null;
+        sessionRef.current = null;
         transportRef.current = null;
         setConnected(false);
         setDeviceLabel("—");
@@ -1352,6 +1382,7 @@ export function App() {
 
       transportRef.current = transport;
       linkRef.current = link;
+      sessionRef.current = createZeeweiiSession(transport, link);
       setConnected(true);
       setSettings((s) => ({ ...s, transportMode: mode, hasConnectedOnce: true }));
       setConnectionModalMode(null);
@@ -1451,7 +1482,38 @@ export function App() {
   );
 
   const attachSerialPort = useCallback(
-    async (port: Parameters<typeof WebSerialTransport.open>[0]) => {
+    async (port: Parameters<typeof WebSerialTransport.open>[0], family: "zeeweii" | "openosc") => {
+      if (family === "openosc") {
+        const transport = await WebSerialTransport.openCdc(port, {
+          onError: (err) => appendLog(`OpenOSC serial read error: ${err.message}`, "err"),
+          onWarning: (message) => appendLog(`OpenOSC: ${message}`, "warn"),
+        });
+        const unsubscribe = transport.onData((bytes) => handleRxBytes(bytes.byteLength));
+        transport.onDisconnect(unsubscribe);
+        const session = await connectOpenOsc(transport);
+        if (!transport.isConnected) {
+          await session.close();
+          throw new Error("OpenOSC disconnected during identification");
+        }
+        applyScopeInfo(null);
+        sessionRef.current = session;
+        setOpenOscSession(session);
+        transport.onDisconnect((reason) => {
+          if (sessionRef.current !== session) return;
+          if (reason) appendLog(reason, "warn");
+          void disconnect();
+        });
+        const label = `${session.identity.model} · OpenOSC ${session.identity.firmware}`;
+        setConnected(true);
+        setDmmViewOpen(false);
+        setSettings((s) => ({ ...s, hasConnectedOnce: true }));
+        setDeviceLabel(label);
+        setConnectionModalMode(null);
+        setConnectionModalHint(null);
+        setStatusText(`Ready · ${label}`);
+        appendLog(`Connected over USB CDC · ${label}`, "ok");
+        return;
+      }
       const t0 = performance.now();
       const { transport } = await WebSerialTransport.open(port, {
         initialBaud: settingsRef.current.initialBaud,
@@ -1460,17 +1522,27 @@ export function App() {
       });
       await attachTransport(transport, "webserial", `baud=${transport.baudRate}`, t0);
     },
-    [appendLog, attachTransport],
+    [appendLog, applyScopeInfo, attachTransport, disconnect, handleRxBytes],
   );
 
-  const handleConnect = async (overrideMode?: TransportMode): Promise<void> => {
-    const mode = overrideMode ?? activeTransportMode;
+  const handleConnect = async (
+    overrideMode?: TransportMode,
+    overrideFamily?: DeviceFamily,
+  ): Promise<void> => {
+    const family = overrideFamily ?? activeDeviceFamily;
+    const mode = family === "openosc" ? "webserial" : (overrideMode ?? activeTransportMode);
     const isInitialConnect = !(settingsRef.current.hasConnectedOnce ?? false);
+    let connectingOpenOsc = family === "openosc";
     setBusy(true);
     try {
       if (mode === "webserial") {
-        const port = await WebSerialTransport.requestPort(true);
-        await attachSerialPort(port);
+        const filters = family === "openosc" ? [OPENOSC_USB_FILTER] :
+          family === "auto" ? [...CH340_SERIAL_FILTERS, OPENOSC_USB_FILTER] : CH340_SERIAL_FILTERS;
+        const port = await WebSerialTransport.requestPort(filters);
+        const detected = serialDeviceFamily(port.getInfo(), family);
+        if (!detected) throw new Error("Unrecognized serial port. Choose the instrument family explicitly.");
+        connectingOpenOsc = detected === "openosc";
+        await attachSerialPort(port, detected);
       } else {
         const dev = await Ch340WebUsbTransport.requestDevice(true);
         await attachUsbDevice(dev);
@@ -1480,7 +1552,10 @@ export function App() {
       const label = mode === "webserial" ? "Web Serial" : "WebUSB";
       appendLog(`${label} connect failed: ${msg}`, "err");
       const isCancelled = /no port selected|no device selected|cancel/i.test(msg);
-      if (mode === "webusb" && /claim|access|denied|protected/i.test(msg)) {
+      if (connectingOpenOsc && !isCancelled) {
+        setConnectionModalHint(`${msg.replace(/\.$/, "")}. Check that the OpenOSC USB controller is active in the 200/100 profile and the port is free.`);
+        setConnectionModalMode(isInitialConnect ? "initial-connect" : "settings");
+      } else if (mode === "webusb" && /claim|access|denied|protected/i.test(msg)) {
         const hint =
           hostPlatform === "linux"
             ? "On Linux, the kernel ch341 driver claims CH340 by default. Run 'sudo rmmod ch341' (with udev uaccess rule) to use WebUSB, or switch transport to Web Serial."
@@ -1512,45 +1587,33 @@ export function App() {
     }
   };
 
-  const handleReconnect = async (overrideMode?: TransportMode): Promise<void> => {
-    const mode = overrideMode ?? activeTransportMode;
+  const handleReconnect = async (
+    overrideMode?: TransportMode,
+    overrideFamily?: DeviceFamily,
+  ): Promise<void> => {
+    const family = overrideFamily ?? activeDeviceFamily;
+    const mode = family === "openosc" ? "webserial" : (overrideMode ?? activeTransportMode);
     const isInitialConnect = !(settingsRef.current.hasConnectedOnce ?? false);
     setBusy(true);
     try {
       if (mode === "webserial") {
-        const known = await WebSerialTransport.getKnownPorts();
-        if (known.length === 0) {
-          const msg = "No remembered serial port. Click 'Select & Connect' first.";
-          appendLog(msg, "warn");
-          if (isInitialConnect) {
-            setConnectionModalHint(msg);
-            setConnectionModalMode("initial-connect");
-          }
-          return;
-        }
-        const first = known[0];
-        if (first) await attachSerialPort(first);
+        const known = (await WebSerialTransport.getKnownPorts()).flatMap((port) => {
+          const detected = serialDeviceFamily(port.getInfo(), family);
+          return detected ? [{ port, detected }] : [];
+        });
+        if (known.length !== 1) throw new Error(known.length ? "Multiple remembered serial ports. Use Connect to choose the instrument." : "No matching remembered serial port. Use Connect to choose the instrument.");
+        const { port, detected } = known[0]!;
+        await attachSerialPort(port, detected);
       } else {
         const known = await Ch340WebUsbTransport.getKnownDevices();
-        if (known.length === 0) {
-          const msg = "No remembered USB device. Click 'Select & Connect' first.";
-          appendLog(msg, "warn");
-          if (isInitialConnect) {
-            setConnectionModalHint(msg);
-            setConnectionModalMode("initial-connect");
-          }
-          return;
-        }
-        const first = known[0];
-        if (first) await attachUsbDevice(first);
+        if (known.length !== 1) throw new Error(known.length ? "Multiple remembered USB devices. Use Connect to choose the instrument." : "No remembered USB device. Use Connect to choose the instrument.");
+        await attachUsbDevice(known[0]!);
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       appendLog(`Reconnect failed: ${msg}`, "err");
-      if (isInitialConnect) {
-        setConnectionModalHint(msg);
-        setConnectionModalMode("initial-connect");
-      }
+      setConnectionModalHint(msg);
+      setConnectionModalMode(isInitialConnect ? "initial-connect" : "settings");
     } finally {
       setBusy(false);
     }
@@ -1651,58 +1714,65 @@ export function App() {
 
   const runFpgaCapture = useCallback(
     async (live: boolean, updateStatus = true): Promise<string> => {
-      const link = linkRef.current;
+      const session = sessionRef.current;
       const historyLoadRevision = historyLoadRevisionRef.current;
-      if (!link) return "";
-      const res = await link.captureFpgaWaveform();
-      if (live && (linkRef.current !== link || historyLoadRevisionRef.current !== historyLoadRevision)) return "";
-      const dump = parseZwDump(res.data);
-      if (dump.busy) {
-        const status = "Scope reports BUSY (waiting for trigger)";
+      if (!session) return "";
+      const result = await session.capture("waveform");
+      if (sessionRef.current !== session || historyLoadRevisionRef.current !== historyLoadRevision) return "";
+      if (!result) {
+        const status = session.identity.family === "openosc"
+          ? "No waveform available (waiting for trigger or instrument busy)"
+          : "Scope reports BUSY (waiting for trigger)";
         if (updateStatus) setStatusText(status);
-        if (!live) appendLog("FPGA capture: scope reported BUSY.", "warn");
+        if (!live) appendLog(status, "warn");
         return status;
       }
-      const item = captureFromZwDump(
-        dump,
-        res.data,
-        undefined,
-        live ? LIVE_FPGA_PREVIEW_ID : undefined,
-      );
-      const status = `FPGA CH1=${dump.rawCh1.length}${dump.rawCh2 ? ` CH2=${dump.rawCh2.length}` : ""} (${dump.scopeState.timebaseLabel}/div) in ${res.elapsedMs.toFixed(0)} ms`;
+      const { item: capture, elapsedMs, transfer } = result;
+      const item = live ? { ...capture, id: LIVE_FPGA_PREVIEW_ID } : capture;
+      const ch1Count = item.ch1?.kind === "raw" ? item.ch1.samples.length : 0;
+      const ch2Count = item.ch2?.kind === "raw" ? item.ch2.samples.length : 0;
+      const status = transfer
+        ? `FPGA CH1=${ch1Count}${ch2Count ? ` CH2=${ch2Count}` : ""} (${item.scopeState?.timebaseLabel}/div) in ${elapsedMs.toFixed(0)} ms`
+        : `OpenOSC capture · ${getSampleCount(item).toLocaleString()} points in ${elapsedMs.toFixed(0)} ms`;
       if (updateStatus) setStatusText(status);
       if (live) {
         accumulatePersistenceFrame(item);
         scheduleLivePreview(item);
+      } else if (session.identity.family === "openosc") {
+        cancelPendingLivePreview();
+        clearPersistence();
+        setReviewFrames(null);
+        publishLivePreview(item);
+        if (settingsRef.current.beepOnCapture) playCaptureBeep();
+        appendLog(status, "ok");
       } else {
         addCapture(item, true);
-        appendLog(
-          `FPGA capture OK: ${res.data.length} B in ${res.frames} frames (${res.crcRetries} CRC retries), ${res.elapsedMs.toFixed(0)} ms.`,
-          "ok",
-        );
+        appendLog(transfer
+          ? `FPGA capture OK: ${item.rawBytes.length} B in ${transfer.frames} frames (${transfer.crcRetries} CRC retries), ${elapsedMs.toFixed(0)} ms.`
+          : status, "ok");
       }
       return status;
     },
-    [accumulatePersistenceFrame, addCapture, appendLog, scheduleLivePreview],
+    [accumulatePersistenceFrame, addCapture, appendLog, cancelPendingLivePreview, clearPersistence, publishLivePreview, scheduleLivePreview],
   );
 
   const runEnvelopeCapture = useCallback(async (): Promise<string> => {
-    const link = linkRef.current;
+    const session = sessionRef.current;
     const historyLoadRevision = historyLoadRevisionRef.current;
-    if (!link) return "";
-    const res = await link.captureEnvelope();
-    if (linkRef.current !== link || historyLoadRevisionRef.current !== historyLoadRevision) return "";
-    const env = parseZwEnv(res.data);
-    if (env.busy) {
+    if (!session) return "";
+    const result = await session.capture("preview");
+    if (sessionRef.current !== session || historyLoadRevisionRef.current !== historyLoadRevision) return "";
+    if (!result) {
       return "Scope reports BUSY (waiting for trigger)";
     }
-    const item = captureFromZwEnv(env, res.data, undefined, LIVE_ENV_PREVIEW_ID);
+    const item = { ...result.item, id: LIVE_ENV_PREVIEW_ID };
     accumulatePersistenceFrame(item);
     scheduleLivePreview(item);
-    return `Live ENV ${env.columns} cols${env.ch2Enabled ? " · 2-CH" : " · 1-CH"} (${env.scopeState.timebaseLabel}/div) in ${res.elapsedMs.toFixed(0)} ms`;
+    return `Live ENV ${getSampleCount(item)} cols${item.ch2 ? " · 2-CH" : " · 1-CH"} (${item.scopeState?.timebaseLabel}/div) in ${result.elapsedMs.toFixed(0)} ms`;
   }, [accumulatePersistenceFrame, scheduleLivePreview]);
 
   const handleCaptureLcd = async (): Promise<void> => {
+    if (sessionRef.current?.identity.family === "openosc") return;
     setBusy(true);
     try {
       await runLcdCapture(false);
@@ -1714,17 +1784,90 @@ export function App() {
   };
 
   const handleCaptureFpga = async (): Promise<void> => {
+    const session = sessionRef.current;
+    if (busyRef.current || !session?.capabilities.waveform) return;
+    if (session.identity.family === "openosc") {
+      busyRef.current = true;
+      const wasPreviewing = openOscPollRunRef.current !== null;
+      stopOpenOscPreview();
+      setStatusText(wasPreviewing ? "OpenOSC capture queued after live preview…" : "Reading OpenOSC waveform…");
+    }
     setBusy(true);
     try {
       await runFpgaCapture(false);
     } catch (err) {
-      appendLog(`FPGA capture failed: ${err instanceof Error ? err.message : String(err)}`, "err");
+      const message = err instanceof Error ? err.message : String(err);
+      if (sessionRef.current) setStatusText(message);
+      appendLog(`Waveform capture failed: ${message}`, "err");
     } finally {
       setBusy(false);
     }
   };
 
+  const toggleOpenOscPreview = async (session: ScopeSession): Promise<void> => {
+    if (!session.capabilities.preview || busyRef.current) return;
+    if (openOscPollRunRef.current) {
+      stopOpenOscPreview();
+      setStatusText("OpenOSC live preview stopped");
+      return;
+    }
+    const run = new AbortController();
+    openOscPollRunRef.current = run;
+    const isCurrentRun = () => openOscPollRunRef.current === run && sessionRef.current === session;
+    setReviewFrames(null);
+    clearPersistence();
+    pollActiveRef.current = "fpga";
+    setPollMode("fpga");
+    setLiveActiveSubmode("envelope");
+    setLiveFps(null);
+    setStatusText("Waiting for OpenOSC acquisition…");
+    let fpsStartedAt: number | null = null;
+    let framesSinceUpdate = 0;
+    try {
+      while (isCurrentRun()) {
+        const result = await session.capture("preview", run.signal);
+        if (!isCurrentRun()) break;
+        if (result) {
+          const item = { ...result.item, id: LIVE_ENV_PREVIEW_ID };
+          accumulatePersistenceFrame(item);
+          scheduleLivePreview(item);
+          setStatusText("OpenOSC live preview");
+          const now = performance.now();
+          if (fpsStartedAt === null) {
+            fpsStartedAt = now;
+          } else {
+            framesSinceUpdate++;
+            if (now - fpsStartedAt >= LIVE_UI_STATUS_THROTTLE_MS) {
+              setLiveFps(framesSinceUpdate * 1000 / (now - fpsStartedAt));
+              fpsStartedAt = now;
+              framesSinceUpdate = 0;
+            }
+          }
+        } else {
+          setStatusText("OpenOSC waiting for a usable acquisition");
+          fpsStartedAt = null;
+          framesSinceUpdate = 0;
+          setLiveFps(null);
+        }
+        await new Promise<void>((resolve) => setTimeout(resolve, result ? 32 : 250));
+      }
+    } catch (error) {
+      if (isCurrentRun()) {
+        const message = error instanceof Error ? error.message : String(error);
+        appendLog(`OpenOSC preview failed: ${message}`, "err");
+        setStatusText(message);
+      }
+    } finally {
+      if (isCurrentRun()) stopOpenOscPreview();
+    }
+  };
+
   const handleTogglePoll = async (mode: "lcd" | "fpga"): Promise<void> => {
+    const session = sessionRef.current;
+    if (session?.identity.family === "openosc") {
+      if (mode === "fpga") await toggleOpenOscPreview(session);
+      return;
+    }
     if (pollActiveRef.current === mode) {
       pollActiveRef.current = null;
       return;
@@ -1978,6 +2121,7 @@ export function App() {
   };
 
   const handleEnterDmm = async (): Promise<void> => {
+    if (sessionRef.current?.identity.family === "openosc") return;
     skipStopFullCaptureRef.current = true;
     pollActiveRef.current = null;
     setPollMode(null);
@@ -2045,6 +2189,7 @@ export function App() {
   };
 
   const handleToggleDmm = (): void => {
+    if (sessionRef.current?.identity.family === "openosc") return;
     if (dmmViewOpen) {
       void handleBackToScope();
     } else if (connected && supportsDmm && miniDmmEnabledOnScope && !dmmStreaming) {
@@ -2087,6 +2232,7 @@ export function App() {
   };
 
   const handleFreezeLive = async (): Promise<void> => {
+    if (sessionRef.current?.identity.family === "openosc" || livePreview?.timing) return;
     if (pollActiveRef.current !== null) {
       freezeOnStopRef.current = true;
       pollActiveRef.current = null;
@@ -2169,7 +2315,8 @@ export function App() {
         historyFile ||= isZipArchive(bytes);
         if (historyFile) {
           const history = deserializeWaveformHistory(bytes);
-          if (pollActiveRef.current === "fpga") pollActiveRef.current = null;
+          if (openOscPollRunRef.current) stopOpenOscPreview();
+          else if (pollActiveRef.current === "fpga") pollActiveRef.current = null;
           cancelPendingLivePreview();
           historyLoadRevisionRef.current++;
           waveformHistoryRef.current = [...history.frames];
@@ -2277,6 +2424,7 @@ export function App() {
   };
 
   const handleSaveZwCap = (): void => {
+    if (activeCapture?.timing) return;
     if (!activeCapture || activeCapture.kind === "lcd-screenshot") {
       appendLog("Select a waveform capture to export to .zwcap (LCD images export as PNG).", "warn");
       return;
@@ -2782,6 +2930,7 @@ export function App() {
     // Temporarily detach ZeeTweakLink so passive push parser ignores bootloader bytes
     linkRef.current?.dispose();
     linkRef.current = null;
+    sessionRef.current = null;
 
     try {
       const res = await flashW806AppImage(transport, flsReport, {
@@ -2815,6 +2964,7 @@ export function App() {
           onLog: (msg, level) => appendLog(msg, level),
         });
         linkRef.current.setAckWindow(settingsRef.current.ackWindow ?? 4);
+        sessionRef.current = createZeeweiiSession(transport, linkRef.current);
       }
     }
   };
@@ -2997,6 +3147,10 @@ export function App() {
     });
   };
 
+  const handleDeviceFamilyChange = (deviceFamily: DeviceFamily): void => {
+    setSettings((s) => ({ ...s, deviceFamily }));
+  };
+
   const handleTransportModeChange = (transportMode: TransportMode): void => {
     setSettings((s) => ({ ...s, transportMode }));
   };
@@ -3079,7 +3233,9 @@ export function App() {
         return;
       case "captureOrFreeze":
         if (dmmViewOpen) return;
-        if (livePreview !== null && reviewedWaveform === null) {
+        if (openOscSession && !busy) {
+          void handleCaptureFpga();
+        } else if (livePreview !== null && reviewedWaveform === null) {
           void handleFreezeLive();
         } else if (connected && !busy && pollMode === null && !dmmStreaming) {
           void handleCaptureFpga();
@@ -3129,10 +3285,10 @@ export function App() {
         if (!dmmViewOpen) panActivePlot(1);
         return;
       case "toggleFft":
-        if (!dmmViewOpen) setPlotMode((m) => (m === "fft" ? "yt" : "fft"));
+        if (!dmmViewOpen && canUseFft) setPlotMode((m) => (m === "fft" ? "yt" : "fft"));
         return;
       case "toggleXy":
-        if (!dmmViewOpen) setPlotMode((m) => (m === "xy" ? "yt" : "xy"));
+        if (!dmmViewOpen && canUseXy) setPlotMode((m) => (m === "xy" ? "yt" : "xy"));
         return;
       case "cycleViewMode":
         if (dmmViewOpen) return;
@@ -3162,7 +3318,7 @@ export function App() {
         if (!dmmViewOpen) setCursors((c) => ({ ...c, yEnabled: !c.yEnabled }));
         return;
       case "toggleProtocol":
-        if (dmmViewOpen) return;
+        if (dmmViewOpen || calibratedPreview) return;
         setSettings((s) => ({
           ...s,
           protocol: {
@@ -3270,6 +3426,8 @@ export function App() {
   return (
     <div className="app-shell">
       <ConnectionBar
+        openOscCapabilities={openOscSession?.capabilities ?? null}
+        deviceFamily={activeDeviceFamily}
         transportMode={activeTransportMode}
         transportRemembered={Boolean(settings.hasConnectedOnce)}
         webUsbAvailable={webUsbAvailable}
@@ -3293,7 +3451,7 @@ export function App() {
         deviceVariant={settings.deviceVariant}
         pollMode={pollMode}
         liveFps={liveFps}
-        hasLivePreview={livePreview !== null && reviewedWaveform === null}
+        hasLivePreview={livePreview !== null && !livePreview.timing && reviewedWaveform === null}
         dmmViewOpen={dmmViewOpen}
         dmmStreaming={dmmStreaming}
         shortcutsConfig={shortcutsConfig}
@@ -3358,6 +3516,7 @@ export function App() {
       ) : (
         <main className="workspace">
           <ScopeViewport
+            openOscConnected={openOscSession !== null}
             waveformHistorySlot={
               waveformHistory.length > 0 && (
                 <WaveformHistoryBar
@@ -3624,6 +3783,7 @@ export function App() {
         selectedId={activeCapture?.id ?? null}
         liveActive={livePreview !== null}
         canExportWaveform={Boolean(activeCapture && activeCapture.kind !== "lcd-screenshot")}
+        canExportZwCap={Boolean(activeCapture && !activeCapture.timing && activeCapture.kind !== "lcd-screenshot")}
         canExportAny={activeCapture !== null}
         beepEnabled={settings.beepOnCapture}
         logOpen={logOpen}
@@ -3660,6 +3820,7 @@ export function App() {
         <ConnectionModal
           mode={connectionModalMode}
           hostPlatform={hostPlatform}
+          deviceFamily={openOscSession ? "openosc" : activeDeviceFamily}
           transportMode={activeTransportMode}
           defaultTransportMode={defaultTransportMode}
           webUsbAvailable={webUsbAvailable}
@@ -3674,6 +3835,7 @@ export function App() {
           ackWindow={settings.ackWindow ?? 4}
           deviceVariant={settings.deviceVariant}
           hintMessage={connectionModalHint}
+          onDeviceFamilyChange={handleDeviceFamilyChange}
           onTransportModeChange={handleTransportModeChange}
           onTargetBaudChange={(targetBaud) => setSettings((s) => ({ ...s, targetBaud }))}
           onToggleAutoBaud={(autoBaudOnConnect) =>
@@ -3684,15 +3846,21 @@ export function App() {
             setSettings((s) => ({ ...s, ackWindow }));
           }}
           onVariantChange={(deviceVariant) => setSettings((s) => ({ ...s, deviceVariant }))}
-          onConnectWithMode={(mode) => {
-            handleTransportModeChange(mode);
+          onConnectWithMode={(mode, family) => {
+            handleDeviceFamilyChange(family);
+            if (family !== "openosc") {
+              handleTransportModeChange(mode);
+            }
             setConnectionModalHint(null);
-            void handleConnect(mode);
+            void handleConnect(mode, family);
           }}
-          onReconnectWithMode={(mode) => {
-            handleTransportModeChange(mode);
+          onReconnectWithMode={(mode, family) => {
+            handleDeviceFamilyChange(family);
+            if (family !== "openosc") {
+              handleTransportModeChange(mode);
+            }
             setConnectionModalHint(null);
-            void handleReconnect(mode);
+            void handleReconnect(mode, family);
           }}
           onDisconnect={() => {
             setConnectionModalHint(null);
@@ -3711,6 +3879,7 @@ export function App() {
       {toolsTab !== null && (
         <ToolsModal
           initialTab={toolsTab}
+          openOscConnected={openOscSession !== null}
           connected={connected}
           busy={busy}
           arbBusy={flashingActive || dmmStreaming || (busy && pollMode !== "fpga")}

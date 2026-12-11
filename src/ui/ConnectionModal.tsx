@@ -4,11 +4,17 @@ import {
   type DeviceVariant,
 } from "../parsers/screenshot.ts";
 import { SUPPORTED_BAUD_RATES } from "../protocol/frame.ts";
-import type { HostPlatform, TransportMode } from "../transport/platform.ts";
+import {
+  DEVICE_FAMILY_LABELS,
+  type DeviceFamily,
+  type HostPlatform,
+  type TransportMode,
+} from "../transport/platform.ts";
 
 export interface ConnectionModalProps {
   mode: "initial-connect" | "settings";
   hostPlatform: HostPlatform;
+  deviceFamily: DeviceFamily;
   transportMode: TransportMode;
   defaultTransportMode: TransportMode;
   webUsbAvailable: boolean;
@@ -23,13 +29,14 @@ export interface ConnectionModalProps {
   ackWindow: number;
   deviceVariant: DeviceVariant;
   hintMessage?: string | null;
+  onDeviceFamilyChange: (family: DeviceFamily) => void;
   onTransportModeChange: (mode: TransportMode) => void;
   onTargetBaudChange: (baud: number) => void;
   onToggleAutoBaud: (enabled: boolean) => void;
   onAckWindowChange: (window: number) => void;
   onVariantChange: (variant: DeviceVariant) => void;
-  onConnectWithMode: (mode: TransportMode) => void;
-  onReconnectWithMode: (mode: TransportMode) => void;
+  onConnectWithMode: (mode: TransportMode, family: DeviceFamily) => void;
+  onReconnectWithMode: (mode: TransportMode, family: DeviceFamily) => void;
   onDisconnect: () => void;
   onHello: () => void;
   onSwitchBaud: () => void;
@@ -45,6 +52,7 @@ export function ConnectionModal(props: ConnectionModalProps) {
   const {
     mode,
     hostPlatform,
+    deviceFamily,
     transportMode,
     defaultTransportMode,
     webUsbAvailable,
@@ -61,7 +69,12 @@ export function ConnectionModal(props: ConnectionModalProps) {
     hintMessage,
   } = props;
 
+  const [selectedFamily, setSelectedFamily] = useState<DeviceFamily>(deviceFamily);
   const [selectedMode, setSelectedMode] = useState<TransportMode>(transportMode);
+
+  useEffect(() => {
+    setSelectedFamily(deviceFamily);
+  }, [deviceFamily]);
 
   useEffect(() => {
     setSelectedMode(transportMode);
@@ -75,17 +88,34 @@ export function ConnectionModal(props: ConnectionModalProps) {
     return () => window.removeEventListener("keydown", onKey);
   }, [busy, props]);
 
-  const handleSelectMethod = (nextMode: TransportMode): void => {
+  const handleSelectFamily = (nextFamily: DeviceFamily): void => {
     if (connected || busy) return;
+    setSelectedFamily(nextFamily);
+    if (nextFamily === "openosc") {
+      setSelectedMode("webserial");
+    } else if (selectedFamily === "openosc" && !webSerialAvailable && webUsbAvailable) {
+      setSelectedMode("webusb");
+    }
+    if (mode === "settings") {
+      props.onDeviceFamilyChange(nextFamily);
+    }
+  };
+
+  const handleSelectMethod = (nextMode: TransportMode): void => {
+    if (connected || busy || (selectedFamily === "openosc" && nextMode === "webusb")) return;
     setSelectedMode(nextMode);
     if (mode === "settings") {
       props.onTransportModeChange(nextMode);
     }
   };
 
+  const effectiveMode: TransportMode =
+    selectedFamily === "openosc" ? "webserial" : selectedMode;
   const selectedAvailable =
-    selectedMode === "webserial" ? webSerialAvailable : webUsbAvailable;
-  const selectedLabel = selectedMode === "webserial" ? "Web Serial" : "WebUSB";
+    effectiveMode === "webserial" ? webSerialAvailable : webUsbAvailable;
+  const selectedLabel = effectiveMode === "webserial" ? "Web Serial" : "WebUSB";
+  const familyLabel = DEVICE_FAMILY_LABELS[selectedFamily];
+  const isOpenOscOnly = selectedFamily === "openosc";
 
   const renderSettingsFields = () => (
     <div className="conn-settings-block">
@@ -171,7 +201,9 @@ export function ConnectionModal(props: ConnectionModalProps) {
               {mode === "initial-connect" ? "Choose Connection Method" : "USB & Link Setup"}
             </strong>
             <span className={`badge ${connected ? "ok" : ""}`}>
-              {connected ? `Connected · ${deviceLabel} @ ${fmtBaud(currentBaud)}` : "Disconnected"}
+              {connected
+                ? `Connected · ${deviceLabel}${isOpenOscOnly ? "" : ` @ ${fmtBaud(currentBaud)}`}`
+                : "Disconnected"}
             </span>
           </div>
           <button type="button" disabled={busy} onClick={props.onClose}>
@@ -188,6 +220,70 @@ export function ConnectionModal(props: ConnectionModalProps) {
 
           <div className="conn-section">
             <div className="conn-section-head">
+              <h3>Device Family</h3>
+              {(connected || busy) && (
+                <span className="conn-muted-note">Disconnect to switch device family.</span>
+              )}
+            </div>
+
+            <div className="conn-family-grid">
+              <button
+                type="button"
+                className={`conn-method-card ${selectedFamily === "auto" ? "selected" : ""}`}
+                disabled={connected || busy}
+                onClick={() => handleSelectFamily("auto")}
+              >
+                <div className="conn-method-head">
+                  <strong>Auto</strong>
+                  <div className="conn-method-badges">
+                    <span className="badge ok">Recommended</span>
+                  </div>
+                </div>
+                <p className="conn-method-desc">
+                  Detects Zeeweii CH340 or OpenOSC CDC (<code>0483:572A</code>) on Web Serial;
+                  keeps WebUSB available for Zeeweii.
+                </p>
+              </button>
+
+              <button
+                type="button"
+                className={`conn-method-card ${selectedFamily === "zeeweii" ? "selected" : ""}`}
+                disabled={connected || busy}
+                onClick={() => handleSelectFamily("zeeweii")}
+              >
+                <div className="conn-method-head">
+                  <strong>Zeeweii</strong>
+                </div>
+                <p className="conn-method-desc">
+                  DSO3D12 / DSO2512G (stock &amp; ZeeTweak 5.x) over CH340 Web Serial or direct
+                  WebUSB.
+                </p>
+              </button>
+
+              <button
+                type="button"
+                className={`conn-method-card ${selectedFamily === "openosc" ? "selected" : ""}`}
+                disabled={connected || busy}
+                onClick={() => handleSelectFamily("openosc")}
+              >
+                <div className="conn-method-head">
+                  <strong>OpenOSC</strong>
+                  <div className="conn-method-badges">
+                    <span className="badge warn">Experimental</span>
+                    <span className="badge">Web Serial</span>
+                  </div>
+                </div>
+                <p className="conn-method-desc">
+                  ZT703S / ZT706S native USB CDC (<code>0483:572A</code>) over desktop Web Serial
+                  (200/100 profile).
+                </p>
+                <p className="conn-method-os">Experimental — untested on hardware.</p>
+              </button>
+            </div>
+          </div>
+
+          <div className="conn-section">
+            <div className="conn-section-head">
               <h3>Connection Method</h3>
               {(connected || busy) && (
                 <span className="conn-muted-note">Disconnect to switch transport method.</span>
@@ -197,69 +293,99 @@ export function ConnectionModal(props: ConnectionModalProps) {
             <div className="conn-method-grid">
               <button
                 type="button"
-                className={`conn-method-card ${selectedMode === "webserial" ? "selected" : ""}`}
+                className={`conn-method-card ${effectiveMode === "webserial" ? "selected" : ""}`}
                 disabled={connected || busy}
                 onClick={() => handleSelectMethod("webserial")}
               >
                 <div className="conn-method-head">
-                  <strong>Web Serial (COM / tty)</strong>
+                  <strong>
+                    {isOpenOscOnly ? "Web Serial (USB CDC)" : "Web Serial (COM / tty)"}
+                  </strong>
                   <div className="conn-method-badges">
-                    {defaultTransportMode === "webserial" && (
+                    {(isOpenOscOnly || defaultTransportMode === "webserial") && (
                       <span className="badge ok">Recommended</span>
                     )}
                     {!webSerialAvailable && <span className="badge err">Unavailable</span>}
                   </div>
                 </div>
                 <p className="conn-method-desc">
-                  Uses your OS&apos;s standard CH340 serial driver (<code>COMx</code> /{" "}
-                  <code>/dev/ttyUSB*</code> / <code>cu.usbserial*</code>). Keeps the port usable by
-                  other desktop tools without replacing drivers.
+                  {isOpenOscOnly
+                    ? "Connects directly to OpenOSC's native STM32 USB CDC port (0483:572A) via desktop Web Serial — no CH340 driver needed."
+                    : selectedFamily === "auto"
+                      ? "Uses your OS's serial driver for Zeeweii CH340 (COMx / ttyUSB*) or OpenOSC's native USB CDC port (0483:572A)."
+                      : "Uses your OS's standard CH340 serial driver (COMx / /dev/ttyUSB* / cu.usbserial*). Keeps the port usable by other desktop tools without replacing drivers."}
                 </p>
                 <p className="conn-method-os">
-                  {hostPlatform === "windows"
-                    ? "Windows: Enable 'Disable ModemHandShake' once in Device Manager so opening the COM port doesn't power off DSO3D12."
-                    : hostPlatform === "macos"
-                      ? "macOS: Works natively with Apple's built-in CH340 driver."
-                      : hostPlatform === "android"
-                        ? "Android: Web Serial is not available in Chrome for Android."
-                        : "Linux: Uses built-in kernel ch341 driver (user in dialout/uucp group)."}
+                  {hostPlatform === "android"
+                    ? "Android: Web Serial is not available in Chrome for Android."
+                    : isOpenOscOnly
+                      ? "Requires OpenOSC 200/100 performance profile with its USB controller active."
+                      : hostPlatform === "windows"
+                        ? "Windows: Enable 'Disable ModemHandShake' once in Device Manager so opening a CH340 COM port doesn't power off DSO3D12."
+                        : hostPlatform === "macos"
+                          ? "macOS: Works natively with Apple's built-in CH340 and USB CDC drivers."
+                          : "Linux: Uses built-in kernel ch341 / cdc_acm drivers (user in dialout/uucp group)."}
                 </p>
               </button>
 
               <button
                 type="button"
-                className={`conn-method-card ${selectedMode === "webusb" ? "selected" : ""}`}
-                disabled={connected || busy}
+                className={`conn-method-card ${effectiveMode === "webusb" ? "selected" : ""}`}
+                disabled={connected || busy || isOpenOscOnly}
                 onClick={() => handleSelectMethod("webusb")}
               >
                 <div className="conn-method-head">
                   <strong>WebUSB (Direct USB)</strong>
                   <div className="conn-method-badges">
-                    {defaultTransportMode === "webusb" && (
-                      <span className="badge ok">Recommended</span>
+                    {isOpenOscOnly ? (
+                      <span className="badge">Zeeweii only</span>
+                    ) : (
+                      <>
+                        {defaultTransportMode === "webusb" && (
+                          <span className="badge ok">Recommended</span>
+                        )}
+                        {!webUsbAvailable && <span className="badge err">Unavailable</span>}
+                      </>
                     )}
-                    {!webUsbAvailable && <span className="badge err">Unavailable</span>}
                   </div>
                 </div>
                 <p className="conn-method-desc">
-                  Talks directly to the CH340 chip over USB. Keeps DTR/RTS inactive (no DSO3D12
-                  power-off) and switches baud rates in-place up to 2 Mbps.
+                  {isOpenOscOnly
+                    ? "Direct WebUSB is used for Zeeweii CH340 scopes. OpenOSC uses desktop Web Serial (CDC)."
+                    : "Talks directly to the CH340 chip over USB. Keeps DTR/RTS inactive (no DSO3D12 power-off) and switches baud rates in-place up to 2 Mbps."}
                 </p>
                 <p className="conn-method-os">
-                  {hostPlatform === "windows"
-                    ? "Windows: Requires one-time Zadig WinUSB driver replacement for 1A86:7523 (replaces COM driver while active)."
-                    : hostPlatform === "android"
-                      ? "Android: Plug-and-play over USB-OTG in Chrome — no driver install needed."
-                      : hostPlatform === "macos"
-                        ? "macOS: Blocked by Apple's built-in AppleUSBCHCOM driver; use Web Serial."
-                        : "Linux: Requires unloading/unbinding kernel ch341 driver + udev uaccess rule."}
+                  {isOpenOscOnly
+                    ? "Select Auto or Zeeweii above to use WebUSB."
+                    : hostPlatform === "windows"
+                      ? "Windows: Requires one-time Zadig WinUSB driver replacement for 1A86:7523 (replaces COM driver while active)."
+                      : hostPlatform === "android"
+                        ? "Android: Plug-and-play over USB-OTG in Chrome — no driver install needed."
+                        : hostPlatform === "macos"
+                          ? "macOS: Blocked by Apple's built-in AppleUSBCHCOM driver; use Web Serial."
+                          : "Linux: Requires unloading/unbinding kernel ch341 driver + udev uaccess rule."}
                 </p>
               </button>
             </div>
           </div>
 
           <div className="conn-setup-box">
-            {selectedMode === "webserial" ? (
+            {isOpenOscOnly ? (
+              hostPlatform === "android" ? (
+                <span>
+                  <strong>Android (OpenOSC Experimental):</strong> OpenOSC uses desktop Web Serial
+                  (USB CDC), which is unavailable in Chrome for Android. Connect from desktop Chrome
+                  or Edge.
+                </span>
+              ) : (
+                <span>
+                  <strong>OpenOSC Web Serial setup (Experimental):</strong> Untested on real
+                  hardware. Enable the <strong>200/100</strong> performance profile with the USB
+                  controller active on your ZT703S / ZT706S, then select the native STM32 CDC port (
+                  <code>0483:572A</code>). No CH340 driver or baud configuration is required.
+                </span>
+              )
+            ) : effectiveMode === "webserial" ? (
               hostPlatform === "windows" ? (
                 <span>
                   <strong>Windows Web Serial setup (CH340):</strong> Install the latest{" "}
@@ -339,10 +465,18 @@ export function ConnectionModal(props: ConnectionModalProps) {
             )}
           </div>
 
-          {mode === "initial-connect" ? (
+          {isOpenOscOnly ? (
+            <section className="conn-section">
+              <h3>Link &amp; Device Settings</h3>
+              <p className="conn-muted-note">
+                OpenOSC uses native USB CDC (<code>0483:572A</code>) — CH340 baud rate,
+                sliding-window ACK, and 2048 B Gallery variant settings do not apply.
+              </p>
+            </section>
+          ) : mode === "initial-connect" ? (
             <details className="conn-details">
               <summary>
-                Remembered Link &amp; Device Settings ({fmtBaud(targetBaud)},{" "}
+                Remembered Zeeweii Link &amp; Device Settings ({fmtBaud(targetBaud)},{" "}
                 {autoBaudOnConnect ? "Auto-baud" : "115200 passive"}, Win {ackWindow},{" "}
                 {DEVICE_VARIANT_LABELS[deviceVariant]})
               </summary>
@@ -355,7 +489,7 @@ export function ConnectionModal(props: ConnectionModalProps) {
             </section>
           )}
 
-          {(mode === "settings" || connected) && (
+          {(mode === "settings" || connected) && !isOpenOscOnly && (
             <section className="conn-section">
               <div className="conn-section-head">
                 <h3>Live Link Actions</h3>
@@ -386,7 +520,7 @@ export function ConnectionModal(props: ConnectionModalProps) {
               <button
                 type="button"
                 className="danger"
-                disabled={busy}
+                disabled={busy && !isOpenOscOnly}
                 onClick={props.onDisconnect}
               >
                 Disconnect
@@ -401,15 +535,15 @@ export function ConnectionModal(props: ConnectionModalProps) {
                 type="button"
                 className="primary"
                 disabled={!selectedAvailable || busy}
-                onClick={() => props.onConnectWithMode(selectedMode)}
+                onClick={() => props.onConnectWithMode(effectiveMode, selectedFamily)}
               >
-                {busy ? "Connecting…" : `Select & Connect (${selectedLabel})`}
+                {busy ? "Connecting…" : `Select & Connect (${familyLabel} · ${selectedLabel})`}
               </button>
               <button
                 type="button"
                 disabled={!selectedAvailable || busy}
-                onClick={() => props.onReconnectWithMode(selectedMode)}
-                title={`Reconnect to previously authorized ${selectedLabel} device without picker`}
+                onClick={() => props.onReconnectWithMode(effectiveMode, selectedFamily)}
+                title={`Reconnect to previously authorized ${familyLabel} (${selectedLabel}) device without picker`}
               >
                 Reconnect
               </button>

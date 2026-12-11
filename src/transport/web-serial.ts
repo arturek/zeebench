@@ -15,6 +15,7 @@
 
 import { calcCh340Divisor, type Ch340Divisor } from "./ch340-math.ts";
 import type { ByteTransport } from "./ch340.ts";
+import type { ByteStreamTransport } from "./byte-transport.ts";
 
 export interface SerialPortFilter {
   usbVendorId?: number;
@@ -157,6 +158,7 @@ export class WebSerialTransport implements ByteTransport {
     bufferSize: number,
     sendModemOff: boolean,
     onError?: (err: Error) => void,
+    private readonly closeOnReadEnd = false,
   ) {
     this.port = port;
     this.currentBaud = initialBaud;
@@ -175,13 +177,13 @@ export class WebSerialTransport implements ByteTransport {
     this.startReadLoop();
   }
 
-  static async requestPort(filterCh340 = true): Promise<SerialPortLike> {
+  static async requestPort(filters: boolean | SerialPortFilter[] = true): Promise<SerialPortLike> {
     const serial = getNavigatorSerial();
     if (!serial) {
       throw new Error("Web Serial is not available in this browser (use desktop Chrome or Edge).");
     }
     return serial.requestPort(
-      filterCh340 ? { filters: CH340_SERIAL_FILTERS } : {},
+      filters === false ? {} : { filters: filters === true ? CH340_SERIAL_FILTERS : filters },
     );
   }
 
@@ -189,6 +191,21 @@ export class WebSerialTransport implements ByteTransport {
     const serial = getNavigatorSerial();
     if (!serial) return [];
     return serial.getPorts();
+  }
+
+  static async openCdc(
+    port: SerialPortLike,
+    options: { onError?: (err: Error) => void; onWarning?: (message: string) => void } = {},
+  ): Promise<ByteStreamTransport> {
+    // The CDC line rate is a host setting. OpenOSC sends data at native USB speed.
+    const baudRate = 115200;
+    await openPortOnce(port, baudRate, DEFAULT_SERIAL_BUFFER_SIZE, false);
+    try {
+      await port.setSignals?.({ dataTerminalReady: true, requestToSend: false });
+    } catch (error) {
+      options.onWarning?.(`Could not set CDC modem signals: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    return new WebSerialTransport(port, baudRate, DEFAULT_SERIAL_BUFFER_SIZE, false, options.onError, true);
   }
 
   static async open(
@@ -377,7 +394,9 @@ export class WebSerialTransport implements ByteTransport {
         try {
           while (!this.stopReader) {
             const { value, done } = await reader.read();
-            if (done || this.stopReader) break;
+            if (this.stopReader) break;
+            if (done && this.closeOnReadEnd) return;
+            if (done) break;
             if (!value || value.byteLength === 0) continue;
             for (const listener of this.dataListeners) {
               listener(value);
@@ -392,7 +411,7 @@ export class WebSerialTransport implements ByteTransport {
             error.name === "NetworkError" ||
             /device has been lost|disconnected|closed/i.test(error.message);
           this.onError?.(error);
-          if (isFatalDisconnect) {
+          if (isFatalDisconnect || this.closeOnReadEnd) {
             queueMicrotask(() => {
               void this.handleDisconnect("Serial port disconnected");
             });
@@ -411,6 +430,10 @@ export class WebSerialTransport implements ByteTransport {
           }
         }
       }
-    })();
+    })().finally(() => {
+      if (this.closeOnReadEnd && this.connected && !this.stopReader) {
+        queueMicrotask(() => { void this.handleDisconnect("Serial input stream ended"); });
+      }
+    });
   }
 }

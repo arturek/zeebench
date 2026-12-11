@@ -8,6 +8,7 @@
 
 import {
   screenByteToVolts,
+  toScreenChannel,
   type CaptureItem,
   type ResolvedScale,
   type WaveformChannel,
@@ -62,6 +63,7 @@ function extractScreenBytes(
   ch: WaveformChannel,
   useVisibleSlice: boolean,
 ): Uint8Array {
+  ch = toScreenChannel(ch);
   if (ch.kind === "envelope") {
     const n = Math.min(ch.min.length, ch.max.length);
     const out = new Uint8Array(n);
@@ -85,7 +87,8 @@ export function extractXyData(
   useVisibleSlice: boolean,
   swapAxes = false,
 ): XyData | null {
-  if (!capture || capture.kind === "lcd-screenshot" || !capture.ch1 || !capture.ch2) {
+  if (!capture || capture.kind === "lcd-screenshot" || !capture.ch1 || !capture.ch2 ||
+      (capture.timing && (capture.ch1.kind !== "raw" || capture.ch2.kind !== "raw"))) {
     return null;
   }
 

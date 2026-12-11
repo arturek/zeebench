@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { DEFAULT_MANUAL_SCALE, captureFromAscii, resolveCaptureScale } from "../model/capture.ts";
+import { formatVolts } from "../parsers/units.ts";
 import { axisToScreen, UNIT_VIEW } from "./decimate.ts";
 import {
   CANVAS_FONT_SCALE_MAX,
@@ -8,9 +10,45 @@ import {
   computeXyPlotRect,
   gridPxToUnitY,
   normalizeCanvasFontScale,
+  renderScopeCanvas,
   shiftViewY,
   unitYToGridPx,
 } from "./scope-canvas.ts";
+
+it("labels CH2-only Y cursors with the displayed CH2 axis calibration", () => {
+  const capture = captureFromAscii({ ch1: Uint8Array.of(), ch2: Uint8Array.of(120, 140) }, Uint8Array.of());
+  capture.ch1 = null;
+  capture.ch2!.calibration = { zeroCode: 120, voltsPerCode: 0.1 };
+  capture.timing = { startS: 0, stepS: 0.001 };
+  const scale = resolveCaptureScale(capture, { ...DEFAULT_MANUAL_SCALE, vPerDivCh1: 0.1, vOffCh1: -4 });
+  const labels: { text: string; x: number; y: number }[] = [];
+  const ctx = new Proxy({
+    fillText: (text: string, x: number, y: number) => labels.push({ text, x, y }),
+    measureText: (text: string) => ({ width: text.length * 6 }),
+  }, {
+    get(target, key) { return Reflect.get(target, key) ?? (() => {}); },
+  }) as unknown as CanvasRenderingContext2D;
+  const rect = renderScopeCanvas(ctx, 800, 600, {
+    capture,
+    scale,
+    view: UNIT_VIEW,
+    viewMode: "line",
+    showCh1: true,
+    showCh2: true,
+    showScales: true,
+    showDeviceX: false,
+    showDeviceY: false,
+    useVisibleSlice: false,
+    cursors: { xEnabled: false, yEnabled: true, x1: 0, x2: 1, y1: 0.25, y2: 0.75 },
+  });
+  expect(labels.filter(({ x }) => x === rect.left - 6)).toEqual([]);
+  for (const [label, y, volts] of [["Y1", 0.25, 5.8], ["Y2", 0.75, -4.2]] as const) {
+    const text = formatVolts(volts);
+    expect(labels).toContainEqual({ text, x: rect.right + 6, y: rect.top + y * rect.height });
+    expect(labels).toContainEqual(expect.objectContaining({ text: `${label} ${text}` }));
+  }
+  expect(labels).toContainEqual(expect.objectContaining({ text: `Y  ΔV2 ${formatVolts(10)}` }));
+});
 
 describe("canvas font scaling and plot margins", () => {
   it("normalizes and clamps canvasFontScale safely", () => {

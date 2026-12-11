@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_MANUAL_SCALE,
+  captureFromAscii,
   resolveCaptureScale,
   type CaptureItem,
 } from "../model/capture.ts";
@@ -14,6 +15,20 @@ import {
 } from "./protocol-decode.ts";
 
 describe("Protocol Decoders (UART, I²C, SPI, PWM) — Raw & Gallery Envelopes", () => {
+  it("reports capture-relative protocol timestamps on the calibrated time axis", () => {
+    const cap = captureFromAscii({ ch1: Uint8Array.of(0, 255, 255, 0, 255, 0), ch2: null }, Uint8Array.of());
+    cap.timing = { startS: -0.002, stepS: 0.001 };
+    cap.ch1!.calibration = { zeroCode: 0, voltsPerCode: 0.01 };
+    const result = decodeCaptureProtocol(
+      cap,
+      resolveCaptureScale(cap, DEFAULT_MANUAL_SCALE),
+      { ...DEFAULT_PROTOCOL_CONFIG, enabled: true, protocol: "pwm" },
+      false,
+    );
+    expect(result?.items[0]).toMatchObject({ startTimeS: -0.001, endTimeS: 0.002, startUnitX: 0.2 });
+    expect(formatDecodedForCopy(result!, "table")).toContain("1\t-1.000000e-3\t");
+  });
+
   it("decodes UART 115200 8N1 with auto-baud and PWM on dual-channel raw captures", () => {
     const cap = createUartDemoCapture();
     const scale = resolveCaptureScale(cap, DEFAULT_MANUAL_SCALE);

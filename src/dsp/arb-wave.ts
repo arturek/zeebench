@@ -657,6 +657,8 @@ function channelToDacFloats(
   visibleRange: { start: number; end: number } | null,
   useVisibleSlice: boolean,
 ): Float64Array {
+  // Calibrated ADC codes increase with voltage. Legacy screen bytes decrease.
+  const toDacCode = (code: number) => ch.calibration ? code : 255 - code;
   if (ch.kind === "raw") {
     const slice =
       useVisibleSlice && visibleRange
@@ -664,8 +666,7 @@ function channelToDacFloats(
         : ch.samples;
     const out = new Float64Array(slice.length);
     for (let i = 0; i < slice.length; i++) {
-      // Screen byte 0 = top (+V) -> DAC 255; screen byte 255 = bottom (-V) -> DAC 0
-      out[i] = 255 - (slice[i] ?? 128);
+      out[i] = toDacCode(slice[i] ?? 128);
     }
     return out;
   }
@@ -674,7 +675,7 @@ function channelToDacFloats(
   const out = new Float64Array(n);
   for (let i = 0; i < n; i++) {
     const mid = ((ch.min[i] ?? 128) + (ch.max[i] ?? 128)) * 0.5;
-    out[i] = 255 - mid;
+    out[i] = toDacCode(mid);
   }
   return out;
 }
