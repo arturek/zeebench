@@ -10,6 +10,7 @@ import {
 } from "../parsers/screenshot.ts";
 import type { LiveWaveformMode, ThemeMode } from "../storage/db.ts";
 import type { ScopeSession } from "../transport/scope-session.ts";
+import { InstallAppButton } from "./InstallAppButton.tsx";
 import {
   DEVICE_FAMILY_LABELS,
   type DeviceFamily,
@@ -279,6 +280,7 @@ export function ConnectionBar(props: ConnectionBarProps) {
             </span>
           </button>
 
+          {import.meta.env.PROD && <InstallAppButton />}
           <a
             className="repo-link"
             href="https://github.com/arturek/zeebench"

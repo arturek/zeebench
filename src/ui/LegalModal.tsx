@@ -239,6 +239,12 @@ export function LegalModal(props: LegalModalProps) {
                     <strong>{props.savedCaptureCount}</strong> saved capture
                     {props.savedCaptureCount === 1 ? "" : "s"}).
                   </li>
+                  <li>
+                    <code>Cache Storage (zeebench-shell-*)</code> — The service worker saves app
+                    files, icons, help, and this notice for offline use. It excludes captures, device
+                    data, firmware, and patch downloads. Clearing settings and captures below keeps
+                    the offline app available. Clear site data in your browser to remove it too.
+                  </li>
                 </ul>
                 <div className="legal-clear-bar">
                   <button
@@ -269,8 +275,8 @@ export function LegalModal(props: LegalModalProps) {
                 <p className="legal-text">
                   External links (such as GitHub or Zadig) are governed by their own privacy
                   policies. Because <code>zeebench</code> maintains no user accounts or personal
-                  databases, you can erase all locally stored data above or via your browser&apos;s
-                  site-data controls at any time. For privacy questions or inquiries, please open an
+                  databases, you can erase all locally stored data via your browser&apos;s site-data
+                  controls at any time. For privacy questions or inquiries, please open an
                   issue on{" "}
                   <a
                     href="https://github.com/arturek/zeebench/issues"

@@ -395,6 +395,10 @@ export function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = effectiveTheme;
+    const themeColor = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (themeColor) {
+      themeColor.content = getComputedStyle(document.documentElement).getPropertyValue("--surface").trim();
+    }
   }, [effectiveTheme]);
 
   useEffect(() => {

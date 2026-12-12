@@ -53,6 +53,14 @@ To try a decoder with a synthetic capture, choose a waveform in **Demo Traces** 
 - **OpenOSC live USB capture:** Chrome / Edge on desktop via **Web Serial** in the same secure contexts.
 - **Offline viewing & export:** All modern browsers (Chrome, Edge, Firefox, Safari).
 
+### Install and use offline
+
+Open [ZeeBench](https://zeebench.oritio.com/) while online. Choose **Install app** when it appears in the toolbar, or use your browser's install or **Add to Home Screen** command. Installation opens the workbench in its own window. Device access still depends on browser and driver support.
+
+After the first successful online load and service worker setup, you can reopen the workbench offline, even without installing it. Demo traces, local imports, saved captures, exports, the DSO3D12 key guide and the privacy page work offline. Downloading firmware patches and opening external links require a connection.
+
+Updates download in the background. Once an update is ready, close all ZeeBench tabs and windows after finishing any device operations, then reopen the app to use it.
+
 ## Platform Setup
 
 ### OpenOSC (experimental)
@@ -134,7 +142,10 @@ pnpm run dev        # Start Vite dev server at http://127.0.0.1:5173
 pnpm test           # Run Vitest unit tests
 pnpm run typecheck  # TypeScript strict check
 pnpm run build      # Production build to dist/
+pnpm run preview    # Serve the production build locally, including offline support
 ```
+
+The service worker runs only in production builds. To check offline startup, open the preview online, wait for the worker to activate, then switch the browser to offline mode and reload.
 
 ## Documentation
 
@@ -158,6 +169,7 @@ See the [firmware format, private generator, and release procedure](docs/FIRMWAR
 - **Firmware patches:** Choosing **Prepare patched firmware** requests the matching public patch from the host listed in ZeeBench's catalog. The selected file, its name and computed hash, and the reconstructed image stay in memory on your device.
 - **100% client-side:** All WebUSB traffic, oscilloscope captures, DMM readings, and flash backups are processed locally in your browser and are never uploaded to any server.
 - **Browser-local storage only:** UI settings (`localStorage`) and saved captures (`IndexedDB`) remain on your device and can be cleared anytime from **Disclaimer / Privacy → Clear Local Browser Data**.
+- **Offline files:** The service worker keeps versioned app files in Cache Storage. Clearing settings and captures preserves offline access. Clearing the browser's site data also removes the offline files.
 - **Cloudflare hosting & Cloudflare Web Analytics:** The hosted app (`zeebench.oritio.com`) is served via Cloudflare and uses cookie-less, privacy-first **Cloudflare Web Analytics** for aggregate page views and performance telemetry (no tracking cookies, no cross-site tracking or fingerprinting). Standard edge HTTP request metadata is processed by Cloudflare under the [Cloudflare Privacy Policy](https://www.cloudflare.com/privacypolicy/). Full notice: `/privacy.html`.
 
 ## License
