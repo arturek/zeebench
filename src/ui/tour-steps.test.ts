@@ -3,8 +3,10 @@ import {
   UI_TOUR_STEPS,
   computeTourPopoverPosition,
   padRect,
+  resolveAvailableTourSteps,
   type Rect,
   type Size,
+  type TourStep,
 } from "./tour-steps.ts";
 
 describe("UI_TOUR_STEPS", () => {
@@ -21,6 +23,34 @@ describe("UI_TOUR_STEPS", () => {
       expect(step.title.trim().length).toBeGreaterThan(0);
       expect(step.summary.trim().length).toBeGreaterThan(0);
     }
+  });
+});
+
+describe("resolveAvailableTourSteps", () => {
+  const steps: readonly TourStep[] = [
+    { id: "first", targetId: "hidden", title: "First", summary: "First step", placement: "bottom" },
+    { id: "second", targetId: "canvas", title: "Second", summary: "Second step", placement: "top" },
+    { id: "third", targetId: "controls", title: "Third", summary: "Third step", placement: "left" },
+  ];
+
+  it("uses only the supplied steps with available targets, in order", () => {
+    const available = new Set(["usb-bar", "controls", "canvas"]);
+    expect(resolveAvailableTourSteps(steps, (target) => available.has(target))).toEqual([
+      steps[1],
+      steps[2],
+    ]);
+  });
+
+  it("keeps a focused tour empty when all targets are unavailable", () => {
+    expect(resolveAvailableTourSteps(steps, () => false)).toEqual([]);
+    expect(resolveAvailableTourSteps([], () => true)).toEqual([]);
+  });
+
+  it("preserves the full tour's behavior when no steps are supplied", () => {
+    expect(resolveAvailableTourSteps(undefined, (target) => target === "usb-bar")).toEqual([
+      UI_TOUR_STEPS[0],
+    ]);
+    expect(resolveAvailableTourSteps(undefined, () => false)).toBe(UI_TOUR_STEPS);
   });
 });
 

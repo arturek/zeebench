@@ -36,6 +36,7 @@ import {
   type KeyboardShortcutsConfig,
 } from "../model/shortcuts.ts";
 import type { DeviceVariant } from "../parsers/screenshot.ts";
+import { featureIds, releases } from "../releases/catalogue.ts";
 import {
   normalizePersistenceMode,
   type PersistenceMode,
@@ -90,6 +91,7 @@ export interface AppSettings {
   dmmShunt: DmmShuntConfig;
   shortcuts: KeyboardShortcutsConfig;
   tourSeen: boolean;
+  seenFeatureIds: string[];
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -123,6 +125,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   dmmShunt: { ...DEFAULT_DMM_SHUNT_CONFIG },
   shortcuts: { ...DEFAULT_SHORTCUTS_CONFIG, bindings: {} },
   tourSeen: false,
+  // Start fresh profiles (including Clear Local Browser Data) without a backlog.
+  seenFeatureIds: featureIds(releases),
 };
 
 function normalizeAckWindow(value: unknown): number {
@@ -153,9 +157,12 @@ export function loadSettings(): AppSettings {
     } else {
       mathChannels = DEFAULT_MATH_CHANNELS.map((c) => ({ ...c }));
     }
+    const seen = new Set(Array.isArray(parsed.seenFeatureIds) ? parsed.seenFeatureIds : []);
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
+      // Profiles saved before What's New should see the first announcement.
+      seenFeatureIds: DEFAULT_SETTINGS.seenFeatureIds.filter((id) => seen.has(id)),
       deviceFamily: normalizeDeviceFamily(parsed.deviceFamily),
       transportMode: normalizeTransportMode(parsed.transportMode),
       hasConnectedOnce: Boolean(parsed.hasConnectedOnce),

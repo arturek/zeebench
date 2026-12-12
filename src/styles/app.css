@@ -2410,6 +2410,112 @@ button.diag-toggle-unread:hover:not(:disabled) {
   text-overflow: ellipsis;
 }
 
+/* Bundled release notes */
+.whats-new-button {
+  position: relative;
+}
+
+.whats-new-dot {
+  position: absolute;
+  top: 2px;
+  right: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.whats-new-dialog {
+  width: min(540px, calc(100vw - 24px));
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  overflow: visible;
+}
+
+.whats-new-dialog::backdrop {
+  background: var(--tour-backdrop);
+}
+
+.whats-new-dialog h2 {
+  margin: 0 auto 0 0;
+  font-size: 15px;
+}
+
+.whats-new-dialog .modal-header button {
+  font-size: 20px;
+  line-height: 1;
+}
+
+.whats-new-dialog .modal-body {
+  padding: 18px 20px;
+  overscroll-behavior: contain;
+}
+
+.release + .release {
+  border-top: 1px solid var(--border);
+  margin-top: 20px;
+  padding-top: 16px;
+}
+
+.release time {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.release article + article {
+  margin-top: 18px;
+}
+
+.release h3 {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin: 6px 0;
+  font-size: 15px;
+}
+
+.release-new {
+  font-size: 11px;
+  color: var(--info);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.release p {
+  margin: 6px 0 12px;
+  line-height: 1.55;
+}
+
+.release details:not([open]) {
+  display: inline-block;
+}
+
+.release button {
+  margin-right: 14px;
+}
+
+.release summary {
+  color: var(--info);
+  font-size: 12px;
+  cursor: pointer;
+  padding: 5px 0;
+}
+
+.release details[open] {
+  margin-top: 8px;
+}
+
+.release details p {
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
 /* Interactive UI Tour spotlight & coach-mark popover */
 .tour-overlay {
   position: fixed;

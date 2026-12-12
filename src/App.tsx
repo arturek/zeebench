@@ -187,6 +187,8 @@ import {
   type ToolsTab,
 } from "./ui/ToolsModal.tsx";
 import { UiTour } from "./ui/UiTour.tsx";
+import { WhatsNewModal } from "./ui/WhatsNewModal.tsx";
+import { featureIds, forDevice, releases } from "./releases/catalogue.ts";
 import { WaveformHistoryBar } from "./ui/WaveformHistoryBar.tsx";
 
 function downloadBlob(blob: Blob, filename: string): void {
@@ -352,6 +354,21 @@ export function App() {
   >(null);
   const [connectionModalHint, setConnectionModalHint] = useState<string | null>(null);
   const [tourOpen, setTourOpen] = useState(false);
+  const [whatsNewOpen, setWhatsNewOpen] = useState(false);
+  const releaseFamily = connected ? (openOscSession ? "openosc" : "zeeweii") : activeDeviceFamily;
+  const relevantReleases = useMemo(() => forDevice(releases, releaseFamily), [releaseFamily]);
+  const seenFeatureIds = settings.seenFeatureIds ?? [];
+  const hasNewFeatures = useMemo(
+    () => featureIds(relevantReleases).some((id) => !seenFeatureIds.includes(id)),
+    [relevantReleases, seenFeatureIds],
+  );
+  const markFeaturesSeen = useCallback((ids: string[]) => {
+    setSettings((previous) => {
+      const seen = previous.seenFeatureIds ?? [];
+      const added = ids.filter((id) => !seen.includes(id));
+      return added.length ? { ...previous, seenFeatureIds: [...seen, ...added] } : previous;
+    });
+  }, []);
   const [logOpen, setLogOpen] = useState(false);
   const [systemLight, setSystemLight] = useState<boolean>(() =>
     typeof window !== "undefined" && typeof window.matchMedia === "function"
@@ -3599,6 +3616,7 @@ export function App() {
     connectionModalMode !== null ||
     toolsTab !== null ||
     legalTab !== null ||
+    whatsNewOpen ||
     tourOpen ||
     shortcutsModalOpen ||
     flashingActive;
@@ -3680,6 +3698,10 @@ export function App() {
         onToggleDmm={handleToggleDmm}
         onOpenTools={(tab) => setToolsTab(tab)}
         onStartTour={handleStartTour}
+        hasNewFeatures={hasNewFeatures}
+        onOpenWhatsNew={() => {
+          if (!flashingActive) setWhatsNewOpen(true);
+        }}
         onOpenShortcuts={() => setShortcutsModalOpen(true)}
       />
 
@@ -4241,6 +4263,16 @@ export function App() {
           config={shortcutsConfig}
           onChange={(shortcuts) => setSettings((s) => ({ ...s, shortcuts }))}
           onClose={() => setShortcutsModalOpen(false)}
+        />
+      )}
+
+      {whatsNewOpen && (
+        <WhatsNewModal
+          family={releaseFamily}
+          relevant={relevantReleases}
+          seen={seenFeatureIds}
+          onSeen={markFeaturesSeen}
+          onClose={() => setWhatsNewOpen(false)}
         />
       )}
 

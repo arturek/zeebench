@@ -73,6 +73,8 @@ export interface ConnectionBarProps {
   onToggleDmm: () => void;
   onOpenTools: (tab: "arb" | "gallery" | "flash" | "firmware" | "demos") => void;
   onStartTour: () => void;
+  hasNewFeatures: boolean;
+  onOpenWhatsNew: () => void;
   onOpenShortcuts: () => void;
 }
 
@@ -231,6 +233,17 @@ export function ConnectionBar(props: ConnectionBarProps) {
             title="Interactive walkthrough of the main zeebench UI elements"
           >
             ? UI Tour
+          </button>
+
+          <button
+            type="button"
+            className="ghost whats-new-button"
+            aria-haspopup="dialog"
+            aria-label={props.hasNewFeatures ? "What's New, unread updates" : "What's New"}
+            onClick={props.onOpenWhatsNew}
+          >
+            What's New
+            {props.hasNewFeatures && <span className="whats-new-dot" aria-hidden="true" />}
           </button>
 
           <button

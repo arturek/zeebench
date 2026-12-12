@@ -206,6 +206,14 @@ export const UI_TOUR_STEPS: readonly TourStep[] = [
   },
 ];
 
+export function resolveAvailableTourSteps(
+  steps: readonly TourStep[] | undefined,
+  hasTarget: (targetId: string) => boolean,
+): readonly TourStep[] {
+  const present = (steps ?? UI_TOUR_STEPS).filter((step) => hasTarget(step.targetId));
+  return steps === undefined && present.length === 0 ? UI_TOUR_STEPS : present;
+}
+
 const EDGE_MARGIN = 12;
 const TARGET_GAP = 12;
 

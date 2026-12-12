@@ -61,6 +61,12 @@ After the first successful online load and service worker setup, you can reopen 
 
 Updates download in the background. Once an update is ready, close all ZeeBench tabs and windows after finishing any device operations, then reopen the app to use it.
 
+### What's New
+
+Open **What's New** beside **UI Tour** for the release notes included with this build. A small dot marks unseen updates for returning users. Opening the list clears the dot for the entries shown. **Show me where** highlights the relevant controls and returns to the list when you finish. If your browser doesn't offer **Install app**, the announcement shows installation instructions directly.
+
+When there are device-specific announcements, the list uses the connected family or your Link Setup selection. With **Auto** and no connection, only general updates appear. Choose **All updates** to browse the rest.
+
 ## Platform Setup
 
 ### OpenOSC (experimental)
@@ -146,6 +152,12 @@ pnpm run preview    # Serve the production build locally, including offline supp
 ```
 
 The service worker runs only in production builds. To check offline startup, open the preview online, wait for the worker to activate, then switch the browser to offline mode and reload.
+
+### Publishing release notes
+
+Add a dated group (newest first) or edit an existing group in [the bundled catalogue](src/releases/catalogue.ts). Give each feature a unique, permanent `id`, a `title` and a short `summary`. Keep the ID when correcting text. Remove old entries directly from the file and never reuse their IDs.
+
+Optional `devices` lists the applicable families (`["zeeweii"]` or `["openosc"]`). Omit it for general features. Add `details` for expandable paragraphs or a `tour` with steps pointing to stable `data-tour` attributes. Unavailable controls are skipped. The PWA entry demonstrates both options. Release notes ship with the app and require no network request.
 
 ## Documentation
 

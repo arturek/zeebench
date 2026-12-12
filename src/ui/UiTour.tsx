@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import {
   UI_TOUR_STEPS,
   computeTourPopoverPosition,
   padRect,
+  resolveAvailableTourSteps,
   type Rect,
   type Size,
   type TourStep,
@@ -13,6 +14,8 @@ export interface UiTourProps {
   hasCapture: boolean;
   onClose: () => void;
   onLoadDemoTrace?: () => void;
+  steps?: readonly TourStep[];
+  title?: string;
 }
 
 function getViewport(): Size {
@@ -26,13 +29,36 @@ function findTargetElement(targetId: string): HTMLElement | null {
   return document.querySelector<HTMLElement>(`[data-tour="${targetId}"]`);
 }
 
-function resolveAvailableSteps(): readonly TourStep[] {
-  const present = UI_TOUR_STEPS.filter((step) => findTargetElement(step.targetId) !== null);
-  return present.length > 0 ? present : UI_TOUR_STEPS;
+function getTargetRect(el: HTMLElement, requireVisible: boolean): DOMRect | null {
+  const rect = el.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return null;
+  if (
+    requireVisible &&
+    !(el.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) ??
+      window.getComputedStyle(el).visibility === "visible")
+  ) {
+    return null;
+  }
+  return rect;
 }
 
-export function UiTour({ open, hasCapture, onClose, onLoadDemoTrace }: UiTourProps) {
-  const [steps, setSteps] = useState<readonly TourStep[]>(UI_TOUR_STEPS);
+export function availableTourSteps(steps: readonly TourStep[] | undefined): readonly TourStep[] {
+  return resolveAvailableTourSteps(steps, (targetId) => {
+    const el = findTargetElement(targetId);
+    return el !== null && (steps === undefined || getTargetRect(el, true) !== null);
+  });
+}
+
+export function UiTour({
+  open,
+  hasCapture,
+  onClose,
+  onLoadDemoTrace,
+  steps: requestedSteps,
+  title,
+}: UiTourProps) {
+  const isFocusedTour = requestedSteps !== undefined;
+  const [steps, setSteps] = useState<readonly TourStep[]>(isFocusedTour ? [] : UI_TOUR_STEPS);
   const [stepIndex, setStepIndex] = useState(0);
   const [viewport, setViewport] = useState<Size>(() => getViewport());
   const [targetRect, setTargetRect] = useState<Rect | null>(null);
@@ -40,41 +66,40 @@ export function UiTour({ open, hasCapture, onClose, onLoadDemoTrace }: UiTourPro
 
   const cardRef = useRef<HTMLElement | null>(null);
   const nextBtnRef = useRef<HTMLButtonElement | null>(null);
+  const titleId = useId();
+  const summaryId = useId();
 
   // Reset to step 0 and resolve mounted targets whenever the tour opens
   useLayoutEffect(() => {
     if (!open) return;
-    setSteps(resolveAvailableSteps());
+    setSteps(availableTourSteps(requestedSteps));
     setStepIndex(0);
-    setViewport(getViewport());
-  }, [open]);
+  }, [open, requestedSteps]);
 
   const clampedIndex = Math.min(stepIndex, Math.max(0, steps.length - 1));
-  const step = steps[clampedIndex] ?? UI_TOUR_STEPS[0]!;
+  const step = steps[clampedIndex];
+  const isUnavailable = isFocusedTour && (!step || !targetRect);
+  const showProgress = !isUnavailable && steps.length > 1;
   const isFirst = clampedIndex === 0;
-  const isLast = clampedIndex >= steps.length - 1;
+  const isLast = isUnavailable || clampedIndex >= steps.length - 1;
 
   const measure = useCallback(() => {
     const vp = getViewport();
-    setViewport(vp);
+    setViewport((prev) => (prev.width === vp.width && prev.height === vp.height ? prev : vp));
 
-    const el = findTargetElement(step.targetId);
-    if (el) {
-      const r = el.getBoundingClientRect();
-      if (r.width > 0 && r.height > 0) {
-        setTargetRect(
-          padRect(
-            { left: r.left, top: r.top, width: r.width, height: r.height },
-            step.padding ?? 6,
-            vp,
-          ),
-        );
-      } else {
-        setTargetRect(null);
-      }
-    } else {
-      setTargetRect(null);
-    }
+    const el = step ? findTargetElement(step.targetId) : null;
+    const rect = el ? getTargetRect(el, isFocusedTour) : null;
+    const padded = rect ? padRect(rect, step?.padding ?? 6, vp) : null;
+    setTargetRect((prev) =>
+      prev &&
+      padded &&
+      prev.left === padded.left &&
+      prev.top === padded.top &&
+      prev.width === padded.width &&
+      prev.height === padded.height
+        ? prev
+        : padded,
+    );
 
     const cardEl = cardRef.current;
     if (cardEl) {
@@ -87,14 +112,14 @@ export function UiTour({ open, hasCapture, onClose, onLoadDemoTrace }: UiTourPro
         );
       }
     }
-  }, [step.padding, step.targetId]);
+  }, [isFocusedTour, step]);
 
   // Scroll offscreen target into view when step changes, then measure
   useLayoutEffect(() => {
     if (!open) return;
-    const el = findTargetElement(step.targetId);
-    if (el) {
-      const r = el.getBoundingClientRect();
+    const el = step ? findTargetElement(step.targetId) : null;
+    const r = el ? getTargetRect(el, isFocusedTour) : null;
+    if (el && r) {
       const vp = getViewport();
       if (r.top < 0 || r.bottom > vp.height || r.left < 0 || r.right > vp.width) {
         el.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -103,7 +128,7 @@ export function UiTour({ open, hasCapture, onClose, onLoadDemoTrace }: UiTourPro
     measure();
     const raf = requestAnimationFrame(measure);
     return () => cancelAnimationFrame(raf);
-  }, [open, clampedIndex, hasCapture, measure, step.targetId]);
+  }, [open, hasCapture, isFocusedTour, measure, step]);
 
   // Keep spotlight & card aligned on resize / scroll / dynamic element height changes
   useEffect(() => {
@@ -114,50 +139,87 @@ export function UiTour({ open, hasCapture, onClose, onLoadDemoTrace }: UiTourPro
 
     const obs =
       typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => measure()) : null;
-    const targetEl = findTargetElement(step.targetId);
+    const targetEl = step ? findTargetElement(step.targetId) : null;
     if (obs && targetEl) obs.observe(targetEl);
     if (obs && cardRef.current) obs.observe(cardRef.current);
+
+    // Watch only the target's path. Live capture updates elsewhere in the
+    // workbench shouldn't force a layout measurement on every frame.
+    let frame: number | null = null;
+    const mutations =
+      isFocusedTour && targetEl && typeof MutationObserver !== "undefined"
+        ? new MutationObserver(() => {
+            if (frame !== null) return;
+            frame = requestAnimationFrame(() => {
+              frame = null;
+              measure();
+            });
+          })
+        : null;
+    for (let node = targetEl; mutations && node; node = node.parentElement) {
+      mutations.observe(node, {
+        childList: true,
+        attributes: true,
+        attributeFilter: ["class", "style", "hidden", "open", "data-tour"],
+      });
+    }
 
     return () => {
       window.removeEventListener("resize", onResizeOrScroll);
       window.removeEventListener("scroll", onResizeOrScroll, true);
       obs?.disconnect();
+      mutations?.disconnect();
+      if (frame !== null) cancelAnimationFrame(frame);
     };
-  }, [open, measure, step.targetId]);
+  }, [open, isFocusedTour, measure, step]);
 
   // Keyboard shortcuts: Esc closes, Left/Right navigate steps
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.defaultPrevented || e.isComposing) return;
       if (e.key === "Escape") {
         e.preventDefault();
         onClose();
-      } else if (e.key === "ArrowRight") {
+      } else if (showProgress && e.key === "ArrowRight") {
         e.preventDefault();
         setStepIndex((i) => Math.min(steps.length - 1, i + 1));
-      } else if (e.key === "ArrowLeft") {
+      } else if (showProgress && e.key === "ArrowLeft") {
         e.preventDefault();
         setStepIndex((i) => Math.max(0, i - 1));
+      } else if (e.key === "Tab") {
+        const card = cardRef.current;
+        const buttons = card?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)");
+        if (!buttons?.length) return;
+        const first = buttons[0];
+        const last = buttons[buttons.length - 1];
+        const active = document.activeElement;
+        if (!card?.contains(active) || active === (e.shiftKey ? first : last)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first)?.focus();
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose, steps.length]);
+  }, [open, onClose, showProgress, steps.length]);
 
-  // Move focus to Next/Done button when tour opens for smooth keyboard traversal
+  // Keep focus inside if a step change removes or disables the focused control.
   useEffect(() => {
-    if (open) {
+    if (!open) return;
+    const active = document.activeElement;
+    if (!cardRef.current?.contains(active) || active?.matches(":disabled")) {
       nextBtnRef.current?.focus({ preventScroll: true });
     }
-  }, [open]);
+  }, [open, hasCapture, clampedIndex, isUnavailable]);
 
   if (!open) return null;
 
-  const layout = computeTourPopoverPosition(targetRect, cardSize, viewport, step.placement);
+  const layout = computeTourPopoverPosition(targetRect, cardSize, viewport, step?.placement ?? "inside");
 
   return (
     <div className="tour-overlay">
-      <div className="tour-backdrop-hit" onClick={onClose} aria-hidden="true" />
+      <div className="tour-backdrop-hit" onPointerDown={onClose} aria-hidden="true" />
 
       {targetRect ? (
         <div
@@ -179,8 +241,10 @@ export function UiTour({ open, hasCapture, onClose, onLoadDemoTrace }: UiTourPro
         className="tour-card"
         role="dialog"
         aria-modal="true"
-        aria-labelledby="tour-step-title"
-        aria-describedby="tour-step-summary"
+        aria-label={title}
+        aria-labelledby={title ? undefined : titleId}
+        aria-describedby={summaryId}
+        onPointerDown={(event) => event.stopPropagation()}
         style={{
           left: layout.left,
           top: layout.top,
@@ -188,15 +252,19 @@ export function UiTour({ open, hasCapture, onClose, onLoadDemoTrace }: UiTourPro
       >
         <div className="tour-card-head">
           <div className="tour-title-row">
-            <span className="tour-step-pill">
-              {clampedIndex + 1} / {steps.length}
-            </span>
-            <h2 id="tour-step-title">{step.title}</h2>
+            {showProgress && (
+              <span className="tour-step-pill">
+                {clampedIndex + 1} / {steps.length}
+              </span>
+            )}
+            <h2 id={titleId} aria-live="polite">
+              {isUnavailable ? (title ?? "Walkthrough unavailable") : step?.title}
+            </h2>
           </div>
           <button
             type="button"
             className="ghost tour-close-btn"
-            aria-label="Close UI tour"
+            aria-label={`Close ${title ?? "UI tour"}`}
             title="Close (Esc)"
             onClick={onClose}
           >
@@ -204,11 +272,13 @@ export function UiTour({ open, hasCapture, onClose, onLoadDemoTrace }: UiTourPro
           </button>
         </div>
 
-        <p id="tour-step-summary" className="tour-summary">
-          {step.summary}
+        <p id={summaryId} className="tour-summary">
+          {isUnavailable
+            ? "The controls for this walkthrough are unavailable in the current view."
+            : step?.summary}
         </p>
 
-        {step.bullets && step.bullets.length > 0 && (
+        {!isUnavailable && step?.bullets && step.bullets.length > 0 && (
           <ul className="tour-bullets">
             {step.bullets.map((b, idx) => (
               <li key={idx}>
@@ -219,7 +289,7 @@ export function UiTour({ open, hasCapture, onClose, onLoadDemoTrace }: UiTourPro
           </ul>
         )}
 
-        {step.showDemoAction && !hasCapture && onLoadDemoTrace && (
+        {!isUnavailable && step?.showDemoAction && !hasCapture && onLoadDemoTrace && (
           <div className="tour-demo-prompt">
             <span>No waveform loaded yet.</span>
             <button type="button" onClick={onLoadDemoTrace}>
@@ -229,32 +299,37 @@ export function UiTour({ open, hasCapture, onClose, onLoadDemoTrace }: UiTourPro
         )}
 
         <div className="tour-card-foot">
-          <div className="tour-dots" role="tablist" aria-label="Tour steps">
-            {steps.map((s, idx) => (
-              <button
-                key={s.id}
-                type="button"
-                role="tab"
-                aria-selected={idx === clampedIndex}
-                aria-label={`Step ${idx + 1}: ${s.title}`}
-                title={`${idx + 1}. ${s.title}`}
-                className={`tour-dot ${idx === clampedIndex ? "active" : ""}`}
-                onClick={() => setStepIndex(idx)}
-              />
-            ))}
-          </div>
+          {showProgress && (
+            <div className="tour-dots" role="group" aria-label="Tour steps">
+              {steps.map((s, idx) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  aria-current={idx === clampedIndex ? "step" : undefined}
+                  aria-label={`Step ${idx + 1}: ${s.title}`}
+                  title={`${idx + 1}. ${s.title}`}
+                  className={`tour-dot ${idx === clampedIndex ? "active" : ""}`}
+                  onClick={() => setStepIndex(idx)}
+                />
+              ))}
+            </div>
+          )}
 
-          <div className="tour-nav">
-            <span className="tour-kbd-hint" aria-hidden="true">
-              ←/→ · Esc
-            </span>
-            <button
-              type="button"
-              disabled={isFirst}
-              onClick={() => setStepIndex((i) => Math.max(0, i - 1))}
-            >
-              Back
-            </button>
+          <div className="tour-nav" style={showProgress ? undefined : { marginInlineStart: "auto" }}>
+            {showProgress && (
+              <>
+                <span className="tour-kbd-hint" aria-hidden="true">
+                  ←/→ · Esc
+                </span>
+                <button
+                  type="button"
+                  disabled={isFirst}
+                  onClick={() => setStepIndex((i) => Math.max(0, i - 1))}
+                >
+                  Back
+                </button>
+              </>
+            )}
             <button
               ref={nextBtnRef}
               type="button"

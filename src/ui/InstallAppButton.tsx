@@ -27,6 +27,7 @@ export function InstallAppButton() {
   return (
     <button
       type="button"
+      data-tour="install-app"
       className="ghost"
       title="Install ZeeBench as a standalone app"
       onClick={() => {
