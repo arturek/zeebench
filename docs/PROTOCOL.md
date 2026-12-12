@@ -45,8 +45,9 @@ Hardware-verified register values:
 | `1500000` | `0xFC83` | 0.00% | Verified live (**default** — highest throughput: 430 KB flash in `6.9 s`, `10/421` retries; live FPGA `1.53 FPS` / `~653 ms`) |
 | `2000000` | `0xFD83` | 0.00% | Verified live — higher CH340 32 B RX FIFO overrun rate (`29/421` retries on 430 KB flash in `9.4 s`; live FPGA `0.95 FPS`) |
 
-### Pipelined 64×32 B Bulk IN Reader & Adaptive Stall Recovery
-Two USB traps solved by pipelining **64 concurrent `32`-byte (`epIn.packetSize`) `transferIn` URBs** in strict FIFO order:
+### Pipelined 128×32 B Bulk IN Reader & Adaptive Stall Recovery
+The default CH340 Bulk IN reader pipelines **128 concurrent `32`-byte (`epIn.packetSize`) `transferIn` URBs** in strict FIFO order to address two USB traps.
+
 1. **FIFO overrun at 1–2 Mbps:** A single `transferIn` loop introduces 1–3 ms JS/IPC gaps that overflow the CH340 32-byte RX FIFO (which fills in `160 µs` at 2 Mbps vs `213 µs` at 1.5 Mbps and `320 µs` at 1 Mbps).
 2. **Missing ZLP on exact 32-byte multiples:** CH340 does not emit a Zero-Length Packet when a frame's wire length (`payload + 10 B`) is an exact multiple of 32 bytes (e.g., 64 B, 512 B, 608 B), causing large `transferIn(epIn, 2048)` calls to stall indefinitely in WinUSB.
 
@@ -80,6 +81,12 @@ When a USB bus hiccup still drops bytes mid-frame, `ZeeTweakLink` uses visibilit
 | `0x40 DATA_ACK` | — | `<HHB(xid, nextExpected, status)` or `<HHBB(xid, nextExpected, status, window)` (optional 6th byte on `BEGIN` ACK negotiates Go-Back-N sliding window `1..4` when `CAP_WINDOW = 0x200` is advertised) |
 | `0x41 ABORT` | — | `<H(xid)` |
 | `0xFF ERROR` | — | `<BBH(code, reqType, detail)` |
+
+### FPGA Capture Completion Diagnostics
+
+After **Stop** or **Freeze** in Fast Live mode triggers a full `0x11` fetch, open **Diagnostic Log** and use **Copy** to collect the local log. The completion line identifies the transaction by `xid` and records the transfer size, negotiated window, final DATA sequence, payload size and CRC, and outgoing ACK. Times prefixed with `+` are relative to the start of the fetch. The ACK entry includes the host write duration and, when available, the USB OUT status and bytes written out of the requested byte count. Otherwise it shows the requested count alone. Even a full USB OUT write cannot confirm that the scope received or processed the ACK.
+
+The latest completion is observed for up to four seconds. The passive observer inspects the first 4,096 bytes of each buffered batch and keeps details for up to 12 RX completions per batch. A complete duplicate must match the final DATA frame byte for byte. A matching partial DATA tail is logged only alongside a CRC-valid ERROR that names the same `xid` and `0x11` request. Matching CRC-valid ERRORs can also be logged while processing framed traffic. A DMM baud probe that starts during the observation window is logged to show timing overlap only. These observations leave ACK and retransmission behavior unchanged. Routine Live 60k completions stay quiet, with write failures, short writes and matching late events still eligible for logging.
 
 ---
 

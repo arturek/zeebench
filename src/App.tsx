@@ -2161,7 +2161,7 @@ export function App() {
       try {
         if (shouldAutoFetchFull && linkRef.current) {
           setStatusText("Live stopped — fetching full 60k FPGA capture…");
-          const res = await linkRef.current.captureFpgaWaveform();
+          const res = await linkRef.current.captureFpgaWaveform({ logFpgaCompletion: true });
           if (historyLoadRevisionRef.current !== historyLoadRevision) return;
           const dump = parseZwDump(res.data);
           if (!dump.busy) {
@@ -2376,7 +2376,7 @@ export function App() {
       setBusy(true);
       try {
         setStatusText("Freezing — fetching full 60k FPGA capture…");
-        const res = await linkRef.current.captureFpgaWaveform();
+        const res = await linkRef.current.captureFpgaWaveform({ logFpgaCompletion: true });
         const dump = parseZwDump(res.data);
         if (!dump.busy) {
           addCapture(captureFromZwDump(dump, res.data), true);

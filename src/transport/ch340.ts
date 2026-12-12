@@ -35,6 +35,13 @@ export interface ByteTransport extends ByteStreamTransport {
   readonly chipVersion: string;
   setBaud(baudRate: number): Promise<Ch340Divisor>;
   setModemLines?(dtr: boolean, rts: boolean): Promise<void>;
+  write(bytes: Uint8Array, onUsbResult?: (result: UsbWriteResult) => void): Promise<void>;
+  onUsbReadResult?(listener: (status: USBTransferStatus | "rejected", bytes: number) => void): () => void;
+}
+
+export interface UsbWriteResult {
+  status: USBTransferStatus;
+  bytesWritten: number;
 }
 
 export interface Ch340ConnectOptions {
@@ -101,6 +108,7 @@ export class Ch340WebUsbTransport implements ByteTransport {
   private stopReader = false;
   private readLoopPromise: Promise<void> | null = null;
   private readonly dataListeners = new Set<(chunk: Uint8Array) => void>();
+  private readonly usbReadListeners = new Set<(status: USBTransferStatus | "rejected", bytes: number) => void>();
   private readonly disconnectListeners = new Set<(reason?: string) => void>();
   private readonly onError?: (err: Error) => void;
   private readonly usbDisconnectHandler: (ev: USBConnectionEvent) => void;
@@ -255,13 +263,19 @@ export class Ch340WebUsbTransport implements ByteTransport {
     };
   }
 
-  async write(bytes: Uint8Array): Promise<void> {
+  onUsbReadResult(listener: (status: USBTransferStatus | "rejected", bytes: number) => void): () => void {
+    this.usbReadListeners.add(listener);
+    return () => this.usbReadListeners.delete(listener);
+  }
+
+  async write(bytes: Uint8Array, onUsbResult?: (result: UsbWriteResult) => void): Promise<void> {
     const dev = this.dev;
     if (!dev || !dev.opened) {
       throw new Error("USB device is not connected");
     }
     const copy = new Uint8Array(bytes);
     const res = await dev.transferOut(this.epOut.endpointNumber, copy);
+    onUsbResult?.(res);
     if (res.status !== "ok") {
       throw new Error(`USB transferOut failed: ${res.status}`);
     }
@@ -360,6 +374,7 @@ export class Ch340WebUsbTransport implements ByteTransport {
           res = await next;
         } catch (err) {
           if (!this.stopReader) {
+            for (const listener of this.usbReadListeners) listener("rejected", 0);
             const error = err instanceof Error ? err : new Error(String(err));
             this.onError?.(error);
           }
@@ -367,6 +382,7 @@ export class Ch340WebUsbTransport implements ByteTransport {
         }
         if (this.stopReader) break;
         enqueue();
+        for (const listener of this.usbReadListeners) listener(res.status, res.data?.byteLength ?? 0);
         if (res.status === "stall") {
           const dev = this.dev;
           if (dev && dev.opened) {

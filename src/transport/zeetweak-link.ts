@@ -110,7 +110,8 @@ import {
   statusName,
   type ParsedFrame,
 } from "../protocol/frame.ts";
-import type { ByteTransport } from "./ch340.ts";
+import type { ByteTransport, UsbWriteResult } from "./ch340.ts";
+import { FpgaTransferTrace } from "./fpga-transfer-trace.ts";
 
 export const PERSIST_BASE = 0x08096000;
 export const PERSIST_LIMIT = 0x080ff000;
@@ -233,6 +234,7 @@ export interface FetchOptions {
   reqTimeoutMs?: number;
   reqPayload?: Uint8Array;
   onProgress?: (received: number, total: number) => void;
+  logFpgaCompletion?: boolean;
 }
 
 export interface LinkOptions {
@@ -339,6 +341,8 @@ export class ZeeTweakLink {
   private ackWindow = DATA_ACK_WINDOW_DEFAULT;
   private framedQueue: Promise<void> = Promise.resolve();
   private framedRequests = 0;
+  private fpgaTransferTrace?: FpgaTransferTrace;
+  private disposed = false;
 
   constructor(transport: ByteTransport, options: LinkOptions = {}) {
     this.transport = transport;
@@ -397,6 +401,9 @@ export class ZeeTweakLink {
   }
 
   dispose(): void {
+    this.disposed = true;
+    this.fpgaTransferTrace?.dispose();
+    this.fpgaTransferTrace = undefined;
     this.unsubData();
     this.clearPushBuffer();
     this.frameWaiter = null;
@@ -450,6 +457,7 @@ export class ZeeTweakLink {
 
     try {
       if (needsBaudSwitch) {
+        this.fpgaTransferTrace?.observeDmmBaudProbe(prevBaud, FS9922_BAUD_RATE);
         await this.transport.setBaud(FS9922_BAUD_RATE);
       }
 
@@ -521,6 +529,7 @@ export class ZeeTweakLink {
       clearTimeout(this.pushTimer);
       this.pushTimer = null;
     }
+    this.fpgaTransferTrace?.inspectPendingPassive(this.pushChunks, this.pushBytes);
     this.pushChunks = [];
     this.pushBytes = 0;
     this.pushStartMs = 0;
@@ -550,6 +559,7 @@ export class ZeeTweakLink {
         }
       }
     } else {
+      if (!this.transport.onUsbReadResult) this.fpgaTransferTrace?.recordRx("stream", chunk.length);
       if (this.pushChunks.length === 0) {
         this.pushStartMs = performance.now();
       }
@@ -584,6 +594,7 @@ export class ZeeTweakLink {
     this.pushChunks = [];
     this.pushBytes = 0;
     this.pushStartMs = 0;
+    this.fpgaTransferTrace?.inspectPassive(payload);
     this.onPassiveData?.(payload);
   }
 
@@ -647,6 +658,7 @@ export class ZeeTweakLink {
         while (this.parser.pendingCount > 0) {
           const frame = this.parser.pop();
           if (!frame) break;
+          this.fpgaTransferTrace?.observeFrame(frame);
           if (!frame.crcOk) {
             if (allowCorrupt) {
               settled = true;
@@ -1097,7 +1109,29 @@ export class ZeeTweakLink {
           stallRetries = 0;
           nakSentForSeq = -1;
           options.onProgress?.(received, total);
-          await this.sendFrame(FRAME_DATA_ACK, frame.seq, ackPayload(expected, FRAME_OK));
+          const ack = ackPayload(expected, FRAME_OK);
+          if (received === total && reqType === FRAME_FPGA_CAPTURE && this.onLog) {
+            const write = packFrame(FRAME_DATA_ACK, frame.seq, ack);
+            const ackStartedAt = performance.now();
+            let usbResult: UsbWriteResult | undefined;
+            let writeFailed = true;
+            try {
+              await this.transport.write(write, (result) => { usbResult = result; });
+              writeFailed = false;
+            } finally {
+              if (!this.disposed) {
+                this.fpgaTransferTrace?.dispose();
+                this.fpgaTransferTrace = new FpgaTransferTrace({
+                  startedAt: t0, xid, total, windowSize,
+                  finalData: packFrame(FRAME_DATA, frame.seq, frame.payload),
+                  finalSeq: frame.seq, ackStartedAt, ackFinishedAt: performance.now(), ackBytes: write.length, usbResult,
+                }, this.transport, this.onLog, () => this.activeMode === "passive",
+                options.logFpgaCompletion ?? false, writeFailed, () => { this.fpgaTransferTrace = undefined; });
+              }
+            }
+          } else {
+            await this.sendFrame(FRAME_DATA_ACK, frame.seq, ack);
+          }
         } else if (frame.seq < expected) {
           duplicates++;
           await this.sendFrame(FRAME_DATA_ACK, frame.seq, ackPayload(expected, FRAME_OK));
@@ -1134,12 +1168,15 @@ export class ZeeTweakLink {
     );
   }
 
-  captureFpgaWaveform(onProgress?: (received: number, total: number) => void): Promise<TransferResult> {
+  captureFpgaWaveform(
+    options: Pick<FetchOptions, "onProgress" | "logFpgaCompletion"> | FetchOptions["onProgress"] = {},
+  ): Promise<TransferResult> {
+    const fetchOptions = typeof options === "function" ? { onProgress: options } : options;
     return this.fetchContainer(
       FRAME_FPGA_CAPTURE,
       FRAME_FPGA_CAPTURE_BEGIN,
       FRAME_CONTAINER_FPGA_CAPTURE,
-      { reqTimeoutMs: 5000, onProgress },
+      { reqTimeoutMs: 5000, ...fetchOptions },
     );
   }
 

@@ -23,6 +23,7 @@ import {
   FRAME_BAUD_STATUS,
   FRAME_BUSY,
   FRAME_CONTAINER_ENVELOPE,
+  FRAME_CONTAINER_FPGA_CAPTURE,
   FRAME_CONTAINER_LCD_SCREENSHOT,
   FRAME_DATA,
   FRAME_DATA_ACK,
@@ -31,6 +32,8 @@ import {
   FRAME_ENVELOPE,
   FRAME_ENVELOPE_BEGIN,
   FRAME_ERROR,
+  FRAME_FPGA_CAPTURE,
+  FRAME_FPGA_CAPTURE_BEGIN,
   FRAME_GEN_WAVE_STATUS,
   FRAME_HELLO,
   FRAME_INFO,
@@ -74,7 +77,7 @@ import {
   type ParsedFrame,
 } from "../protocol/frame.ts";
 import { calcCh340Divisor, type Ch340Divisor } from "./ch340-math.ts";
-import type { ByteTransport } from "./ch340.ts";
+import type { ByteTransport, UsbWriteResult } from "./ch340.ts";
 import {
   ScopeProtocolError,
   ZeeTweakLink,
@@ -110,8 +113,12 @@ class MockTransport implements ByteTransport {
   private readonly disconnectListeners = new Set<(reason?: string) => void>();
   private readonly txParser = new FrameParser();
   onHostFrame?: (frame: ParsedFrame) => void;
+  usbBytesWritten?: number;
 
-  async write(bytes: Uint8Array): Promise<void> {
+  async write(bytes: Uint8Array, onUsbResult?: (result: UsbWriteResult) => void): Promise<void> {
+    if (this.usbBytesWritten !== undefined) {
+      onUsbResult?.({ status: "ok", bytesWritten: this.usbBytesWritten });
+    }
     this.txParser.feed(bytes);
     let f = this.txParser.pop();
     while (f) {
@@ -144,6 +151,164 @@ class MockTransport implements ByteTransport {
     this.isConnected = false;
   }
 }
+
+describe("FPGA transfer diagnostics", () => {
+  const reportedPush = new Uint8Array([
+    0x1e, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x8c, 0x87,
+    0xa5, 0x5a, 0x01, 0xff, 0xb2, 0x0e, 0x04, 0x00, 0x09, 0x11, 0xb2, 0x0e, 0x16, 0x1c,
+  ]);
+  const finalSeq = 30;
+  const xid = 0x0eb2;
+
+  function setup() {
+    const transport = new MockTransport();
+    transport.baudRate = 1500000;
+    const log = vi.fn();
+    const onPassiveData = vi.fn();
+    const link = new ZeeTweakLink(transport, { pushIdleMs: 5, onLog: log, onPassiveData });
+    vi.spyOn(link as unknown as { nextSeq(): number }, "nextSeq").mockReturnValue(xid);
+    const acknowledgments: number[] = [];
+    transport.onHostFrame = (frame) => {
+      if (frame.type === FRAME_FPGA_CAPTURE) {
+        const begin = new Uint8Array(10);
+        const view = new DataView(begin.buffer);
+        view.setUint16(1, frame.seq, true);
+        view.setUint8(3, FRAME_CONTAINER_FPGA_CAPTURE);
+        view.setUint16(4, 1024, true);
+        view.setUint32(6, 30730, true);
+        transport.emitRx(packFrame(FRAME_FPGA_CAPTURE_BEGIN, frame.seq, begin));
+      } else if (frame.type === FRAME_DATA_ACK) {
+        const view = new DataView(frame.payload.buffer, frame.payload.byteOffset);
+        const next = view.getUint16(2, true);
+        acknowledgments.push(next);
+        if (next <= finalSeq) {
+          transport.emitRx(packFrame(FRAME_DATA, next, new Uint8Array(next === finalSeq ? 10 : 1024)));
+        }
+      }
+    };
+    return { transport, link, log, onPassiveData, acknowledgments };
+  }
+
+  it("correlates the reported partial DATA tail and timeout without acknowledging passive bytes", async () => {
+    const { link, transport, log, onPassiveData, acknowledgments } = setup();
+    try {
+      const capture = await link.captureFpgaWaveform({ logFpgaCompletion: true });
+      expect(capture.frames).toBe(31);
+      expect(capture.data).toHaveLength(30730);
+      expect(log).toHaveBeenCalledWith(
+        expect.stringContaining("FPGA 0x11 xid 0x0eb2 · 30730 B, window 1 · final DATA seq 30, 10 B, CRC 0x878c"),
+        "info",
+      );
+      transport.emitRx(reportedPush.subarray(0, 16));
+      transport.emitRx(reportedPush.subarray(16));
+      await vi.waitFor(() => expect(onPassiveData).toHaveBeenCalledWith(reportedPush));
+      expect(log).toHaveBeenCalledWith(
+        expect.stringMatching(/matching partial final DATA tail \(16\/20 B\), matching TIMEOUT.*stream 16 B.*stream 14 B/),
+        "warn",
+      );
+      expect(acknowledgments).toEqual(Array.from({ length: 32 }, (_, i) => i));
+    } finally {
+      link.dispose();
+    }
+  });
+
+  it("inspects pending passive evidence when another command clears the buffer", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const { link, transport, log, onPassiveData, acknowledgments } = setup();
+    try {
+      await link.captureFpgaWaveform();
+      transport.emitRx(reportedPush.subarray(0, 20));
+      transport.emitRx(reportedPush.subarray(20));
+      transport.onHostFrame = (frame) => {
+        expect(frame.type).toBe(FRAME_HELLO);
+        const info = new Uint8Array(9);
+        info[0] = 1;
+        transport.emitRx(packFrame(FRAME_INFO, frame.seq, info));
+      };
+      expect((await link.hello(1)).version).toBe(1);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(log).toHaveBeenCalledWith(
+        expect.stringContaining("matching partial final DATA tail (16/20 B), matching TIMEOUT before buffer clear"),
+        "warn",
+      );
+      expect(onPassiveData).not.toHaveBeenCalled();
+      expect(acknowledgments).toHaveLength(32);
+    } finally {
+      link.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("recognizes a complete duplicate and leaves unrelated pushes on the passive path", async () => {
+    const { link, transport, log, onPassiveData, acknowledgments } = setup();
+    try {
+      await link.captureFpgaWaveform();
+      expect(log).not.toHaveBeenCalled();
+      const unrelated = packFrame(FRAME_ERROR, xid + 1, new Uint8Array([9, FRAME_FPGA_CAPTURE, 0, 0]));
+      const wrongRequest = packFrame(FRAME_ERROR, xid, new Uint8Array([9, FRAME_ENVELOPE, 0, 0]));
+      const invalidCrc = reportedPush.slice(16);
+      invalidCrc[invalidCrc.length - 1] = 0;
+      transport.emitRx(unrelated);
+      transport.emitRx(wrongRequest);
+      transport.emitRx(invalidCrc);
+      await vi.waitFor(() => expect(onPassiveData).toHaveBeenCalledWith(
+        new Uint8Array([...unrelated, ...wrongRequest, ...invalidCrc]),
+      ));
+      expect(log).not.toHaveBeenCalled();
+      const duplicate = packFrame(FRAME_DATA, finalSeq, new Uint8Array(10));
+      transport.emitRx(duplicate.subarray(0, 4));
+      transport.emitRx(duplicate.subarray(4));
+      await vi.waitFor(() => expect(onPassiveData).toHaveBeenCalledWith(duplicate));
+      expect(log).toHaveBeenCalledWith(expect.stringContaining("passive complete duplicate final DATA"), "warn");
+      expect(acknowledgments).toHaveLength(32);
+    } finally {
+      link.dispose();
+    }
+  });
+
+  it("reports a short final WebUSB ACK write without changing capture completion", async () => {
+    const { link, transport, log, acknowledgments } = setup();
+    transport.usbBytesWritten = 14;
+    try {
+      expect((await link.captureFpgaWaveform()).data).toHaveLength(30730);
+      expect(log).toHaveBeenCalledOnce();
+      expect(log).toHaveBeenCalledWith(
+        expect.stringMatching(/ACK next 31 status=OK.*USB ok 14\/15 B, short write/),
+        "warn",
+      );
+      expect(acknowledgments).toHaveLength(32);
+    } finally {
+      link.dispose();
+    }
+  });
+
+  it("reports a DMM baud switch inside the FPGA trace window and expires the trace", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const { link, transport, log, onPassiveData } = setup();
+    try {
+      await link.captureFpgaWaveform();
+      const firstProbe = link.probeDmmStream(5);
+      await vi.advanceTimersByTimeAsync(5);
+      expect(await firstProbe).toEqual({ detected: false });
+      expect(transport.baudRate).toBe(1500000);
+      expect(log).toHaveBeenCalledWith(
+        expect.stringMatching(/xid 0x0eb2.*DMM baud probe 1500000 → 2400 at \+\d+\.\d ms/), "warn",
+      );
+      log.mockClear();
+      await vi.advanceTimersByTimeAsync(4000);
+      transport.emitRx(reportedPush);
+      await vi.advanceTimersByTimeAsync(5);
+      expect(onPassiveData).toHaveBeenCalledWith(reportedPush);
+      const laterProbe = link.probeDmmStream(5);
+      await vi.advanceTimersByTimeAsync(5);
+      expect(await laterProbe).toEqual({ detected: false });
+      expect(log).not.toHaveBeenCalled();
+    } finally {
+      link.dispose();
+      vi.useRealTimers();
+    }
+  });
+});
 
 describe("ZeeTweakLink", () => {
   it("completes HELLO -> INFO handshake", async () => {
