@@ -27,6 +27,8 @@ export const XMODEM_SYNC_CHAR = 0x43; // 'C'
 export const XMODEM_BLOCK_SIZE = 1024;
 
 export const W806_ISP_BOOT_BAUD = 115200;
+const MAX_EOT_ATTEMPTS = 3;
+const USER_CANCELLED = "Flash cancelled by user";
 
 /** WinnerMicro W806 ROM ISP baud-switch command frames (13 bytes each). */
 export const W806_ISP_BAUD_CMDS: Readonly<Record<number, Uint8Array>> = {
@@ -47,6 +49,7 @@ export type FlashPhase =
   | "syncing"
   | "switching-baud"
   | "transferring"
+  | "finalizing"
   | "rebooting"
   | "done";
 
@@ -72,7 +75,24 @@ export interface FlashOptions {
   onLog?: (msg: string, level: "info" | "ok" | "warn" | "err") => void;
 }
 
-const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+function checkUserCancellation(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new Error(USER_CANCELLED);
+}
+
+async function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  checkUserCancellation(signal);
+  await new Promise<void>((resolve, reject) => {
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      reject(new Error(USER_CANCELLED));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
 
 /**
  * Build a single 1029-byte XMODEM-1K packet (STX + seq + ~seq + 1024 B data + BE CRC-16).
@@ -96,8 +116,10 @@ export function buildXmodem1kPacket(blockNum: number, data1024: Uint8Array): Uin
 class ByteQueue {
   private readonly bytes: number[] = [];
   private waiter: (() => void) | null = null;
+  private receivedCan = false;
 
   push(chunk: Uint8Array): void {
+    this.receivedCan ||= chunk.includes(XMODEM_CAN);
     for (let i = 0; i < chunk.length; i++) {
       this.bytes.push(chunk[i] ?? 0);
     }
@@ -112,16 +134,22 @@ class ByteQueue {
     this.bytes.length = 0;
   }
 
-  shift(): number | undefined {
-    return this.bytes.shift();
+  beginTransfer(): void {
+    // Discard the sync preamble. Subsequent CAN bytes are terminal and
+    // survive clearing stale replies between packets or EOT attempts.
+    this.clear();
+    this.receivedCan = false;
+  }
+
+  checkTransferCancellation(signal?: AbortSignal): void {
+    checkUserCancellation(signal);
+    if (this.receivedCan) throw new Error("Bootloader cancelled XMODEM transfer.");
   }
 
   async readByte(timeoutMs: number, signal?: AbortSignal): Promise<number | null> {
+    checkUserCancellation(signal);
     if (this.bytes.length > 0) {
       return this.bytes.shift() ?? null;
-    }
-    if (signal?.aborted) {
-      throw new Error("Flash cancelled by user");
     }
     return new Promise<number | null>((resolve, reject) => {
       let done = false;
@@ -140,7 +168,7 @@ class ByteQueue {
         if (done) return;
         done = true;
         cleanup();
-        reject(new Error("Flash cancelled by user"));
+        reject(new Error(USER_CANCELLED));
       };
       const timer = setTimeout(() => {
         if (done) return;
@@ -155,6 +183,31 @@ class ByteQueue {
   }
 }
 
+async function confirmEndOfTransfer(
+  rx: ByteQueue,
+  transport: ByteTransport,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<void> {
+  let response: number | null = null;
+  for (let attempt = 0; attempt < MAX_EOT_ATTEMPTS; attempt++) {
+    rx.checkTransferCancellation(signal);
+    // Discard any queued responses from the previous data block or EOT.
+    rx.clear();
+    await transport.write(Uint8Array.of(XMODEM_EOT));
+    const deadline = performance.now() + timeoutMs;
+    response = null;
+    while (performance.now() < deadline) {
+      response = await rx.readByte(deadline - performance.now(), signal);
+      rx.checkTransferCancellation(signal);
+      if (response === XMODEM_ACK) return;
+      if (response === XMODEM_NAK || response === null) break;
+    }
+  }
+  if (response === XMODEM_NAK) throw new Error("Bootloader rejected XMODEM finalization (NAK).");
+  throw new Error("Timed out waiting for the bootloader to acknowledge XMODEM finalization.");
+}
+
 async function waitForSyncChars(
   rx: ByteQueue,
   transport: ByteTransport,
@@ -167,8 +220,8 @@ async function waitForSyncChars(
   const deadline = performance.now() + timeoutMs;
 
   while (performance.now() < deadline) {
-    if (signal?.aborted) throw new Error("Flash cancelled by user");
     const b = await rx.readByte(30, signal);
+    checkUserCancellation(signal);
     if (b === null) {
       if (sendEsc) {
         await transport.write(new Uint8Array([XMODEM_ESC]));
@@ -208,10 +261,12 @@ export async function flashW806AppImage(
   const maxRetries = options.maxBlockRetries ?? 10;
   const rebootAfter = options.rebootAfter ?? true;
   const signal = options.signal;
+  checkUserCancellation(signal);
 
   const rx = new ByteQueue();
   const unsub = transport.onData((chunk) => rx.push(chunk));
   const t0 = performance.now();
+  let transferActive = false;
 
   const emit = (phase: FlashPhase, message: string, blocksSent: number, baud: number): void => {
     options.onProgress?.({
@@ -228,18 +283,22 @@ export async function flashW806AppImage(
   try {
     // 1. Switch host to W806 ROM bootloader default baud (115200)
     await transport.setBaud(W806_ISP_BOOT_BAUD);
+    checkUserCancellation(signal);
     rx.clear();
 
     // Optional DTR/RTS hardware reset pulse (always restores lines inactive afterward)
     if (options.autoResetPulse && transport.setModemLines) {
       options.onLog?.("Pulsing CH340 RTS/DTR to enter W806 ROM bootloader...", "info");
+      checkUserCancellation(signal);
       await transport.setModemLines(false, true);
-      await sleep(15);
+      await sleep(15, signal);
+      checkUserCancellation(signal);
       await transport.setModemLines(true, false);
-      await sleep(15);
+      await sleep(15, signal);
       await transport.setModemLines(false, false);
     }
 
+    checkUserCancellation(signal);
     emit(
       "syncing",
       "Waiting for W806 bootloader sync ('C') at 115200 — press and keep holding the scope power button until flashing completes...",
@@ -264,11 +323,13 @@ export async function flashW806AppImage(
         throw new Error(`Unsupported W806 ISP baud rate: ${targetBaud}`);
       }
       emit("switching-baud", `Switching bootloader to ${targetBaud} baud...`, 0, activeBaud);
+      checkUserCancellation(signal);
       await transport.write(cmd);
-      await sleep(25);
+      await sleep(25, signal);
+      checkUserCancellation(signal);
       rx.clear();
       await transport.setBaud(targetBaud);
-      await sleep(80);
+      await sleep(80, signal);
       const resynced = await waitForSyncChars(rx, transport, 2, 2000, false, signal);
       if (resynced) {
         activeBaud = targetBaud;
@@ -278,6 +339,7 @@ export async function flashW806AppImage(
           `No 'C' sync at ${targetBaud} baud; falling back to 115200 baud.`,
           "warn",
         );
+        checkUserCancellation(signal);
         await transport.setBaud(W806_ISP_BOOT_BAUD);
         rx.clear();
         const recovered = await waitForSyncChars(rx, transport, 2, 3000, true, signal);
@@ -288,24 +350,23 @@ export async function flashW806AppImage(
     }
 
     // 3. XMODEM-1K transfer of validated App image
+    rx.beginTransfer();
     let blockNum = 1;
     let blocksSent = 0;
     for (let offset = 0; offset < totalBytes; offset += XMODEM_BLOCK_SIZE) {
-      if (signal?.aborted) {
-        await transport.write(new Uint8Array([XMODEM_CAN, XMODEM_CAN])).catch(() => undefined);
-        throw new Error("Flash cancelled by user");
-      }
-
       const slice = stream.subarray(offset, Math.min(totalBytes, offset + XMODEM_BLOCK_SIZE));
       const pkt = buildXmodem1kPacket(blockNum, slice);
 
       let acked = false;
       for (let attempt = 0; attempt < maxRetries; attempt++) {
+        rx.checkTransferCancellation(signal);
         rx.clear();
+        transferActive = true;
         await transport.write(pkt);
         const deadline = performance.now() + blockTimeoutMs;
         while (performance.now() < deadline) {
           const resp = await rx.readByte(Math.max(10, deadline - performance.now()), signal);
+          rx.checkTransferCancellation(signal);
           if (resp === null) break;
           if (resp === XMODEM_ACK) {
             acked = true;
@@ -314,9 +375,6 @@ export async function flashW806AppImage(
           if (resp === XMODEM_NAK) {
             options.onLog?.(`Block ${blocksSent + 1} NAK — retrying...`, "warn");
             break;
-          }
-          if (resp === XMODEM_CAN) {
-            throw new Error(`Bootloader cancelled transfer at block ${blocksSent + 1}`);
           }
         }
         if (acked) break;
@@ -336,13 +394,17 @@ export async function flashW806AppImage(
       );
     }
 
-    // 4. Send EOT
-    await transport.write(new Uint8Array([XMODEM_EOT]));
-    await rx.readByte(1000, signal);
+    // 4. The bootloader must ACK EOT before the transfer can complete.
+    rx.checkTransferCancellation(signal);
+    emit("finalizing", "Waiting for the bootloader to confirm the transfer…", blocksSent, activeBaud);
+    await confirmEndOfTransfer(rx, transport, blockTimeoutMs, signal);
+    rx.checkTransferCancellation(signal);
+    transferActive = false;
 
     // 5. Reboot device
     if (rebootAfter) {
       emit("rebooting", "Sending W806 reboot command...", blocksSent, activeBaud);
+      rx.checkTransferCancellation(signal);
       await transport.write(W806_ISP_REBOOT_CMD);
       await sleep(100);
     }
@@ -350,15 +412,23 @@ export async function flashW806AppImage(
     const elapsedMs = performance.now() - t0;
     emit(
       "done",
-      `Flashed ${blocksSent} blocks (${totalBytes.toLocaleString()} B) in ${(elapsedMs / 1000).toFixed(1)} s`,
+      `Bootloader confirmed transfer of ${blocksSent} blocks (${totalBytes.toLocaleString()} B). Firmware startup is unverified.`,
       blocksSent,
       activeBaud,
     );
     options.onLog?.(
-      `Flash complete: ${totalBytes.toLocaleString()} B in ${(elapsedMs / 1000).toFixed(1)} s at ${activeBaud} baud.`,
+      `Transfer confirmed: ${totalBytes.toLocaleString()} B in ${(elapsedMs / 1000).toFixed(1)} s at ${activeBaud} baud.`,
       "ok",
     );
     return { blocksSent, elapsedMs, baud: activeBaud };
+  } catch (error) {
+    if (signal?.aborted) {
+      if (transferActive) {
+        await transport.write(Uint8Array.of(XMODEM_CAN, XMODEM_CAN)).catch(() => undefined);
+      }
+      throw new Error(USER_CANCELLED);
+    }
+    throw error;
   } finally {
     unsub();
     if (transport.setModemLines) {

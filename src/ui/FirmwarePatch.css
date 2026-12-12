@@ -1,0 +1,226 @@
+.firmware-modes,
+.patch-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.firmware-modes {
+  padding: 8px 14px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.firmware-modes button {
+  background: transparent;
+  color: var(--muted);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  padding: 6px 4px 9px;
+}
+
+.firmware-modes button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.patch-preview code {
+  color: var(--info);
+  background: var(--btn-hover);
+  border-radius: 4px;
+  padding: 2px 6px;
+  font: 11px var(--mono);
+}
+
+.patch-preview {
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.patch-preview > .patch-row,
+.patch-preview p {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.patch-preview a,
+.patch-preview > .patch-row strong {
+  color: var(--info);
+}
+
+.patch-preview section {
+  margin-top: 14px;
+}
+
+.patch-release {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.patch-scope {
+  width: 164px;
+  background: var(--stage-bg);
+  border-radius: 4px;
+  font-family: var(--mono);
+}
+
+.patch-preview h3 {
+  font-size: 15px;
+  margin: 0;
+}
+
+.patch-preview p {
+  margin: 4px 0 10px;
+}
+
+.patch-preview select {
+  flex: 1;
+  min-width: 180px;
+  font-family: var(--mono);
+}
+
+.patch-output {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+.patch-pass,
+.patch-fail {
+  font-size: 12px;
+  color: var(--live-text);
+}
+
+.patch-fail {
+  color: var(--err-text);
+}
+
+.patch-preview [role="status"] {
+  margin-top: 8px;
+}
+
+.patch-release .patch-notes {
+  color: var(--text);
+  font-size: 13px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+ul.patch-notes {
+  margin: 4px 0 10px;
+  padding-inline-start: 18px;
+}
+
+.patch-notes li + li {
+  margin-top: 3px;
+}
+
+.patch-release-links a {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.patch-release-links a:hover,
+.patch-release-links a:focus-visible {
+  color: var(--info);
+}
+
+.patch-preview input[type="file"] {
+  max-width: 100%;
+}
+
+.firmware-report {
+  overflow-wrap: anywhere;
+}
+
+.firmware-records {
+  overflow-x: auto;
+  margin-bottom: 8px;
+}
+
+.firmware-records td,
+.firmware-records th {
+  white-space: nowrap;
+}
+
+.firmware-revision {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-alt);
+}
+
+.firmware-revision select {
+  max-width: 100%;
+}
+
+.firmware-revision-pending {
+  border-color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 10%, var(--surface-alt));
+}
+
+.firmware-revision-pending select {
+  border-color: var(--warn);
+}
+
+.firmware-revision-help {
+  margin-bottom: 12px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.firmware-revision-help summary {
+  width: fit-content;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.firmware-revision-help p {
+  margin: 6px 0;
+}
+
+.firmware-flash-block {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.firmware-flash-block:empty {
+  position: absolute;
+}
+
+@media (max-width: 720px) {
+  .modal-card:has(.firmware-modes) .modal-tabs {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 560px) {
+  .patch-release {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+.patch-bases {
+  margin: 6px 0 8px;
+  padding-left: 16px;
+}
+
+.patch-bases li::marker {
+  color: var(--info);
+}
+
+.patch-scope {
+  flex-shrink: 0;
+}

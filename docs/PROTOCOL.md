@@ -155,3 +155,11 @@ When a USB bus hiccup still drops bytes mid-frame, `ZeeTweakLink` uses visibilit
 | `0x080FF000..0x080FFFFF` | Bootloader tail (`4 KB`) | Protected reserved tail. |
 
 > **Soft-power note (DSO3D12):** Keep the scope's power button held down continuously while syncing with the W806 ROM bootloader and throughout the XMODEM-1K transfer. While in ROM bootloader mode, the app firmware is not driving the soft-power hold latch, so releasing the button early can cut power mid-flash.
+
+The W806 flasher requires an XMODEM ACK in response to EOT before it reports a confirmed transfer or requests a reboot. It sends EOT at most three times and stops immediately if the bootloader sends CAN. The transfer acknowledgment leaves firmware startup to be checked on the scope. [XMODEM protocol reference](https://android.googlesource.com/platform/external/syslinux/+/refs/heads/oreo-m6-s2-release/com32/libupload/ymodem.txt)
+
+### ZWP1 firmware patches
+
+ZWP1 is applied in the browser before entering the ROM bootloader. It reconstructs a standalone application record, including the 64-byte W806 header. Base matching covers that record alone even when the user's `.fls` includes secboot. The catalog pins the expected patch and target SHA-256 digests and sizes. The existing app-only XMODEM-1K path receives the verified result. [Catalog and byte layout](FIRMWARE-PATCHING.md#release-catalog-and-patch-format)
+
+If the scope fails to boot after transfer, use **Tools → Firmware → Inspect & flash .fls** with a known-good local file and follow the ROM bootloader entry prompts. Keep the DSO3D12 power button held throughout the transfer. Verify normal startup after the reboot request.

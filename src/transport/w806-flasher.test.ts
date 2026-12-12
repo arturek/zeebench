@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   DSO_APP_HEADER_ADDR,
   FLS_HEADER_LEN,
@@ -14,6 +14,7 @@ import {
   W806_ISP_REBOOT_CMD,
   XMODEM_ACK,
   XMODEM_BLOCK_SIZE,
+  XMODEM_CAN,
   XMODEM_EOT,
   XMODEM_ESC,
   XMODEM_NAK,
@@ -49,7 +50,13 @@ class MockBootloaderTransport implements ByteTransport {
   private readonly disconnectListeners = new Set<(reason?: string) => void>();
 
   receivedBlocks: Uint8Array[] = [];
+  blockAttempts = 0;
+  cancelRequests: Uint8Array[] = [];
   rebooted = false;
+  eotAttempts = 0;
+  eotResponse: (attempt: number) => number | Uint8Array | undefined = () => XMODEM_ACK;
+  blockResponse: (reply: Uint8Array) => Uint8Array | undefined = (reply) => reply;
+  duplicateBlockAck = false;
   nakFirstBlockOnce = true;
   private switchedTo1M = false;
 
@@ -68,22 +75,34 @@ class MockBootloaderTransport implements ByteTransport {
     }
 
     if (bytes.length === 3 + XMODEM_BLOCK_SIZE + 2 && bytes[0] === XMODEM_STX) {
+      this.blockAttempts++;
       const payload = bytes.subarray(3, 3 + XMODEM_BLOCK_SIZE);
       const wantCrc = ((bytes[3 + XMODEM_BLOCK_SIZE] ?? 0) << 8) | (bytes[4 + XMODEM_BLOCK_SIZE] ?? 0);
       expect(crc16Xmodem(payload)).toBe(wantCrc);
 
+      let reply = Uint8Array.of(XMODEM_ACK);
       if (this.nakFirstBlockOnce) {
         this.nakFirstBlockOnce = false;
-        queueMicrotask(() => this.emitRx(new Uint8Array([XMODEM_NAK])));
-        return;
+        reply = Uint8Array.of(XMODEM_NAK);
+      } else {
+        this.receivedBlocks.push(payload.slice());
+        if (this.duplicateBlockAck) reply = Uint8Array.of(XMODEM_ACK, XMODEM_ACK);
       }
-      this.receivedBlocks.push(payload.slice());
-      queueMicrotask(() => this.emitRx(new Uint8Array([XMODEM_ACK])));
+      const response = this.blockResponse(reply);
+      if (response !== undefined) queueMicrotask(() => this.emitRx(response));
       return;
     }
 
     if (bytes.length === 1 && bytes[0] === XMODEM_EOT) {
-      queueMicrotask(() => this.emitRx(new Uint8Array([XMODEM_ACK])));
+      const response = this.eotResponse(++this.eotAttempts);
+      if (response !== undefined) {
+        queueMicrotask(() => this.emitRx(typeof response === "number" ? Uint8Array.of(response) : response));
+      }
+      return;
+    }
+
+    if (bytes[0] === XMODEM_CAN) {
+      this.cancelRequests.push(bytes.slice());
       return;
     }
 
@@ -164,5 +183,193 @@ describe("Experimental W806 XMODEM-1K flasher", () => {
     expect(res.baud).toBe(1000000);
     expect(transport.receivedBlocks.length).toBe(3);
     expect(transport.rebooted).toBe(true);
+    expect(transport.eotAttempts).toBe(1);
+  });
+
+  it("retries EOT after a NAK and reboots only after the final ACK", async () => {
+    const report = await validateFlsFirmware(makeValidAppFls(32));
+    const transport = new MockBootloaderTransport();
+    transport.eotResponse = (attempt) => attempt === 1 ? XMODEM_NAK : XMODEM_ACK;
+    await expect(flashW806AppImage(transport, report, { targetBaud: 115200 })).resolves.toMatchObject({ blocksSent: 1 });
+    expect(transport.eotAttempts).toBe(2);
+    expect(transport.rebooted).toBe(true);
+  });
+
+  it.each([["ACK", XMODEM_ACK], ["NAK", XMODEM_NAK]] as const)(
+    "stops on CAN queued with the final block's %s",
+    async (_, response) => {
+      const report = await validateFlsFirmware(makeValidAppFls(32));
+      const transport = new MockBootloaderTransport();
+      transport.blockResponse = () => Uint8Array.of(response, XMODEM_CAN, XMODEM_CAN);
+      await expect(flashW806AppImage(transport, report, { targetBaud: 115200 }))
+        .rejects.toThrow(/bootloader cancelled/i);
+      expect(transport.blockAttempts).toBe(1);
+      expect(transport.eotAttempts).toBe(0);
+      expect(transport.rebooted).toBe(false);
+      expect(transport.cancelRequests).toEqual([]);
+    },
+  );
+
+  it.each([["ACK", XMODEM_ACK], ["NAK", XMODEM_NAK]] as const)(
+    "stops on CAN queued with EOT's %s",
+    async (_, response) => {
+      const report = await validateFlsFirmware(makeValidAppFls(32));
+      const transport = new MockBootloaderTransport();
+      transport.eotResponse = (attempt) => attempt === 1
+        ? Uint8Array.of(response, XMODEM_CAN, XMODEM_CAN)
+        : XMODEM_ACK;
+      await expect(flashW806AppImage(transport, report, { targetBaud: 115200 }))
+        .rejects.toThrow(/bootloader cancelled/i);
+      expect(transport.eotAttempts).toBe(1);
+      expect(transport.rebooted).toBe(false);
+    },
+  );
+
+  it("stops when EOT ACK and CAN arrive in separate receive callbacks", async () => {
+    const report = await validateFlsFirmware(makeValidAppFls(32));
+    const transport = new MockBootloaderTransport();
+    transport.eotResponse = () => {
+      setTimeout(() => {
+        transport.emitRx(Uint8Array.of(XMODEM_ACK));
+        queueMicrotask(() => transport.emitRx(Uint8Array.of(XMODEM_CAN, XMODEM_CAN)));
+      }, 0);
+      return undefined;
+    };
+    await expect(flashW806AppImage(transport, report, { targetBaud: 115200 }))
+      .rejects.toThrow(/bootloader cancelled/i);
+    expect(transport.eotAttempts).toBe(1);
+    expect(transport.rebooted).toBe(false);
+  });
+
+  it.each([
+    ["CAN", XMODEM_CAN, 1, /bootloader cancelled/i],
+    ["persistent NAK", XMODEM_NAK, 3, /bootloader rejected/i],
+    ["timeout", undefined, 3, /timed out/i],
+  ] as const)("fails after %s at EOT without reporting completion or rebooting", async (_, response, attempts, error) => {
+    const transport = new MockBootloaderTransport();
+    transport.eotResponse = () => response;
+    transport.duplicateBlockAck = true;
+    const report = await validateFlsFirmware(makeValidAppFls(32));
+    const phases: string[] = [];
+    await expect(flashW806AppImage(transport, report, {
+      targetBaud: 115200,
+      blockTimeoutMs: 25,
+      onProgress: ({ phase }) => phases.push(phase),
+    })).rejects.toThrow(error);
+    expect(transport.receivedBlocks).toHaveLength(1);
+    expect(transport.eotAttempts).toBe(attempts);
+    expect(transport.rebooted).toBe(false);
+    expect(phases).toContain("finalizing");
+    expect(phases).not.toContain("done");
+    expect(phases).not.toContain("rebooting");
+  });
+
+  it("honors cancellation during EOT even if an ACK is buffered", async () => {
+    const report = await validateFlsFirmware(makeValidAppFls(32));
+    const transport = new MockBootloaderTransport();
+    const abort = new AbortController();
+    transport.eotResponse = () => {
+      queueMicrotask(() => abort.abort());
+      return XMODEM_ACK;
+    };
+    await expect(flashW806AppImage(transport, report, { targetBaud: 115200, signal: abort.signal }))
+      .rejects.toThrow("Flash cancelled by user");
+    expect(transport.eotAttempts).toBe(1);
+    expect(transport.rebooted).toBe(false);
+    expect(transport.cancelRequests).toEqual([Uint8Array.of(XMODEM_CAN, XMODEM_CAN)]);
+  });
+
+  it("does not touch the hardware when the signal is already aborted", async () => {
+    const report = await validateFlsFirmware(makeValidAppFls(32));
+    const transport = new MockBootloaderTransport();
+    const setBaud = vi.spyOn(transport, "setBaud");
+    const setModemLines = vi.spyOn(transport, "setModemLines");
+    const write = vi.spyOn(transport, "write");
+    const abort = new AbortController();
+    abort.abort();
+    await expect(flashW806AppImage(transport, report, { autoResetPulse: true, signal: abort.signal }))
+      .rejects.toThrow("Flash cancelled by user");
+    expect(setBaud).not.toHaveBeenCalled();
+    expect(setModemLines).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("restores inactive modem lines without a reset pulse when cancelled during the initial baud switch", async () => {
+    const report = await validateFlsFirmware(makeValidAppFls(32));
+    const transport = new MockBootloaderTransport();
+    const abort = new AbortController();
+    vi.spyOn(transport, "setBaud").mockImplementation(async (baud) => {
+      queueMicrotask(() => abort.abort());
+      return calcCh340Divisor(baud);
+    });
+    const setModemLines = vi.spyOn(transport, "setModemLines");
+    const write = vi.spyOn(transport, "write");
+    await expect(flashW806AppImage(transport, report, { autoResetPulse: true, signal: abort.signal }))
+      .rejects.toThrow("Flash cancelled by user");
+    expect(setModemLines.mock.calls).toEqual([[false, false]]);
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("deasserts modem lines when cancelled while waiting between the reset pulse writes", async () => {
+    const report = await validateFlsFirmware(makeValidAppFls(32));
+    const transport = new MockBootloaderTransport();
+    const abort = new AbortController();
+    const setModemLines = vi.spyOn(transport, "setModemLines").mockImplementation(async (_, rts) => {
+      if (rts) setTimeout(() => abort.abort(), 0);
+    });
+    await expect(flashW806AppImage(transport, report, { autoResetPulse: true, signal: abort.signal }))
+      .rejects.toThrow("Flash cancelled by user");
+    expect(setModemLines.mock.calls).toEqual([[false, true], [false, false]]);
+    expect(transport.cancelRequests).toEqual([]);
+    expect(transport.blockAttempts).toBe(0);
+  });
+
+  it("sends one XMODEM cancellation when aborted while waiting for a data ACK", async () => {
+    const report = await validateFlsFirmware(makeValidAppFls(32));
+    const transport = new MockBootloaderTransport();
+    const abort = new AbortController();
+    transport.blockResponse = () => {
+      setTimeout(() => abort.abort(), 0);
+      return undefined;
+    };
+    await expect(flashW806AppImage(transport, report, { targetBaud: 115200, signal: abort.signal }))
+      .rejects.toThrow("Flash cancelled by user");
+    expect(transport.cancelRequests).toEqual([Uint8Array.of(XMODEM_CAN, XMODEM_CAN)]);
+    expect(transport.blockAttempts).toBe(1);
+    expect(transport.eotAttempts).toBe(0);
+    expect(transport.rebooted).toBe(false);
+  });
+
+  it("sends one XMODEM cancellation instead of retrying a NAK after user abort", async () => {
+    const report = await validateFlsFirmware(makeValidAppFls(32));
+    const transport = new MockBootloaderTransport();
+    const abort = new AbortController();
+    await expect(flashW806AppImage(transport, report, {
+      targetBaud: 115200,
+      signal: abort.signal,
+      onLog: (message) => {
+        if (message.includes("NAK")) abort.abort();
+      },
+    })).rejects.toThrow("Flash cancelled by user");
+    expect(transport.cancelRequests).toEqual([Uint8Array.of(XMODEM_CAN, XMODEM_CAN)]);
+    expect(transport.blockAttempts).toBe(1);
+    expect(transport.eotAttempts).toBe(0);
+    expect(transport.rebooted).toBe(false);
+  });
+
+  it("honors a user abort just before requesting the reboot", async () => {
+    const report = await validateFlsFirmware(makeValidAppFls(32));
+    const transport = new MockBootloaderTransport();
+    const abort = new AbortController();
+    await expect(flashW806AppImage(transport, report, {
+      targetBaud: 115200,
+      signal: abort.signal,
+      onProgress: ({ phase }) => {
+        if (phase === "rebooting") abort.abort();
+      },
+    })).rejects.toThrow("Flash cancelled by user");
+    expect(transport.eotAttempts).toBe(1);
+    expect(transport.rebooted).toBe(false);
+    expect(transport.cancelRequests).toEqual([]);
   });
 });

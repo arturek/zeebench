@@ -183,6 +183,13 @@ export function LegalModal(props: LegalModalProps) {
                   <strong>never transmitted</strong> to any backend server. There are no user
                   accounts, no ad networks, and no third-party tracking scripts.
                 </p>
+                <p className="legal-text">
+                  Prepare patched firmware requests the matching public patch from the host in the
+                  built-in release catalog, without credentials or a referrer. The host can see the
+                  requested patch path and standard HTTP metadata such as your IP address. The selected
+                  firmware, filename, computed base hash, and reconstructed image stay in browser
+                  memory and are excluded from analytics and persistent storage.
+                </p>
               </section>
 
               <section className="panel-section legal-section">

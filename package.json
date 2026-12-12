@@ -13,7 +13,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "firmware:patch": "node scripts/generate-firmware-patch.ts"
   },
   "dependencies": {
     "cborg": "^4.3.2",

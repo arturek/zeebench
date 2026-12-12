@@ -325,7 +325,8 @@ export class ZeeTweakLink {
   private readonly isPageHidden: () => boolean;
   private readonly unsubData: () => void;
 
-  private activeMode: "passive" | "framed" | "dmm" = "passive";
+  private activeMode: "passive" | "framed" | "dmm" | "restoring-baud" = "passive";
+  private failedDmmBaudRestore: { baud: number; error: Error } | null = null;
   private frameWaiter: (() => void) | null = null;
   private chunkActivityListener: (() => void) | null = null;
   private dmmProbeWaiter: ((reading: DmmReading) => void) | null = null;
@@ -337,6 +338,7 @@ export class ZeeTweakLink {
   private lastCaps = 0;
   private ackWindow = DATA_ACK_WINDOW_DEFAULT;
   private framedQueue: Promise<void> = Promise.resolve();
+  private framedRequests = 0;
 
   constructor(transport: ByteTransport, options: LinkOptions = {}) {
     this.transport = transport;
@@ -364,6 +366,22 @@ export class ZeeTweakLink {
 
   get hasPendingPassiveData(): boolean {
     return this.pushBytes > 0;
+  }
+
+  get isIdle(): boolean {
+    return this.activeMode === "passive" && !this.failedDmmBaudRestore &&
+      this.framedRequests === 0 && !this.hasPendingPassiveData;
+  }
+
+  get dmmBaudRestoreError(): string | undefined {
+    return this.failedDmmBaudRestore?.error.message;
+  }
+
+  async retryDmmBaudRestore(): Promise<void> {
+    const failed = this.failedDmmBaudRestore;
+    if (failed && this.activeMode !== "restoring-baud") {
+      await this.restoreDmmBaud(failed.baud, "passive");
+    }
   }
 
   getAckWindow(): number {
@@ -421,7 +439,9 @@ export class ZeeTweakLink {
   async probeDmmStream(
     timeoutMs = 950,
   ): Promise<{ detected: boolean; firstReading?: DmmReading }> {
+    if (this.failedDmmBaudRestore) throw this.failedDmmBaudRestore.error;
     const prevBaud = this.transport.baudRate;
+    const needsBaudSwitch = prevBaud !== FS9922_BAUD_RATE;
     const prevMode = this.activeMode;
     this.clearPushBuffer();
     this.parser.reset();
@@ -429,7 +449,7 @@ export class ZeeTweakLink {
     this.activeMode = "dmm";
 
     try {
-      if (this.transport.baudRate !== FS9922_BAUD_RATE) {
+      if (needsBaudSwitch) {
         await this.transport.setBaud(FS9922_BAUD_RATE);
       }
 
@@ -454,21 +474,40 @@ export class ZeeTweakLink {
       if (firstReading) {
         return { detected: true, firstReading };
       }
-
-      this.activeMode = prevMode === "dmm" ? "passive" : prevMode;
-      this.dmmParser.reset();
-      if (this.transport.baudRate !== prevBaud) {
-        await this.transport.setBaud(prevBaud);
-      }
-      return { detected: false };
     } catch {
-      this.dmmProbeWaiter = null;
-      this.activeMode = prevMode === "dmm" ? "passive" : prevMode;
-      this.dmmParser.reset();
-      if (this.transport.baudRate !== prevBaud) {
-        await this.transport.setBaud(prevBaud).catch(() => undefined);
+      // Restore the previous baud even if the probe's switch failed.
+    }
+
+    this.dmmProbeWaiter = null;
+    this.dmmParser.reset();
+    this.clearPushBuffer();
+    this.parser.reset();
+    const returnMode = prevMode === "framed" ? "framed" : "passive";
+    if (needsBaudSwitch) {
+      // A failed line control write can leave the hardware divisor changed
+      // without updating the transport's cached baud rate.
+      await this.restoreDmmBaud(prevBaud, returnMode);
+    } else {
+      this.activeMode = returnMode;
+    }
+    return { detected: false };
+  }
+
+  private async restoreDmmBaud(baud: number, returnMode: "framed" | "passive"): Promise<void> {
+    this.activeMode = "restoring-baud";
+    try {
+      try {
+        await this.transport.setBaud(baud);
+      } catch {
+        await this.transport.setBaud(baud);
       }
-      return { detected: false };
+      this.failedDmmBaudRestore = null;
+    } catch (cause) {
+      const error = new Error(`Could not restore the scope connection to ${baud.toLocaleString()} baud. Retry baud restoration or reconnect the scope.`, { cause });
+      this.failedDmmBaudRestore = { baud, error };
+      throw error;
+    } finally {
+      this.activeMode = returnMode;
     }
   }
 
@@ -489,6 +528,7 @@ export class ZeeTweakLink {
 
   private handleRxChunk(chunk: Uint8Array): void {
     this.onRxBytes?.(chunk.length);
+    if (this.activeMode === "restoring-baud" || this.failedDmmBaudRestore) return;
     if (this.activeMode === "framed") {
       this.parser.feed(chunk);
       if (this.frameWaiter && this.parser.pendingCount > 0) {
@@ -676,6 +716,8 @@ export class ZeeTweakLink {
 
   private runFramed<T>(fn: () => Promise<T>): Promise<T> {
     const run = async (): Promise<T> => {
+      if (this.failedDmmBaudRestore) throw this.failedDmmBaudRestore.error;
+      if (this.activeMode === "restoring-baud") throw new Error("Scope baud restoration is in progress.");
       this.clearPushBuffer();
       this.parser.reset();
       this.activeMode = "framed";
@@ -688,7 +730,8 @@ export class ZeeTweakLink {
         this.activeMode = "passive";
       }
     };
-    const next = this.framedQueue.then(run, run);
+    this.framedRequests++;
+    const next = this.framedQueue.then(run, run).finally(() => { this.framedRequests--; });
     this.framedQueue = next.then(
       () => undefined,
       () => undefined,

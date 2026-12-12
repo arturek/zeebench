@@ -1,6 +1,6 @@
 # zeebench
 
-Browser-based **Web Serial / WebUSB** oscilloscope workbench for **Zeeweii** handheld oscilloscopes (`DSO3D12`, `DSO2512G` v1/v2) running stock firmware or **ZeeTweak 5.x**.
+Browser-based **Web Serial / WebUSB** oscilloscope workbench for **Zeeweii** handheld oscilloscopes (`DSO3D12`, `DSO2512G` v1/v2) running stock firmware or **ZeeTweak 5.x**, with experimental support for **ZT703S** and **ZT706S** instruments running **OpenOSC**.
 
 **Live app:** https://zeebench.oritio.com/
 
@@ -10,6 +10,7 @@ Browser-based **Web Serial / WebUSB** oscilloscope workbench for **Zeeweii** han
 
 - **Dual Web Serial & WebUSB CH340 transports** — automatically picks the best default for your OS (**Web Serial** on desktop Windows / macOS / Linux; **WebUSB** on Android USB-OTG), with manual switching anytime. Web Serial works with standard OS CH340 VCP drivers (keeping COM/`tty` ports available for `zeetweak.py` and `wm-tools`), while direct WebUSB offers in-place CH340 baud switching (`2400`, `115.2k` → `1M` / `1.5M` / `2M`) with zero DTR/RTS glitch.
 - **ZeeTweak 5.x active protocol** — `HELLO`, in-place `SET_BAUD`, auto-baud detection (defaulting to `1.5M` for peak CH340 throughput), live 320×240 LCD screenshots (`ZWSHOT` RAW/RLE), live 60k-sample dual-channel FPGA captures (`ZWDUMP` RAW/4-bit delta), continuous live polling, visibility-aware stall recovery, and persistent flash backup parsing (`ZWFLSH`).
+- **OpenOSC (experimental)** — desktop Web Serial with automatic device recognition or manual selection, calibrated waveform capture, live min/max preview, and PNG and CSV export. [OpenOSC setup](#openosc-experimental)
 - **Digital Multimeter (DMM) workbench** — live fullscreen DMM view for ZeeTweak 5.x (`FS9922` @ `2400` baud) with automatic Scope ↔ DMM mode switching (`Shift + DMM`), large-digit LCD readout, annunciator badges, 60-segment analog bar graph, **Software Relative (Δ / Tare)** (one-click zeroing or manual offset entry with unit-mismatch guard, `%Δ` deviation, and dashed zero-line trend plotting), **Shunt / Load Power Calculator** (custom or preset resistance `10 mΩ`–`1 kΩ` plus one-click capture from measured `Ω`, displaying live `I = V/R` / `V = I·R`, `P = V²/R` / `I²·R`, `dBm`, Min/Max/Avg stats, and derived trend plotting), rolling HiDPI trend chart, Min/Max/Avg/Δ session stats, and enriched CSV logging.
 - **Stock & Gallery passive push capture** — automatically receives 2048-byte Gallery screenshots (`DSO3D12`, `DSO2512G v2`, `DSO2512G v1`) and stock firmware ASCII debug dumps (`--------CH1--------`).
 - **Interactive oscilloscope viewer** — HiDPI 12×8 grid, spike-preserving per-column min/max decimation (`Line`, `Phosphor` digital-phosphor density shading, `Sinc` Blackman-windowed interpolation, `Dot`, `Smooth`), **Multi-Frame Phosphor Persistence** (`Persist: Off / 1 s / 3 s / 10 s / ∞` with one-click `Clear`, accumulating consecutive Live Waveform sweeps across both Fast `0x12` envelopes and 60k `0x11` captures in Y-T and XY modes, preserved when Live stops with full zoom/pan and PNG export), **FFT Spectrum Analyzer** (`Hann`, `Blackman`, `Flat-top`, and `Rectangular` windowed Radix-2 FFT in `dBV` / `dBm` (50/75/600 Ω) / `Vrms` using the capture's exact `sampleRateHz`, with Linear/Log frequency axis, peak frequency markers, H1–H10 harmonics, THD & SFDR readouts, frequency/level cursors, click-to-zoom peaks, and PNG/CSV export), **XY (Lissajous) Mode** (true square 8×8 grid plotting CH1 vs CH2 with axis swap, live phase-shift/correlation analysis, X/Y cursor slopes, and XY Phosphor/Line/Dot/Sinc rendering), [**Protocol decoders**](#protocol-decoders) with waveform overlays, adjustable logic thresholds, and click-to-zoom packet inspection, software **Math Channels** (multiple independent traces `M1`–`M6` for `CH1 − CH2`, `CH1 + CH2`, `CH1 × CH2`, and zero-phase Moving-Average / IIR Low-Pass filtering with `Auto`, `Sync to CH1/CH2`, or `Manual` scaling, custom trace colors, cursor tracking, and CSV/PNG export), smooth high-res wheel zoom & pan with 1× detent, independent pink measurement cursors (with live trace voltage tracking and X1–X2 cursor-gated Vpp, RMS, Mean, Frequency, Duty Cycle, Pulse Count, and 10%–90% Rise/Fall time) & green device cursors, per-capture scale isolation, and 14-row auto-measurements.
@@ -36,10 +37,23 @@ To try a decoder with a synthetic capture, choose a waveform in **Demo Traces** 
 
 ## Browser Support
 
-- **Live USB capture:** Chrome / Edge over `https://` or `http://127.0.0.1` via **Web Serial** (desktop Windows, macOS, Linux) or **WebUSB** (desktop & Android USB-OTG).
+- **Zeeweii live USB capture:** Chrome / Edge over `https://` or `http://127.0.0.1` via **Web Serial** (desktop Windows, macOS, Linux) or **WebUSB** (desktop & Android USB-OTG).
+- **OpenOSC live USB capture:** Chrome / Edge on desktop via **Web Serial** in the same secure contexts.
 - **Offline viewing & export:** All modern browsers (Chrome, Edge, Firefox, Safari).
 
 ## Platform Setup
+
+### OpenOSC (experimental)
+
+The integration was tested with simulated USB responses for OpenOSC 0.23.20. Verification on physical ZT703S and ZT706S devices is pending.
+
+1. On the instrument, switch to **Scope**, select the **200/100** performance profile, and enable the USB controller under **Settings → Files & USB**.
+2. Connect the scope to your desktop. In zeebench, open **Connect…** or **Link Setup**, choose **Auto** or **OpenOSC**, then choose **Web Serial**.
+3. Click **Select & Connect** and select the instrument’s native USB serial port (`0483:572A`). zeebench displays the detected model and firmware version. If the instrument is in multimeter mode, switch it to **Scope** and reconnect. [OpenOSC USB guide](https://github.com/bve/OpenOSC/wiki/USB-and-Remote-Mode)
+
+**Live Waveform** streams min/max previews for zooming and cursor measurements. **Capture Waveform** reads calibrated raw samples from the enabled inputs, including CH2-only captures. Use raw captures for FFT, Math, and protocol decoding, and enable both inputs for XY. **Save PNG** and **Export CSV** work with both capture types.
+
+OpenOSC captures stay in memory until you replace them or close the page. Gallery and waveform history saves, `.zwcap` export, remote scope controls, DMM, and generator control are deferred. The CH340 setup below applies to Zeeweii devices.
 
 ### Windows
 
@@ -119,8 +133,17 @@ pnpm run build      # Production build to dist/
 
 `zeebench` is provided **"AS IS"** under the MIT License without warranty of any kind. **You use this software entirely at your own risk** and are solely responsible for any hardware damage, bricked devices, driver/USB issues, measurement inaccuracies, electrical hazards, or data loss. Do not rely on `zeebench` for safety-critical or high-voltage verification. `zeebench` is an independent open-source project and is not affiliated with or endorsed by Zeeweii, WinnerMicro, WCH, or Cloudflare.
 
+## Experimental firmware patches
+
+Open **Tools → Firmware → Apply experimental patch** to find **DSO3D12 v5.0-exp-1** for hardware generation **III**. Select `ZeeTweak_v5.0.fls` from the official ZeeTweak v5.0 ZIP. ZeeBench checks the application record locally. **Prepare patched firmware** downloads and verifies the public delta, reconstructs the application in memory, and opens the firmware validation report. You can prepare a patch with the scope disconnected. [Publisher download](https://github.com/taligentx/ZeeTweak/releases/download/v5.0/ZeeTweak_v5.0.zip)
+
+Before using the experimental flasher, back up persistent flash and confirm the exact hardware revision listed for the release. Hold the DSO3D12 power button continuously while entering the ROM bootloader and throughout transfer. After transfer, check that the scope boots into the expected firmware. To recover, select a known-good local `.fls` through **Inspect & flash .fls**, start the app-only flash, and re-enter the ROM bootloader as directed. The existing direct firmware path also accepts dropped `.fls` files.
+
+See the [firmware format, private generator, and release procedure](docs/FIRMWARE-PATCHING.md).
+
 ## Privacy
 
+- **Firmware patches:** Choosing **Prepare patched firmware** requests the matching public patch from the host listed in ZeeBench's catalog. The selected file, its name and computed hash, and the reconstructed image stay in memory on your device.
 - **100% client-side:** All WebUSB traffic, oscilloscope captures, DMM readings, and flash backups are processed locally in your browser and are never uploaded to any server.
 - **Browser-local storage only:** UI settings (`localStorage`) and saved captures (`IndexedDB`) remain on your device and can be cleared anytime from **Disclaimer / Privacy → Clear Local Browser Data**.
 - **Cloudflare hosting & Cloudflare Web Analytics:** The hosted app (`zeebench.oritio.com`) is served via Cloudflare and uses cookie-less, privacy-first **Cloudflare Web Analytics** for aggregate page views and performance telemetry (no tracking cookies, no cross-site tracking or fingerprinting). Standard edge HTTP request metadata is processed by Cloudflare under the [Cloudflare Privacy Policy](https://www.cloudflare.com/privacypolicy/). Full notice: `/privacy.html`.

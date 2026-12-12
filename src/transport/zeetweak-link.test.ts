@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { FS9922_BAUD_RATE, type DmmReading } from "../parsers/fs9922.ts";
 import {
   ZWENV_COLUMNS,
@@ -526,6 +526,92 @@ describe("ZeeTweakLink", () => {
     expect(probe.detected).toBe(false);
     expect(transport.baudRate).toBe(1500000);
     expect(link.isDmmMode).toBe(false);
+    link.dispose();
+  });
+
+  it.each(["timeout", "probe error", "partial switch", "restore error"])("keeps the link busy during DMM baud restoration after %s", async (failure) => {
+    const transport = new MockTransport();
+    const originalBaud = transport.baudRate;
+    const setBaud = transport.setBaud.bind(transport);
+    let hardwareBaud = originalBaud;
+    let restored!: () => void;
+    let restoreStarted!: () => void;
+    const allowRestore = new Promise<void>((resolve) => { restored = resolve; });
+    const restoring = new Promise<void>((resolve) => { restoreStarted = resolve; });
+    let firstRestore = true;
+    vi.spyOn(transport, "setBaud").mockImplementation(async (baud) => {
+      if (baud === FS9922_BAUD_RATE && failure === "probe error") {
+        hardwareBaud = baud;
+        await setBaud(baud);
+        throw new Error("Probe baud change failed after switching");
+      }
+      if (baud === FS9922_BAUD_RATE && failure === "partial switch") {
+        hardwareBaud = baud;
+        throw new Error("Line control write failed after the divisor write");
+      }
+      if (baud === originalBaud) {
+        if (firstRestore && failure === "restore error") {
+          firstRestore = false;
+          throw new Error("Could not restore baud on the first attempt");
+        }
+        restoreStarted();
+        await allowRestore;
+      }
+      hardwareBaud = baud;
+      return setBaud(baud);
+    });
+
+    const link = new ZeeTweakLink(transport);
+    const probe = link.probeDmmStream(0);
+    expect(await Promise.race([restoring.then(() => "restoring"), probe.then(() => "finished")])).toBe("restoring");
+    expect(hardwareBaud).toBe(FS9922_BAUD_RATE);
+    expect(transport.baudRate).toBe(failure === "partial switch" ? originalBaud : FS9922_BAUD_RATE);
+    expect(link.isIdle).toBe(false);
+    restored();
+    await expect(probe).resolves.toEqual({ detected: false });
+    expect(hardwareBaud).toBe(originalBaud);
+    expect(transport.baudRate).toBe(originalBaud);
+    expect(link.isIdle).toBe(true);
+    link.dispose();
+  });
+
+  it.each(["timeout", "partial switch"])("blocks an unrestored DMM link after %s until retry or reconnect", async (failure) => {
+    const transport = new MockTransport();
+    const originalBaud = 1000000;
+    transport.baudRate = originalBaud;
+    let hardwareBaud = originalBaud;
+    const setBaud = transport.setBaud.bind(transport);
+    let restored = false;
+    const switchBaud = vi.spyOn(transport, "setBaud").mockImplementation(async (baud) => {
+      if (baud === originalBaud && !restored) throw new Error("USB control transfer failed");
+      hardwareBaud = baud;
+      if (baud === FS9922_BAUD_RATE && failure === "partial switch") {
+        throw new Error("Line control write failed after the divisor write");
+      }
+      return setBaud(baud);
+    });
+    const link = new ZeeTweakLink(transport);
+    await expect(link.probeDmmStream(0)).rejects.toThrow(
+      `Could not restore the scope connection to ${originalBaud.toLocaleString()} baud`,
+    );
+    expect(switchBaud.mock.calls).toEqual([[FS9922_BAUD_RATE], [originalBaud], [originalBaud]]);
+    expect(hardwareBaud).toBe(FS9922_BAUD_RATE);
+    expect(transport.baudRate).toBe(failure === "partial switch" ? originalBaud : FS9922_BAUD_RATE);
+    expect(link.isIdle).toBe(false);
+    await expect(link.hello()).rejects.toThrow(link.dmmBaudRestoreError!);
+    const reconnected = new ZeeTweakLink(new MockTransport());
+    expect(reconnected.isIdle).toBe(true);
+    expect(reconnected.dmmBaudRestoreError).toBeUndefined();
+    reconnected.dispose();
+
+    await expect(link.retryDmmBaudRestore()).rejects.toThrow(/could not restore/i);
+    expect(link.isIdle).toBe(false);
+    restored = true;
+    await link.retryDmmBaudRestore();
+    expect(hardwareBaud).toBe(originalBaud);
+    expect(transport.baudRate).toBe(originalBaud);
+    expect(link.dmmBaudRestoreError).toBeUndefined();
+    expect(link.isIdle).toBe(true);
     link.dispose();
   });
 

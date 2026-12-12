@@ -4,10 +4,9 @@ import {
   type FlashGalleryResult,
   type FlashGallerySlot,
 } from "../parsers/flash-gallery.ts";
-import {
-  DSO_PERSIST_START,
-  type FlsValidationReport,
-} from "../parsers/fls.ts";
+import { DSO_PERSIST_START } from "../parsers/fls.ts";
+import type { PatchRelease } from "../firmware/catalog.ts";
+import type { FirmwareConfirmation, FirmwareState } from "../firmware/workflow.ts";
 import { HORIZONTAL_DIVS, VERTICAL_DIVS, formatVolts } from "../parsers/units.ts";
 import type { PersistManifest, ZwFlashDump } from "../parsers/zwflsh.ts";
 import { screenByteToUnitY } from "../plot/decimate.ts";
@@ -19,8 +18,9 @@ import {
 } from "../transport/w806-flasher.ts";
 import type { GenWaveStatus } from "../transport/zeetweak-link.ts";
 import { ArbWaveTab } from "./ArbWaveTab.tsx";
+import { FirmwarePatch } from "./FirmwarePatch.tsx";
 
-export type ToolsTab = "arb" | "gallery" | "flash" | "firmware" | "demos";
+export type ToolsTab = "arb" | "gallery" | "flash" | "firmware" | "patch" | "demos";
 
 export interface FlashBackupState {
   dump: ZwFlashDump;
@@ -31,7 +31,8 @@ export interface FlashBackupState {
 
 export interface ToolsModalProps {
   openOscConnected: boolean;
-  initialTab: ToolsTab;
+  tab: ToolsTab;
+  onTabChange: (tab: ToolsTab) => void;
   connected: boolean;
   busy: boolean;
   arbBusy?: boolean;
@@ -57,7 +58,18 @@ export interface ToolsModalProps {
   galleryResult: FlashGalleryResult | null;
   galleryError: string | null;
   galleryExporting: boolean;
-  flsReport: FlsValidationReport | null;
+  firmwareState: FirmwareState;
+  firmwareConnection: number;
+  firmwareTransportBlock: string | null;
+  firmwareBaudRestoreFailed: boolean;
+  onRetryFirmwareBaudRestore: () => void;
+  suspended: boolean;
+  onConnectFirmware: () => void;
+  onChangeFirmwareConnection: () => void;
+  onInspectPatchBase: (file: File, release: PatchRelease) => void;
+  onClearFirmware: () => void;
+  onPrepareFirmware: () => void;
+  onCancelPreparation: () => void;
   flsFlashProgress: FlashProgress | null;
   flsFlashError: string | null;
   flashingActive: boolean;
@@ -81,7 +93,7 @@ export interface ToolsModalProps {
   onDownloadFlashContainer: () => void;
   onDownloadFlashManifest: () => void;
   onInspectFlsFile: (file: File) => void;
-  onStartFirmwareFlash: (targetBaud: number, autoResetPulse: boolean) => void;
+  onStartFirmwareFlash: (targetBaud: number, autoResetPulse: boolean, confirmation: FirmwareConfirmation) => void;
   onCancelFirmwareFlash: () => void;
   onLoadPhosphorDemo: () => void;
   onLoadSincDemo: () => void;
@@ -263,12 +275,49 @@ function GallerySlotThumbnail({
 }
 
 export function ToolsModal(props: ToolsModalProps) {
-  const [tab, setTab] = useState<ToolsTab>(props.initialTab);
+  const { tab, onTabChange: setTab, firmwareState, firmwareConnection } = props;
+  const flsReport = "report" in firmwareState ? firmwareState.report : undefined;
+  const patchRelease = "match" in firmwareState ? firmwareState.match?.release : undefined;
   const [demoIndex, setDemoIndex] = useState(0);
   const demo = DEMO_TRACES[demoIndex] ?? DEMO_TRACES[0];
   const [flashBaud, setFlashBaud] = useState<number>(1000000);
   const [autoResetPulse, setAutoResetPulse] = useState<boolean>(false);
-  const [confirmedRisk, setConfirmedRisk] = useState<boolean>(false);
+  const [confirmation, setConfirmation] = useState<FirmwareConfirmation | null>(null);
+  const currentConfirmation = confirmation?.selection === firmwareState &&
+    confirmation.connection === firmwareConnection && props.connected ? confirmation : null;
+  const hardwareRevision = currentConfirmation?.hardwareRevision ?? "";
+  const needsHardwareRevision = !!patchRelease && !patchRelease.hardwareRevisions.includes(hardwareRevision);
+  const canConfirmFlash = firmwareState.status === "ready" && props.connected && !props.openOscConnected;
+
+  let flashBlockReason: string | null = null;
+  if (!props.flashingActive && !props.openOscConnected) {
+    if (firmwareState.status !== "ready") {
+      flashBlockReason = tab === "patch"
+        ? "Prepare the patch before flashing."
+        : "Select a firmware file that passes validation.";
+    } else if (!props.connected) {
+      flashBlockReason = "Connect your scope to continue.";
+    } else if (props.firmwareTransportBlock) {
+      flashBlockReason = props.firmwareTransportBlock;
+    } else if (props.busy) {
+      flashBlockReason = "Wait for the current scope operation to finish.";
+    } else if (needsHardwareRevision) {
+      flashBlockReason = "Select your scope’s hardware revision above.";
+    } else if (!currentConfirmation?.confirmedRisk) {
+      flashBlockReason = "Confirm the backup and experimental flashing warning above.";
+    }
+  }
+
+  const updateConfirmation = (changes: Partial<Pick<FirmwareConfirmation, "confirmedRisk" | "hardwareRevision">>) => {
+    if (firmwareState.status !== "ready") return;
+    setConfirmation({
+      confirmedRisk: currentConfirmation?.confirmedRisk ?? false,
+      hardwareRevision: currentConfirmation?.hardwareRevision ?? "",
+      ...changes,
+      selection: firmwareState,
+      connection: firmwareConnection,
+    });
+  };
   const [selectedSlots, setSelectedSlots] = useState<Set<number>>(() => new Set());
 
   const galleryFileRef = useRef<HTMLInputElement | null>(null);
@@ -299,17 +348,8 @@ export function ToolsModal(props: ToolsModalProps) {
   };
 
   useEffect(() => {
-    setTab(props.initialTab);
-  }, [props.initialTab]);
-
-  // Reset confirmation whenever a new .fls file is loaded
-  useEffect(() => {
-    setConfirmedRisk(false);
-  }, [props.flsReport?.sha256]);
-
-  useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === "Escape" && !props.flashingActive) props.onClose();
+      if (e.key === "Escape" && !props.flashingActive && !props.suspended) props.onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -339,6 +379,21 @@ export function ToolsModal(props: ToolsModalProps) {
       role="dialog"
       aria-modal="true"
       aria-label="zeebench Tools"
+      style={props.suspended ? { display: "none" } : undefined}
+      onDragOver={(event) => {
+        if (tab !== "firmware" && tab !== "patch") return;
+        if (!props.flashingActive && !event.dataTransfer.types.includes("Files")) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = props.flashingActive ? "none" : "copy";
+      }}
+      onDrop={(event) => {
+        if (tab !== "firmware" && tab !== "patch") return;
+        event.preventDefault();
+        if (props.flashingActive || props.suspended) return;
+        const files = Array.from(event.dataTransfer.files);
+        const file = files.filter(({ name }) => /\.(fls|bin)$/i.test(name)).at(-1);
+        if (file) props.onInspectFlsFile(file);
+      }}
       onClick={(e) => {
         if (e.target === e.currentTarget && !props.flashingActive) props.onClose();
       }}
@@ -368,9 +423,9 @@ export function ToolsModal(props: ToolsModalProps) {
               Flash Backup (0x17)
             </button>
             <button
-              className={tab === "firmware" ? "primary" : ""}
+              className={tab === "firmware" || tab === "patch" ? "primary" : ""}
               disabled={props.flashingActive}
-              onClick={() => setTab("firmware")}
+              onClick={() => setTab(tab === "patch" ? "patch" : "firmware")}
             >
               Firmware (.fls · Experimental)
             </button>
@@ -793,9 +848,29 @@ export function ToolsModal(props: ToolsModalProps) {
           </div>
         )}
 
-        {tab === "firmware" && (
+        {(tab === "firmware" || tab === "patch") && (
+          <div className="firmware-modes" role="group" aria-label="Firmware mode">
+            <button aria-pressed={tab === "firmware"} disabled={props.flashingActive}
+              onClick={() => setTab("firmware")}>Inspect &amp; flash .fls</button>
+            <button aria-pressed={tab === "patch"} disabled={props.flashingActive}
+              onClick={() => setTab("patch")}>Apply experimental patch</button>
+          </div>
+        )}
+
+        {(tab === "firmware" || tab === "patch") && (
           <div className="modal-body">
-            <div className="notice-banner" style={{ marginBottom: 10 }}>
+            {tab === "patch" && (
+              <FirmwarePatch
+                state={firmwareState}
+                flashFailed={props.flsFlashError !== null}
+                onInspect={props.onInspectPatchBase}
+                onClear={props.onClearFirmware}
+                onPrepare={props.onPrepareFirmware}
+                onCancel={props.onCancelPreparation}
+              />
+            )}
+            {(tab === "firmware" || flsReport || props.flsFlashError) && <>
+            <div className="notice-banner" style={{ marginBlock: 10 }}>
               <span>
                 <strong>EXPERIMENTAL:</strong> The WebUSB W806 XMODEM-1K flasher has{" "}
                 <strong>not yet been tested live on hardware</strong>. Always take a{" "}
@@ -815,11 +890,12 @@ export function ToolsModal(props: ToolsModalProps) {
               </span>
             </div>
 
-            <div className="ctrl-group" style={{ marginBottom: 10 }}>
+            {tab === "firmware" && <div className="ctrl-group" style={{ marginBottom: 10 }}>
               <input
                 ref={flsFileRef}
                 type="file"
                 accept=".fls,.bin"
+                disabled={props.flashingActive}
                 style={{ display: "none" }}
                 onChange={(e) => {
                   const file = e.target.files?.[0];
@@ -834,34 +910,37 @@ export function ToolsModal(props: ToolsModalProps) {
               >
                 Select &amp; Validate .fls File…
               </button>
-              {props.flsReport && (
-                <span className={`badge ${props.flsReport.safeToFlash ? "ok" : "err"}`}>
-                  {props.flsReport.safeToFlash ? "VALID & SAFE TO FLASH" : "REFUSED / UNSAFE"}
+              {flsReport && (
+                <span className={`badge ${flsReport.safeToFlash ? "ok" : "err"}`}>
+                  {flsReport.safeToFlash ? "VALID & SAFE TO FLASH" : "REFUSED / UNSAFE"}
                 </span>
               )}
-            </div>
+            </div>}
+            {tab === "firmware" && firmwareState.status === "inspecting" && <p role="status">Validating firmware…</p>}
+            {tab === "firmware" && firmwareState.status === "error" && !flsReport && !props.flsFlashError &&
+              <p role="alert">{firmwareState.message}</p>}
 
-            {props.flsReport ? (
-              <div className="panel-section" style={{ marginBottom: 10 }}>
+            {flsReport ? (
+              <div className="panel-section firmware-report" style={{ marginBottom: 10 }}>
                 <h3>
                   <span>
-                    {props.flsReport.fileName} ({props.flsReport.fileSize.toLocaleString()} B)
+                    {flsReport.fileName} ({flsReport.fileSize.toLocaleString()} B)
                   </span>
-                  <span>{props.flsReport.records.length} record(s)</span>
+                  <span>{flsReport.records.length} record(s)</span>
                 </h3>
                 <div className="readout-list" style={{ marginBottom: 8 }}>
                   <div className="readout-row">
                     <span className="k">SHA-256</span>
-                    <span>{props.flsReport.sha256}</span>
+                    <span>{flsReport.sha256}</span>
                   </div>
-                  {props.flsReport.appRecord && (
+                  {flsReport.appRecord && (
                     <div className="readout-row">
                       <span className="k">App Flash Span</span>
                       <span>
-                        {hex32(props.flsReport.appRecord.spanStart)}..
-                        {hex32(props.flsReport.appRecord.spanEnd)} (headroom to calibration:{" "}
+                        {hex32(flsReport.appRecord.spanStart)}..
+                        {hex32(flsReport.appRecord.spanEnd)} (headroom to calibration:{" "}
                         {(
-                          DSO_PERSIST_START - props.flsReport.appRecord.spanEnd
+                          DSO_PERSIST_START - flsReport.appRecord.spanEnd
                         ).toLocaleString()}{" "}
                         B)
                       </span>
@@ -869,8 +948,9 @@ export function ToolsModal(props: ToolsModalProps) {
                   )}
                 </div>
 
-                {props.flsReport.records.length > 0 && (
-                  <table className="meas-table" style={{ marginBottom: 8 }}>
+                {flsReport.records.length > 0 && (
+                  <div className="firmware-records" tabIndex={0} role="region" aria-label="Firmware records">
+                  <table className="meas-table">
                     <thead>
                       <tr>
                         <th>#</th>
@@ -884,7 +964,7 @@ export function ToolsModal(props: ToolsModalProps) {
                       </tr>
                     </thead>
                     <tbody>
-                      {props.flsReport.records.map((rec) => (
+                      {flsReport.records.map((rec) => (
                         <tr key={rec.index}>
                           <td>{rec.index}</td>
                           <td
@@ -919,9 +999,10 @@ export function ToolsModal(props: ToolsModalProps) {
                       ))}
                     </tbody>
                   </table>
+                  </div>
                 )}
 
-                {props.flsReport.errors.map((err, i) => (
+                {flsReport.errors.map((err, i) => (
                   <div key={i} className="notice-banner error" style={{ marginBottom: 6 }}>
                     <span>
                       <strong>Refused:</strong> {err}
@@ -929,7 +1010,7 @@ export function ToolsModal(props: ToolsModalProps) {
                   </div>
                 ))}
 
-                {props.flsReport.warnings.map((warn, i) => (
+                {flsReport.warnings.map((warn, i) => (
                   <div key={i} className="notice-banner" style={{ marginBottom: 6 }}>
                     <span>{warn}</span>
                   </div>
@@ -997,33 +1078,86 @@ export function ToolsModal(props: ToolsModalProps) {
                     button manually.
                   </>
                 )}{" "}
-                The scope automatically reboots into the new firmware once flashing finishes.
+                The flasher requests a reboot after transfer. Verify that your scope starts with the expected firmware.
               </p>
 
+              {patchRelease && (
+                <>
+                  <label className={canConfirmFlash && needsHardwareRevision
+                    ? "check-label firmware-revision firmware-revision-pending"
+                    : "check-label firmware-revision"}>
+                    <span>I confirm my scope is a {patchRelease.model} with this hardware revision</span>
+                    <select
+                      required
+                      value={hardwareRevision}
+                      disabled={!canConfirmFlash}
+                      onChange={(e) => updateConfirmation({ hardwareRevision: e.target.value })}
+                    >
+                      <option value="">Select the revision on your scope</option>
+                      {patchRelease.hardwareRevisions.map((revision) =>
+                        <option key={revision} value={revision}>{revision}</option>
+                      )}
+                    </select>
+                  </label>
+                  <details className="firmware-revision-help">
+                    <summary>How to check your hardware revision</summary>
+                    <p>
+                      On a DSO3D12 running official Zeeweii firmware, press <strong>Menu</strong>,
+                      choose <strong>Set</strong> with the <strong>DMM</strong> key, then hold
+                      {" "}<strong>V (CH1)</strong> to display the firmware version.
+                    </p>
+                    <p>
+                      Choose <strong>III</strong> if this scope shipped with or previously ran official
+                      firmware with the <code>_III</code> or <code>-III</code> suffix, such as
+                      {" "}<code>v3.0.7_III</code>. If you only know the version displayed by a custom
+                      build, check the scope’s label or ask the seller or Zeeweii to confirm the generation.
+                      {" "}<a href="https://www.eevblog.com/forum/testgear/another-dsodmm-zeeweii-dso3d12-claimed-120mhz250msps/275/"
+                        target="_blank" rel="noreferrer">DSO3D12 hardware discussion ↗</a>
+                    </p>
+                  </details>
+                </>
+              )}
+              {tab === "patch" && patchRelease && props.openOscConnected &&
+                <p role="status">The connected OpenOSC scope is incompatible with {patchRelease.model} firmware.</p>}
               <label className="check-label" style={{ marginBottom: 10 }}>
                 <input
                   type="checkbox"
-                  checked={confirmedRisk}
-                  disabled={!props.flsReport?.safeToFlash || props.flashingActive}
-                  onChange={(e) => setConfirmedRisk(e.target.checked)}
+                  checked={currentConfirmation?.confirmedRisk ?? false}
+                  disabled={!canConfirmFlash}
+                  onChange={(e) => updateConfirmation({ confirmedRisk: e.target.checked })}
                 />
                 I have backed up persistent flash and understand this flasher is experimental.
               </label>
 
               <div className="ctrl-group">
+                {firmwareState.status === "ready" && !props.connected && (
+                  <button className="primary" disabled={props.busy} onClick={props.onConnectFirmware}>
+                    {props.busy ? "Connecting…" : "Connect scope"}
+                  </button>
+                )}
+                {firmwareState.status === "ready" && (!props.connected || props.openOscConnected || props.firmwareBaudRestoreFailed) && (
+                  <button disabled={props.busy} onClick={props.onChangeFirmwareConnection}>
+                    {props.openOscConnected ? "Change scope connection" : "Connection settings"}
+                  </button>
+                )}
+                {firmwareState.status === "ready" && props.connected && props.firmwareBaudRestoreFailed && (
+                  <button disabled={props.busy} onClick={props.onRetryFirmwareBaudRestore}>Retry baud restoration</button>
+                )}
                 {!props.openOscConnected && <button
                   className="danger"
-                  disabled={
-                    !props.connected ||
-                    props.busy ||
-                    !props.flsReport?.safeToFlash ||
-                    !confirmedRisk
-                  }
-                  onClick={() => props.onStartFirmwareFlash(flashBaud, autoResetPulse)}
+                  aria-describedby={flashBlockReason ? "firmware-flash-block" : undefined}
+                  disabled={props.flashingActive || flashBlockReason !== null}
+                  onClick={() => {
+                    if (currentConfirmation) props.onStartFirmwareFlash(flashBaud, autoResetPulse, currentConfirmation);
+                  }}
                 >
-                  {props.flashingActive ? "Flashing..." : "Flash Validated App Image (Experimental)"}
+                  {props.flashingActive ? "Flashing..." : tab === "patch" ? "Flash patched firmware" : "Flash Validated App Image (Experimental)"}
                 </button>}
-                {props.flashingActive && (
+                {!props.openOscConnected && (
+                  <span id="firmware-flash-block" className="firmware-flash-block" role="status">{flashBlockReason}</span>
+                )}
+                {props.flashingActive && props.flsFlashProgress?.phase !== "rebooting" &&
+                  props.flsFlashProgress?.phase !== "done" && (
                   <button onClick={props.onCancelFirmwareFlash}>Cancel</button>
                 )}
               </div>
@@ -1039,7 +1173,7 @@ export function ToolsModal(props: ToolsModalProps) {
                       {flsPct.toFixed(0)}%)
                     </span>
                   </div>
-                  <div className="status-mono">{props.flsFlashProgress.message}</div>
+                  {!props.flsFlashError && <div className="status-mono">{props.flsFlashProgress.message}</div>}
                 </div>
               )}
 
@@ -1051,6 +1185,7 @@ export function ToolsModal(props: ToolsModalProps) {
                 </div>
               )}
             </div>
+            </>}
           </div>
         )}
 

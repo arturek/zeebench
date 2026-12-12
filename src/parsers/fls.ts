@@ -90,7 +90,7 @@ function hexAddr(addr: number): string {
   return `0x${(addr >>> 0).toString(16).toUpperCase().padStart(8, "0")}`;
 }
 
-async function sha256Hex(bytes: Uint8Array): Promise<string> {
+export async function sha256Hex(bytes: Uint8Array): Promise<string> {
   const copy = new Uint8Array(bytes);
   const digest = await crypto.subtle.digest("SHA-256", copy);
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");

@@ -68,11 +68,9 @@ import {
   looksLikeLowBaudDmmBurst,
   type DmmReading,
 } from "./parsers/fs9922.ts";
-import {
-  isFlsContainer,
-  validateFlsFirmware,
-  type FlsValidationReport,
-} from "./parsers/fls.ts";
+import { isFlsContainer } from "./parsers/fls.ts";
+import { firmwarePatchCatalog } from "./firmware/releases.ts";
+import { FirmwareWorkflow, type FirmwareConfirmation, type FirmwareState } from "./firmware/workflow.ts";
 import {
   GALLERY_REGION_ADDR,
   GALLERY_REGION_LEN,
@@ -223,6 +221,10 @@ function timestampSlug(): string {
   return new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
 }
 
+function isFirmwareTab(tab: ToolsTab | null): boolean {
+  return tab === "firmware" || tab === "patch";
+}
+
 export function App() {
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [captures, setCaptures] = useState<CaptureItem[]>([]);
@@ -272,6 +274,7 @@ export function App() {
     activeTransportMode === "webserial" ? webSerialAvailable : webUsbAvailable;
 
   const transportRef = useRef<ByteTransport | null>(null);
+  const firmwareConnectionRef = useRef(0);
   const connectedAtRef = useRef(0);
   const connectedTransportModeRef = useRef<TransportMode | null>(null);
   const linkRef = useRef<ZeeTweakLink | null>(null);
@@ -285,9 +288,12 @@ export function App() {
   settingsRef.current = settings;
 
   const [connected, setConnected] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusyState] = useState(false);
   const busyRef = useRef(false);
-  busyRef.current = busy;
+  const setBusy = useCallback((value: boolean) => {
+    busyRef.current = value;
+    setBusyState(value);
+  }, []);
   const [deviceLabel, setDeviceLabel] = useState("—");
   const [currentBaud, setCurrentBaud] = useState(115200);
   const [pollMode, setPollMode] = useState<PollMode>(null);
@@ -403,7 +409,9 @@ export function App() {
   }, []);
 
   // Tools modal state (Flash Backup + Experimental Firmware Flasher + Demo Traces)
-  const [toolsTab, setToolsTab] = useState<ToolsTab | null>(null);
+  const [toolsTab, setToolsTabState] = useState<ToolsTab | null>(null);
+  const toolsTabRef = useRef<ToolsTab | null>(null);
+  const firmwarePanelOpen = isFirmwareTab(toolsTab);
   const [legalTab, setLegalTab] = useState<LegalTab | null>(null);
   const [shortcutsModalOpen, setShortcutsModalOpen] = useState(false);
   const [supportsFlashBackup, setSupportsFlashBackup] = useState<boolean | null>(null);
@@ -440,13 +448,45 @@ export function App() {
   const [galleryResult, setGalleryResult] = useState<FlashGalleryResult | null>(null);
   const [galleryError, setGalleryError] = useState<string | null>(null);
   const [galleryExporting, setGalleryExporting] = useState(false);
-  const [flsReport, setFlsReport] = useState<FlsValidationReport | null>(null);
+  const [firmwareState, setFirmwareState] = useState<FirmwareState>({ status: "idle" });
+  const [firmware] = useState(() => new FirmwareWorkflow(setFirmwareState));
+  const [firmwareTransportBlock, setFirmwareTransportBlock] = useState<string | null>(null);
+  const getFirmwareTransportBlock = useCallback((): string | null => {
+    if (busyRef.current) return "Wait for the current scope operation to finish.";
+    if (dmmProbeInFlightRef.current) return "Wait for the multimeter probe to finish restoring the connection.";
+    const restoreError = linkRef.current?.dmmBaudRestoreError;
+    if (restoreError) return restoreError;
+    if (dmmStreamingRef.current || pollActiveRef.current !== null) {
+      return "Stop live capture or multimeter streaming before flashing.";
+    }
+    if (!linkRef.current?.isIdle) return "Wait for the scope connection to become idle.";
+    return null;
+  }, []);
+
+  useEffect(() => {
+    if (!firmwarePanelOpen || firmwareState.status !== "ready" || !connected || openOscSession) {
+      setFirmwareTransportBlock(null);
+      return;
+    }
+    // Link activity can change without an App render, including a request draining
+    // after the polling effects have been cancelled.
+    const update = () => setFirmwareTransportBlock(getFirmwareTransportBlock());
+    update();
+    const timer = setInterval(update, 100);
+    return () => clearInterval(timer);
+  }, [connected, firmwarePanelOpen, firmwareState, getFirmwareTransportBlock, openOscSession]);
   const [flsFlashProgress, setFlsFlashProgress] = useState<FlashProgress | null>(null);
   const [flsFlashError, setFlsFlashError] = useState<string | null>(null);
-  const [flashingActive, setFlashingActive] = useState(false);
-  const flashingActiveRef = useRef(false);
-  flashingActiveRef.current = flashingActive;
+  const flashingActive = firmwareState.status === "flashing";
   const flashAbortRef = useRef<AbortController | null>(null);
+  const setToolsTab = (next: ToolsTab | null) => {
+    if (firmware.isFlashing || toolsTabRef.current === next) return;
+    toolsTabRef.current = next;
+    firmware.clear();
+    setFlsFlashProgress(null);
+    setFlsFlashError(null);
+    setToolsTabState(next);
+  };
   const initLoggedRef = useRef(false);
 
   const applyScopeInfo = useCallback((info: ScopeInfo | null) => {
@@ -1046,6 +1086,8 @@ export function App() {
     const link = linkRef.current;
     if (
       !link ||
+      link.dmmBaudRestoreError ||
+      isFirmwareTab(toolsTabRef.current) ||
       dmmStreamingRef.current ||
       dmmProbeInFlightRef.current ||
       busyRef.current ||
@@ -1062,6 +1104,7 @@ export function App() {
     setDmmProbing(true);
     try {
       const probe = await link.probeDmmStream(900);
+      if (linkRef.current !== link) return;
       if (probe.detected && probe.firstReading) {
         setDmmStreaming(true);
         setDmmViewOpen(true);
@@ -1074,6 +1117,13 @@ export function App() {
       } else {
         setCurrentBaud(link.baudRate);
       }
+    } catch (error) {
+      if (linkRef.current === link) {
+        const message = error instanceof Error ? error.message : String(error);
+        setCurrentBaud(link.baudRate);
+        setStatusText(message);
+        appendLog(message, "err");
+      }
     } finally {
       dmmProbeInFlightRef.current = false;
       setDmmProbing(false);
@@ -1083,7 +1133,7 @@ export function App() {
   // Idle framed 0x13 Mini-DMM polling (~4.5 Hz) when scope advertises CAP_DMM.
   // During Live mode, 0x13 is interleaved directly inside the Live poll loop instead.
   useEffect(() => {
-    if (!connected || !supportsDmm || dmmStreaming || flashingActive || pollMode !== null) {
+    if (!connected || !supportsDmm || dmmStreaming || flashingActive || firmwarePanelOpen || pollMode !== null) {
       return;
     }
     let cancelled = false;
@@ -1099,7 +1149,7 @@ export function App() {
     };
 
     const tick = async (): Promise<void> => {
-      if (cancelled) return;
+      if (cancelled || isFirmwareTab(toolsTabRef.current)) return;
       const link = linkRef.current;
       if (
         !link ||
@@ -1107,8 +1157,8 @@ export function App() {
         pollActiveRef.current !== null ||
         dmmStreamingRef.current ||
         dmmProbeInFlightRef.current ||
-        flashingActiveRef.current ||
-        link.hasPendingPassiveData
+        firmware.isFlashing ||
+        !link.isIdle
       ) {
         schedule(MINI_DMM_POLL_INTERVAL_MS);
         return;
@@ -1148,6 +1198,7 @@ export function App() {
     supportsDmm,
     dmmStreaming,
     flashingActive,
+    firmwarePanelOpen,
     pollMode,
     handleFramedDmmResult,
     probeForAutoDmm,
@@ -1160,7 +1211,7 @@ export function App() {
       setBusyFlag = false,
     ) => {
       const link = linkRef.current;
-      if (!link || !supportsControlRef.current || dmmStreamingRef.current || flashingActiveRef.current) {
+      if (!link || !supportsControlRef.current || dmmStreamingRef.current || firmware.isFlashing) {
         return;
       }
       if (setBusyFlag) setRemoteControlBusy(true);
@@ -1188,6 +1239,7 @@ export function App() {
       !remoteControlOpen ||
       dmmStreaming ||
       flashingActive ||
+      firmwarePanelOpen ||
       pollMode !== null
     ) {
       return;
@@ -1204,7 +1256,7 @@ export function App() {
     };
 
     const tick = async (): Promise<void> => {
-      if (cancelled) return;
+      if (cancelled || isFirmwareTab(toolsTabRef.current)) return;
       const link = linkRef.current;
       if (
         !link ||
@@ -1212,8 +1264,8 @@ export function App() {
         pollActiveRef.current !== null ||
         dmmStreamingRef.current ||
         dmmProbeInFlightRef.current ||
-        flashingActiveRef.current ||
-        link.hasPendingPassiveData
+        firmware.isFlashing ||
+        !link.isIdle
       ) {
         schedule(SCOPE_CTRL_POLL_INTERVAL_MS);
         return;
@@ -1238,7 +1290,7 @@ export function App() {
         timer = null;
       }
     };
-  }, [connected, supportsControl, remoteControlOpen, dmmStreaming, flashingActive, pollMode]);
+  }, [connected, supportsControl, remoteControlOpen, dmmStreaming, flashingActive, firmwarePanelOpen, pollMode]);
 
   // Passive push handler (2048 B Gallery screenshot, ZWENV, or stock ASCII dump)
   const handlePassivePayload = useCallback(
@@ -1313,14 +1365,59 @@ export function App() {
     const t = transportRef.current;
     transportRef.current = null;
     connectedTransportModeRef.current = null;
-    if (session) await session.close();
-    else if (t) await t.close();
-    setConnected(false);
-    setDeviceLabel("—");
-    applyScopeInfo(null);
-    setStatusText("Disconnected");
-    appendLog("Disconnected.", "dim");
+    try {
+      if (session) await session.close();
+      else if (t) await t.close();
+    } finally {
+      setConnected(false);
+      setDeviceLabel("—");
+      applyScopeInfo(null);
+      setStatusText("Disconnected");
+      appendLog("Disconnected.", "dim");
+    }
   }, [appendLog, applyScopeInfo, cancelPendingLivePreview, clearDmmSilenceTimer]);
+
+  const attachScopeLink = useCallback((transport: ByteTransport) => {
+    const link = new ZeeTweakLink(transport, {
+      onPassiveData: handlePassivePayload,
+      onDmmReading: handleDmmReading,
+      onSuspectedDmmStream: () => void probeForAutoDmm(),
+      onRxBytes: handleRxBytes,
+      onLog: (msg, level) => appendLog(msg, level),
+    });
+    link.setAckWindow(settingsRef.current.ackWindow ?? 4);
+    linkRef.current = link;
+    sessionRef.current = createZeeweiiSession(transport, link);
+    return link;
+  }, [appendLog, handleDmmReading, handlePassivePayload, handleRxBytes, probeForAutoDmm]);
+
+  const syncScopeLink = useCallback(async (link: ZeeTweakLink, afterFlash = false) => {
+    const targetBaud = settingsRef.current.targetBaud;
+    const onProbe = (rate: number) => {
+      if (linkRef.current !== link) return;
+      setCurrentBaud(rate);
+      const baud = rate >= 1_000_000 ? `${rate / 1_000_000}M` : rate;
+      setStatusText(afterFlash ? `Detecting rebooted scope @ ${baud}...` : `Auto-baud probing ${baud}...`);
+    };
+    let sync = await link.syncAndUpgradeBaud(targetBaud, onProbe);
+    // The first HELLO can arrive before the rebooted firmware starts listening.
+    if (afterFlash && !sync.info && linkRef.current === link) {
+      sync = await link.syncAndUpgradeBaud(targetBaud, onProbe);
+    }
+    if (linkRef.current !== link) return null;
+    setCurrentBaud(sync.baud);
+    applyScopeInfo(sync.info);
+    if (sync.info) {
+      setMiniDmmUserPref("auto");
+      const baud = sync.baud >= 1_000_000 ? `${sync.baud / 1_000_000}M` : sync.baud;
+      setStatusText(`Ready · ZeeTweak v${sync.info.version} @ ${baud}`);
+      appendLog(
+        `${afterFlash ? "Scope responded after flashing" : "Auto-baud ready"} at ${baud} baud (proto v${sync.info.version}, caps=0x${sync.info.caps.toString(16)}, ${formatScopeCapsLog(sync.info)}).`,
+        "ok",
+      );
+    }
+    return sync;
+  }, [appendLog, applyScopeInfo]);
 
   const attachTransport = useCallback(
     async (
@@ -1371,18 +1468,9 @@ export function App() {
         setStatusText("Disconnected");
       });
 
-      const link = new ZeeTweakLink(transport, {
-        onPassiveData: handlePassivePayload,
-        onDmmReading: handleDmmReading,
-        onSuspectedDmmStream: () => void probeForAutoDmm(),
-        onRxBytes: handleRxBytes,
-        onLog: (msg, level) => appendLog(msg, level),
-      });
-      link.setAckWindow(settingsRef.current.ackWindow ?? 4);
-
       transportRef.current = transport;
-      linkRef.current = link;
-      sessionRef.current = createZeeweiiSession(transport, link);
+      firmwareConnectionRef.current++;
+      const link = attachScopeLink(transport);
       setConnected(true);
       setSettings((s) => ({ ...s, transportMode: mode, hasConnectedOnce: true }));
       setConnectionModalMode(null);
@@ -1404,25 +1492,20 @@ export function App() {
       }
 
       // Auto-detect current scope baud and upgrade to preferred targetBaud on ZeeTweak 5.x
-      const target = settingsRef.current.targetBaud;
-      const sync = await link.syncAndUpgradeBaud(target, (rate) => {
-        setCurrentBaud(rate);
-        setStatusText(`Auto-baud probing ${rate >= 1_000_000 ? `${rate / 1_000_000}M` : rate}...`);
-      });
-      setCurrentBaud(sync.baud);
-      if (sync.detected && sync.info) {
-        applyScopeInfo(sync.info);
-        setMiniDmmUserPref("auto");
-        const baudStr = sync.baud >= 1_000_000 ? `${sync.baud / 1_000_000}M` : `${sync.baud}`;
-        setStatusText(`Ready · ZeeTweak v${sync.info.version} @ ${baudStr}`);
-        appendLog(
-          `Auto-baud ready at ${baudStr} baud (proto v${sync.info.version}, caps=0x${sync.info.caps.toString(16)}, ${formatScopeCapsLog(sync.info)}).`,
-          "ok",
-        );
-      } else {
+      const sync = await syncScopeLink(link);
+      if (sync && !sync.info) {
         // Check if the scope is already in fullscreen DMM mode (FS9922 @ 2400 baud)
         setStatusText("Checking for fullscreen DMM @ 2400 baud...");
-        const dmmProbe = await link.probeDmmStream(850);
+        const dmmProbe = await link.probeDmmStream(850).catch((error: unknown) => {
+          if (linkRef.current === link) {
+            const message = error instanceof Error ? error.message : String(error);
+            setCurrentBaud(link.baudRate);
+            setStatusText(message);
+            appendLog(message, "err");
+          }
+          return null;
+        });
+        if (!dmmProbe || linkRef.current !== link) return;
         if (dmmProbe.detected && dmmProbe.firstReading) {
           applyScopeInfo(null);
           setDmmStreaming(true);
@@ -1453,13 +1536,12 @@ export function App() {
     [
       appendLog,
       applyScopeInfo,
+      attachScopeLink,
       cancelPendingLivePreview,
       clearDmmSilenceTimer,
       handleDmmReading,
-      handlePassivePayload,
-      handleRxBytes,
       hostPlatform,
-      probeForAutoDmm,
+      syncScopeLink,
     ],
   );
 
@@ -1872,6 +1954,7 @@ export function App() {
       pollActiveRef.current = null;
       return;
     }
+    if (!linkRef.current || busyRef.current) return;
     freezeOnStopRef.current = false;
     skipStopFullCaptureRef.current = false;
     if (mode === "fpga") resetWaveformHistory();
@@ -2304,8 +2387,13 @@ export function App() {
   const handleOpenFiles = async (files: FileList): Promise<void> => {
     let added = 0;
     let loadedHistoryFrames = 0;
-    for (const file of Array.from(files)) {
+    const selectedFiles = Array.from(files);
+    const explicitFirmware = selectedFiles.filter((file) => file.name.toLowerCase().endsWith(".fls")).at(-1);
+    const firmwareInspection = explicitFirmware && handleInspectFlsFile(explicitFirmware);
+    for (const file of selectedFiles) {
       const filename = file.name.toLowerCase();
+      if (filename.endsWith(".fls")) continue;
+      const firmwareBeforeRead = firmware.state;
       let historyFile = filename.endsWith(".zwhist") || filename.endsWith(".zip");
       try {
         if (historyFile && file.size > MAX_HISTORY_FILE_BYTES) {
@@ -2328,16 +2416,8 @@ export function App() {
           appendLog(`Loaded ${file.name} into waveform history (${loadedHistoryFrames} frames).`, "ok");
           continue;
         }
-        if (isFlsContainer(bytes) || file.name.toLowerCase().endsWith(".fls")) {
-          const report = await validateFlsFirmware(bytes, file.name);
-          setFlsReport(report);
-          setFlsFlashError(null);
-          setFlsFlashProgress(null);
-          setToolsTab("firmware");
-          appendLog(
-            `Validated .fls firmware ${file.name}: ${report.safeToFlash ? "SAFE" : `REFUSED (${report.errors.join("; ")})`}`,
-            report.safeToFlash ? "ok" : "warn",
-          );
+        if (isFlsContainer(bytes)) {
+          if (!explicitFirmware && firmware.state === firmwareBeforeRead) await handleInspectFlsFile(file, bytes);
           continue;
         }
         const parsed = detectAndParse(bytes, settings.deviceVariant);
@@ -2406,6 +2486,7 @@ export function App() {
     }
     if (loadedHistoryFrames > 0) setStatusText(`Loaded waveform history (${loadedHistoryFrames} frames)`);
     else if (added > 0) setStatusText(`Imported ${added} capture(s)`);
+    await firmwareInspection;
   };
 
   const handleDeleteCapture = (id: string): void => {
@@ -2554,7 +2635,7 @@ export function App() {
 
   const handleQueryGenWaveStatus = useCallback(async (): Promise<void> => {
     const link = linkRef.current;
-    if (!link || dmmStreamingRef.current || flashingActiveRef.current) return;
+    if (!link || dmmStreamingRef.current || firmware.isFlashing) return;
     setGenWaveBusy(true);
     setGenWaveError(null);
     try {
@@ -2572,7 +2653,7 @@ export function App() {
   const handleUploadGenWave = useCallback(
     async (samples: Uint8Array, opts: { enable: boolean; raw: boolean }): Promise<void> => {
       const link = linkRef.current;
-      if (!link || dmmStreamingRef.current || flashingActiveRef.current) return;
+      if (!link || dmmStreamingRef.current || firmware.isFlashing) return;
       setGenWaveBusy(true);
       setGenWaveError(null);
       setGenWaveProgress({ sent: 0, total: samples.length });
@@ -2602,7 +2683,7 @@ export function App() {
   const handleSetGenWaveOutput = useCallback(
     async (enabled: boolean): Promise<void> => {
       const link = linkRef.current;
-      if (!link || dmmStreamingRef.current || flashingActiveRef.current) return;
+      if (!link || dmmStreamingRef.current || firmware.isFlashing) return;
       setGenWaveBusy(true);
       setGenWaveError(null);
       try {
@@ -2622,7 +2703,7 @@ export function App() {
 
   const handleRestoreBuiltinGenWave = useCallback(async (): Promise<void> => {
     const link = linkRef.current;
-    if (!link || dmmStreamingRef.current || flashingActiveRef.current) return;
+    if (!link || dmmStreamingRef.current || firmware.isFlashing) return;
     setGenWaveBusy(true);
     setGenWaveError(null);
     try {
@@ -2895,77 +2976,133 @@ export function App() {
     appendLog(`Saved ${records.length} Gallery waveform(s) to ${filename}.`, "ok");
   };
 
-  const handleInspectFlsFile = async (file: File): Promise<void> => {
+  const handleInspectFlsFile = async (file: File, bytes?: Uint8Array): Promise<void> => {
+    if (firmware.isFlashing) return;
+    setToolsTab("firmware");
     setFlsFlashError(null);
     setFlsFlashProgress(null);
+    const result = await firmware.inspectDirect(file, bytes);
+    if (!result || firmware.state !== result) return;
+    if ("report" in result) {
+      const report = result.report;
+      const status = report.safeToFlash ? "SAFE TO FLASH" : `REFUSED (${report.errors.join("; ")})`;
+      appendLog(`Validated ${file.name}: ${report.records.length} record(s), ${status}`, report.safeToFlash ? "ok" : "warn");
+    } else {
+      appendLog(`Failed reading ${file.name}: ${result.message}`, "err");
+    }
+  };
+
+  const handleRetryFirmwareBaudRestore = async (): Promise<void> => {
+    const link = linkRef.current;
+    if (!link?.dmmBaudRestoreError || busyRef.current || firmware.isFlashing) return;
+    setBusy(true);
     try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const report = await validateFlsFirmware(bytes, file.name);
-      setFlsReport(report);
-      appendLog(
-        `Validated ${file.name}: ${report.records.length} record(s), ${report.safeToFlash ? "SAFE TO FLASH" : `REFUSED (${report.errors.join("; ")})`}`,
-        report.safeToFlash ? "ok" : "warn",
-      );
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setFlsFlashError(msg);
-      appendLog(`Failed reading ${file.name}: ${msg}`, "err");
+      await link.retryDmmBaudRestore();
+      if (linkRef.current === link) {
+        setCurrentBaud(link.baudRate);
+        setStatusText(`Scope connection restored at ${link.baudRate.toLocaleString()} baud.`);
+      }
+    } catch (error) {
+      if (linkRef.current === link) {
+        const message = error instanceof Error ? error.message : String(error);
+        setStatusText(message);
+        appendLog(message, "err");
+      }
+    } finally {
+      setBusy(false);
+      setFirmwareTransportBlock(getFirmwareTransportBlock());
     }
   };
 
   const handleStartFirmwareFlash = async (
     targetBaud: number,
     autoResetPulse: boolean,
+    confirmation: FirmwareConfirmation,
   ): Promise<void> => {
     const transport = transportRef.current;
-    if (!transport || !flsReport?.safeToFlash) return;
+    const link = linkRef.current;
+    const identity = sessionRef.current?.identity;
+    const expectedTab = confirmation.selection.match ? "patch" : "firmware";
+    if (!transport?.isConnected || !link || flashAbortRef.current || identity?.family === "openosc" ||
+        toolsTabRef.current !== expectedTab) return;
+    const blocked = getFirmwareTransportBlock();
+    setFirmwareTransportBlock(blocked);
+    const selection = firmware.beginFlash(confirmation, firmwareConnectionRef.current, blocked === null);
+    if (!selection) return;
+    const flsReport = selection.report;
 
     const ac = new AbortController();
     flashAbortRef.current = ac;
     setBusy(true);
-    setFlashingActive(true);
     setFlsFlashError(null);
     setFlsFlashProgress(null);
 
     // Temporarily detach ZeeTweakLink so passive push parser ignores bootloader bytes
-    linkRef.current?.dispose();
+    link.dispose();
     linkRef.current = null;
     sessionRef.current = null;
+    applyScopeInfo(null);
 
+    let flashError: string | undefined;
+    let transferCompleted = false;
+    let progressAt = -Infinity;
     try {
-      const res = await flashW806AppImage(transport, flsReport, {
+      await flashW806AppImage(transport, flsReport, {
         targetBaud,
         autoResetPulse,
         signal: ac.signal,
         onProgress: (p) => {
+          const now = performance.now();
+          if (p.phase === "transferring" && p.blocksSent < p.totalBlocks && now - progressAt < 50) return;
+          progressAt = now;
           setFlsFlashProgress(p);
           setCurrentBaud(p.baud);
         },
         onLog: (msg, level) => appendLog(msg, level),
       });
-      setStatusText(
-        `Flashed ${flsReport.fileName} (${res.blocksSent} blocks in ${(res.elapsedMs / 1000).toFixed(1)} s)`,
-      );
+      transferCompleted = true;
+      setStatusText("Transfer completed. Detecting the rebooted scope...");
+      setFlsFlashProgress((progress) => progress && {
+        ...progress,
+        message: "Transfer completed. Detecting the rebooted scope…",
+      });
+
+      const restored = transportRef.current === transport && transport.isConnected
+        ? await syncScopeLink(attachScopeLink(transport), true)
+        : null;
+      if (restored?.info) {
+        setFlsFlashProgress((progress) => progress && {
+          ...progress,
+          message: "Transfer completed and ZeeTweak responded after reboot.",
+        });
+      } else {
+        if (restored && selection.match) await disconnect();
+        const message = restored
+          ? "Transfer completed. No ZeeTweak reply. If ZeeTweak is installed, restart the scope and reconnect."
+          : "Transfer completed. Reconnect once the scope has restarted.";
+        setStatusText(message);
+        setFlsFlashProgress((progress) => progress && { ...progress, message });
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      setFlsFlashError(msg);
-      appendLog(`Firmware flash error: ${msg}`, "err");
+      if (transportRef.current === transport) {
+        await disconnect().catch((error: unknown) => appendLog(`Could not close the scope connection: ${String(error)}`, "warn"));
+      }
+      if (transferCompleted) {
+        const message = "Transfer completed. Restart the scope if needed, then reconnect.";
+        setStatusText(message);
+        setFlsFlashProgress((progress) => progress && { ...progress, message });
+        appendLog(`Post-flash connection check failed: ${msg}`, "warn");
+      } else {
+        flashError = msg;
+        setFlsFlashError(msg);
+        setStatusText("Firmware transfer stopped. Reconnect the scope before trying again.");
+        appendLog(`Firmware flash error: ${msg}`, "err");
+      }
     } finally {
       flashAbortRef.current = null;
-      setFlashingActive(false);
       setBusy(false);
-      // Re-attach ZeeTweakLink if transport is still open
-      if (transport.isConnected) {
-        linkRef.current = new ZeeTweakLink(transport, {
-          onPassiveData: handlePassivePayload,
-          onDmmReading: handleDmmReading,
-          onSuspectedDmmStream: () => void probeForAutoDmm(),
-          onRxBytes: handleRxBytes,
-          onLog: (msg, level) => appendLog(msg, level),
-        });
-        linkRef.current.setAckWindow(settingsRef.current.ackWindow ?? 4);
-        sessionRef.current = createZeeweiiSession(transport, linkRef.current);
-      }
+      firmware.finishFlash(selection, flashError);
     }
   };
 
@@ -3827,7 +3964,7 @@ export function App() {
           webSerialAvailable={webSerialAvailable}
           connected={connected}
           busy={busy}
-          canCmd={connected && !busy && pollMode === null && !dmmStreaming}
+          canCmd={connected && !busy && pollMode === null && !dmmStreaming && !linkRef.current?.dmmBaudRestoreError}
           deviceLabel={deviceLabel}
           currentBaud={currentBaud}
           targetBaud={settings.targetBaud}
@@ -3878,7 +4015,8 @@ export function App() {
 
       {toolsTab !== null && (
         <ToolsModal
-          initialTab={toolsTab}
+          tab={toolsTab}
+          onTabChange={setToolsTab}
           openOscConnected={openOscSession !== null}
           connected={connected}
           busy={busy}
@@ -3909,7 +4047,34 @@ export function App() {
           galleryResult={galleryResult}
           galleryError={galleryError}
           galleryExporting={galleryExporting}
-          flsReport={flsReport}
+          firmwareState={firmwareState}
+          firmwareConnection={firmwareConnectionRef.current}
+          firmwareTransportBlock={firmwareTransportBlock}
+          firmwareBaudRestoreFailed={!!linkRef.current?.dmmBaudRestoreError}
+          onRetryFirmwareBaudRestore={() => void handleRetryFirmwareBaudRestore()}
+          suspended={connectionModalMode !== null}
+          onConnectFirmware={handleRequestConnect}
+          onChangeFirmwareConnection={() => {
+            setConnectionModalHint(null);
+            setConnectionModalMode("settings");
+          }}
+          onInspectPatchBase={(file, release) => {
+            setFlsFlashProgress(null);
+            setFlsFlashError(null);
+            void firmware.inspectBase(file, release);
+          }}
+          onClearFirmware={() => {
+            firmware.clear();
+            setFlsFlashProgress(null);
+            setFlsFlashError(null);
+          }}
+          onPrepareFirmware={() => {
+            if (!firmwarePatchCatalog.patchOrigin) return;
+            setFlsFlashProgress(null);
+            setFlsFlashError(null);
+            void firmware.prepare(firmwarePatchCatalog.patchOrigin);
+          }}
+          onCancelPreparation={() => firmware.cancelPreparation()}
           flsFlashProgress={flsFlashProgress}
           flsFlashError={flsFlashError}
           flashingActive={flashingActive}
@@ -3969,8 +4134,8 @@ export function App() {
             );
           }}
           onInspectFlsFile={(file) => void handleInspectFlsFile(file)}
-          onStartFirmwareFlash={(baud, resetPulse) =>
-            void handleStartFirmwareFlash(baud, resetPulse)
+          onStartFirmwareFlash={(baud, resetPulse, confirmation) =>
+            void handleStartFirmwareFlash(baud, resetPulse, confirmation)
           }
           onCancelFirmwareFlash={handleCancelFirmwareFlash}
           onLoadPhosphorDemo={handleLoadPhosphorDemo}
