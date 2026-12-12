@@ -20,6 +20,7 @@ import {
   DMM_FLAG_ENABLED,
   DMM_FLAG_FULLSCREEN,
   DMM_FLAG_VALID,
+  FRAME_ABORTED,
   FRAME_BAUD_STATUS,
   FRAME_BUSY,
   FRAME_CONTAINER_ENVELOPE,
@@ -205,6 +206,7 @@ describe("FPGA transfer diagnostics", () => {
       expect(log).toHaveBeenCalledWith(
         expect.stringMatching(/matching partial final DATA tail \(16\/20 B\), matching TIMEOUT.*stream 16 B.*stream 14 B/),
         "warn",
+        true,
       );
       expect(acknowledgments).toEqual(Array.from({ length: 32 }, (_, i) => i));
     } finally {
@@ -230,6 +232,7 @@ describe("FPGA transfer diagnostics", () => {
       expect(log).toHaveBeenCalledWith(
         expect.stringContaining("matching partial final DATA tail (16/20 B), matching TIMEOUT before buffer clear"),
         "warn",
+        true,
       );
       expect(onPassiveData).not.toHaveBeenCalled();
       expect(acknowledgments).toHaveLength(32);
@@ -259,8 +262,22 @@ describe("FPGA transfer diagnostics", () => {
       transport.emitRx(duplicate.subarray(0, 4));
       transport.emitRx(duplicate.subarray(4));
       await vi.waitFor(() => expect(onPassiveData).toHaveBeenCalledWith(duplicate));
-      expect(log).toHaveBeenCalledWith(expect.stringContaining("passive complete duplicate final DATA"), "warn");
+      expect(log).toHaveBeenCalledWith(expect.stringContaining("passive complete duplicate final DATA"), "warn", true);
       expect(acknowledgments).toHaveLength(32);
+    } finally {
+      link.dispose();
+    }
+  });
+
+  it.each([FRAME_BUSY, FRAME_ABORTED])("logs expected FPGA status %i without flagging a diagnostic", async (code) => {
+    const { link, transport, log, onPassiveData } = setup();
+    try {
+      await link.captureFpgaWaveform();
+      const error = packFrame(FRAME_ERROR, xid, new Uint8Array([code, FRAME_FPGA_CAPTURE, 0, 0]));
+      transport.emitRx(error);
+      await vi.waitFor(() => expect(onPassiveData).toHaveBeenCalledWith(error));
+      expect(log).toHaveBeenCalledWith(expect.stringContaining("passive matching"), "warn");
+      expect(log).toHaveBeenCalledOnce();
     } finally {
       link.dispose();
     }
@@ -275,6 +292,7 @@ describe("FPGA transfer diagnostics", () => {
       expect(log).toHaveBeenCalledWith(
         expect.stringMatching(/ACK next 31 status=OK.*USB ok 14\/15 B, short write/),
         "warn",
+        true,
       );
       expect(acknowledgments).toHaveLength(32);
     } finally {
@@ -292,7 +310,7 @@ describe("FPGA transfer diagnostics", () => {
       expect(await firstProbe).toEqual({ detected: false });
       expect(transport.baudRate).toBe(1500000);
       expect(log).toHaveBeenCalledWith(
-        expect.stringMatching(/xid 0x0eb2.*DMM baud probe 1500000 → 2400 at \+\d+\.\d ms/), "warn",
+        expect.stringMatching(/xid 0x0eb2.*DMM baud probe 1500000 → 2400 at \+\d+\.\d ms/), "warn", true,
       );
       log.mockClear();
       await vi.advanceTimersByTimeAsync(4000);

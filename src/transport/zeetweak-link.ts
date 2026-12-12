@@ -243,7 +243,7 @@ export interface LinkOptions {
   onDmmReading?: (reading: DmmReading) => void;
   onSuspectedDmmStream?: () => void;
   onRxBytes?: (deltaBytes: number) => void;
-  onLog?: (message: string, level: "info" | "ok" | "warn" | "err") => void;
+  onLog?: (message: string, level: "info" | "ok" | "warn" | "err", fpgaTransferAnomaly?: true) => void;
   /** Override tab visibility check (defaults to `document.visibilityState === "hidden"`). */
   isPageHidden?: () => boolean;
 }
@@ -323,7 +323,7 @@ export class ZeeTweakLink {
   private readonly onDmmReading?: (reading: DmmReading) => void;
   private readonly onSuspectedDmmStream?: () => void;
   private readonly onRxBytes?: (deltaBytes: number) => void;
-  private readonly onLog?: (message: string, level: "info" | "ok" | "warn" | "err") => void;
+  private readonly onLog?: LinkOptions["onLog"];
   private readonly isPageHidden: () => boolean;
   private readonly unsubData: () => void;
 
@@ -1114,10 +1114,12 @@ export class ZeeTweakLink {
             const write = packFrame(FRAME_DATA_ACK, frame.seq, ack);
             const ackStartedAt = performance.now();
             let usbResult: UsbWriteResult | undefined;
-            let writeFailed = true;
+            let writeFailure: "cancelled" | "rejected" | undefined;
             try {
               await this.transport.write(write, (result) => { usbResult = result; });
-              writeFailed = false;
+            } catch (error) {
+              writeFailure = error instanceof Error && error.name === "AbortError" ? "cancelled" : "rejected";
+              throw error;
             } finally {
               if (!this.disposed) {
                 this.fpgaTransferTrace?.dispose();
@@ -1126,7 +1128,7 @@ export class ZeeTweakLink {
                   finalData: packFrame(FRAME_DATA, frame.seq, frame.payload),
                   finalSeq: frame.seq, ackStartedAt, ackFinishedAt: performance.now(), ackBytes: write.length, usbResult,
                 }, this.transport, this.onLog, () => this.activeMode === "passive",
-                options.logFpgaCompletion ?? false, writeFailed, () => { this.fpgaTransferTrace = undefined; });
+                options.logFpgaCompletion ?? false, writeFailure, () => { this.fpgaTransferTrace = undefined; });
               }
             }
           } else {

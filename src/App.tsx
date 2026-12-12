@@ -677,11 +677,26 @@ export function App() {
   // Logs
   const logIdRef = useRef(1);
   const [logs, setLogs] = useState<LogEntry[]>([]);
-  const appendLog = useCallback((message: string, level: LogEntry["level"] = "info") => {
+  const [acknowledgedLogId, setAcknowledgedLogId] = useState(0);
+  const appendLog = useCallback((
+    message: string,
+    level: LogEntry["level"] = "info",
+    fpgaTransferAnomaly?: true,
+  ) => {
     const time = new Date().toTimeString().slice(0, 8);
     const id = logIdRef.current++;
-    setLogs((prev) => [...prev.slice(-399), { id, time, level, message }]);
+    const entry: LogEntry = { id, time, level, message };
+    if (import.meta.env.DEV && fpgaTransferAnomaly) entry.fpgaTransferAnomaly = true;
+    setLogs((prev) => [...prev.slice(-399), entry]);
   }, []);
+  const unreadFpgaDiagnostics = useMemo(() => import.meta.env.DEV && !logOpen
+    ? logs.filter((entry) => entry.id > acknowledgedLogId && entry.fpgaTransferAnomaly).length
+    : 0, [acknowledgedLogId, logOpen, logs]);
+
+  const toggleDiagnosticLog = (open?: boolean): void => {
+    if (import.meta.env.DEV) setAcknowledgedLogId(logIdRef.current - 1);
+    setLogOpen((previous) => open ?? !previous);
+  };
 
   // Persist settings
   useEffect(() => {
@@ -1392,7 +1407,7 @@ export function App() {
       onDmmReading: handleDmmReading,
       onSuspectedDmmStream: () => void probeForAutoDmm(),
       onRxBytes: handleRxBytes,
-      onLog: (msg, level) => appendLog(msg, level),
+      onLog: appendLog,
     });
     link.setAckWindow(settingsRef.current.ackWindow ?? 4);
     linkRef.current = link;
@@ -3401,7 +3416,7 @@ export function App() {
         handleCycleTheme();
         return;
       case "toggleLog":
-        setLogOpen((v) => !v);
+        toggleDiagnosticLog();
         return;
       case "toggleDmm":
         if (!busy || dmmViewOpen) handleToggleDmm();
@@ -3974,6 +3989,7 @@ export function App() {
         canExportAny={activeCapture !== null}
         beepEnabled={settings.beepOnCapture}
         logOpen={logOpen}
+        unreadFpgaDiagnostics={unreadFpgaDiagnostics}
         undoLabel={deletedUndo?.title ?? null}
         onSelect={(id) => {
           setReviewFrames(null);
@@ -3989,7 +4005,7 @@ export function App() {
         onCopyPng={() => void handleCopyPng()}
         onExportCsv={handleExportCsv}
         onToggleBeep={(beepOnCapture) => setSettings((s) => ({ ...s, beepOnCapture }))}
-        onToggleLog={() => setLogOpen((v) => !v)}
+        onToggleLog={() => toggleDiagnosticLog()}
         onOpenLegal={(tab) => setLegalTab(tab)}
       />
 
@@ -3999,7 +4015,7 @@ export function App() {
           rxBytes={rxBytes}
           onClear={() => setLogs([])}
           onCopy={() => void handleCopyLog()}
-          onClose={() => setLogOpen(false)}
+          onClose={() => toggleDiagnosticLog(false)}
         />
       )}
 

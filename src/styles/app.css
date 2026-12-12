@@ -1222,6 +1222,31 @@ button.ghost:hover:not(:disabled) {
 }
 
 /* Diagnostic drawer */
+button.diag-toggle-unread,
+button.diag-toggle-unread:hover:not(:disabled) {
+  border-color: var(--warn);
+  background: var(--notice-bg);
+  color: var(--notice-text);
+}
+
+.diag-unread-count {
+  margin-inline-start: 6px;
+  padding: 0 5px;
+  border: 1px solid var(--warn);
+  border-radius: 999px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.diag-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .diag-drawer {
   background: var(--diag-bg);
   border-top: 1px solid var(--border);
@@ -1258,6 +1283,13 @@ button.ghost:hover:not(:disabled) {
 
 .log-warn {
   color: var(--warn);
+}
+
+.log-fpga-anomaly {
+  padding-inline: 5px;
+  border-inline-start: 2px solid var(--warn);
+  background: var(--notice-bg);
+  color: var(--notice-text);
 }
 
 .log-err {

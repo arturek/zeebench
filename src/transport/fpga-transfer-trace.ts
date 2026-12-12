@@ -1,7 +1,10 @@
 import { bytesEqual } from "../protocol/bytes.ts";
 import {
+  FRAME_ABORTED,
+  FRAME_BUSY,
   FRAME_ERROR,
   FRAME_FPGA_CAPTURE,
+  FRAME_OK,
   FRAME_SYNC_0,
   FRAME_SYNC_1,
   FRAME_VERSION,
@@ -42,10 +45,10 @@ export class FpgaTransferTrace {
   constructor(
     private readonly completion: FpgaTransferCompletion,
     transport: ByteTransport,
-    private readonly log: (message: string, level: "info" | "warn") => void,
+    private readonly log: (message: string, level: "info" | "warn", fpgaTransferAnomaly?: true) => void,
     isPassive: () => boolean,
     logCompletion: boolean,
-    writeFailed: boolean,
+    writeFailure: "cancelled" | "rejected" | undefined,
     onExpire: () => void,
   ) {
     const { xid, total, windowSize, finalData, finalSeq, ackStartedAt, ackFinishedAt, ackBytes, usbResult } = completion;
@@ -55,9 +58,11 @@ export class FpgaTransferTrace {
     this.completionLine = `FPGA 0x11 xid 0x${xid.toString(16).padStart(4, "0")} · ${total} B, window ${windowSize} · ` +
       `final DATA seq ${finalSeq}, ${finalData.length - 10} B, CRC 0x${crc.toString(16).padStart(4, "0")} · ` +
       `ACK next ${finalSeq + 1} status=OK at ${this.at(ackStartedAt)} ` +
-      `(${(ackFinishedAt - ackStartedAt).toFixed(1)} ms, ${write}${short ? ", short write" : ""}${writeFailed ? ", write rejected" : ""})`;
-    if (logCompletion || short || writeFailed) {
-      log(this.completionLine, short || writeFailed ? "warn" : "info");
+      `(${(ackFinishedAt - ackStartedAt).toFixed(1)} ms, ${write}${short ? ", short write" : ""}${writeFailure ? ", write rejected" : ""})`;
+    if (short || writeFailure) {
+      this.logWarning(this.completionLine, Boolean(short) || writeFailure === "rejected");
+    } else if (logCompletion) {
+      log(this.completionLine, "info");
     }
     this.stopObserve = transport.onUsbReadResult?.((status, bytes) => {
       if (isPassive()) this.recordRx(`USB ${status}`, bytes);
@@ -85,15 +90,17 @@ export class FpgaTransferTrace {
   observeFrame(frame: ParsedFrame): void {
     if (this.expiry === undefined || this.loggedError || !this.matchesError(frame)) return;
     this.loggedError = true;
-    this.log(`${this.completionLine} · framed ${statusName(frame.payload[0]!)} at ${this.at(performance.now())}`, "warn");
+    this.logWarning(
+      `${this.completionLine} · framed ${statusName(frame.payload[0]!)} at ${this.at(performance.now())}`,
+      this.isAnomalousError(frame),
+    );
   }
 
   observeDmmBaudProbe(previousBaud: number, probeBaud: number): void {
     if (this.expiry === undefined || this.loggedBaudProbe) return;
     this.loggedBaudProbe = true;
-    this.log(
+    this.logWarning(
       `${this.completionLine} · DMM baud probe ${previousBaud} → ${probeBaud} at ${this.at(performance.now())}`,
-      "warn",
     );
   }
 
@@ -137,18 +144,23 @@ export class FpgaTransferTrace {
       }
     }
     const events: string[] = [];
-    if (duplicate && !this.loggedDuplicate) {
+    const newDuplicate = duplicate && !this.loggedDuplicate;
+    const newError = error && !this.loggedError ? error : undefined;
+    if (newDuplicate) {
       this.loggedDuplicate = true;
       events.push("complete duplicate final DATA");
     }
-    if (error && !this.loggedError) {
+    if (newError) {
       this.loggedError = true;
       if (tailBytes > 0 && !duplicate) events.push(`matching partial final DATA tail (${tailBytes}/${finalData.length} B)`);
-      events.push(`matching ${statusName(error.payload[0]!)}`);
+      events.push(`matching ${statusName(newError.payload[0]!)}`);
     }
     if (events.length > 0) {
       const omitted = this.rxCount > this.rx.length ? `, +${this.rxCount - this.rx.length} more` : "";
-      this.log(`${this.completionLine} · passive ${events.join(", ")}${context} · RX [${this.rx.join(", ")}${omitted}]`, "warn");
+      this.logWarning(
+        `${this.completionLine} · passive ${events.join(", ")}${context} · RX [${this.rx.join(", ")}${omitted}]`,
+        newDuplicate || (newError !== undefined && this.isAnomalousError(newError)),
+      );
     }
     this.rx.length = 0;
     this.rxCount = 0;
@@ -156,6 +168,16 @@ export class FpgaTransferTrace {
 
   private at(time: number): string {
     return `+${(time - this.completion.startedAt).toFixed(1)} ms`;
+  }
+
+  private logWarning(message: string, anomalous = true): void {
+    if (anomalous) this.log(message, "warn", true);
+    else this.log(message, "warn");
+  }
+
+  private isAnomalousError(frame: ParsedFrame): boolean {
+    const status = frame.payload[0];
+    return status !== FRAME_OK && status !== FRAME_BUSY && status !== FRAME_ABORTED;
   }
 
   private matchesError(frame: ParsedFrame): boolean {

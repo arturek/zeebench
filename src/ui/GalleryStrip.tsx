@@ -12,6 +12,7 @@ export interface GalleryStripProps {
   canExportAny: boolean;
   beepEnabled: boolean;
   logOpen: boolean;
+  unreadFpgaDiagnostics: number;
   undoLabel: string | null;
   onSelect: (id: string) => void;
   onDelete: (id: string) => void;
@@ -49,6 +50,8 @@ function tagFor(cap: CaptureItem): { label: string; cls: string; detail: string 
 
 export function GalleryStrip(props: GalleryStripProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const unread = props.unreadFpgaDiagnostics;
+  const unreadLabel = unread ? `${unread} unread FPGA transfer ${unread === 1 ? "diagnostic" : "diagnostics"}` : undefined;
 
   return (
     <footer className="bottom-bar" data-tour="bottom-bar">
@@ -153,9 +156,16 @@ export function GalleryStrip(props: GalleryStripProps) {
             />
             Beep on capture
           </label>
-          <button onClick={props.onToggleLog}>
+          <button
+            onClick={props.onToggleLog}
+            className={unread ? "diag-toggle-unread" : undefined}
+            aria-label={unreadLabel ? `Diagnostic Log · ${unreadLabel}` : undefined}
+            title={unreadLabel ? `${unreadLabel}. Open Diagnostic Log to inspect the marked entries.` : undefined}
+          >
             {props.logOpen ? "Hide Log" : "Diagnostic Log"}
+            {unread > 0 && <span className="diag-unread-count" aria-hidden="true">{unread}</span>}
           </button>
+          {import.meta.env.DEV && <span className="diag-announcement" role="status">{unreadLabel}</span>}
           <div className="sep" />
           <div className="legal-footer-links">
             <button
