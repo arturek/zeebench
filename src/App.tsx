@@ -55,6 +55,11 @@ import {
 } from "./model/dmm-math.ts";
 import { DEFAULT_PINNED_METRICS, type MetricKey } from "./model/metrics.ts";
 import {
+  createLiveWaveformStats,
+  type LiveWaveformOutcome,
+  type LiveWaveformStatus,
+} from "./model/live-waveform-stats.ts";
+import {
   eventToShortcut,
   isEditableEventTarget,
   matchShortcutAction,
@@ -201,6 +206,7 @@ const MINI_DMM_POLL_BACKOFF_MS = 1200;
 const SCOPE_CTRL_POLL_INTERVAL_MS = 500;
 const SCOPE_CTRL_POLL_BACKOFF_MS = 1500;
 const LIVE_UI_STATUS_THROTTLE_MS = 200;
+type WaveformCaptureResult = { outcome: LiveWaveformOutcome; status: string };
 const LIVE_ENV_PREVIEW_ID = "live-envelope-preview";
 const LIVE_FPGA_PREVIEW_ID = "live-fpga-preview";
 const LIVE_LCD_PREVIEW_ID = "live-lcd-preview";
@@ -299,6 +305,7 @@ export function App() {
   const [pollMode, setPollMode] = useState<PollMode>(null);
   const [liveActiveSubmode, setLiveActiveSubmode] = useState<LiveActiveSubmode>(null);
   const [liveFps, setLiveFps] = useState<number | null>(null);
+  const [liveWaveformStatus, setLiveWaveformStatus] = useState<LiveWaveformStatus | null>(null);
 
   // Multimeter (FS9922 @ 2400 baud + framed 0x13 Mini-DMM overlay) state
   const [dmmViewOpen, setDmmViewOpen] = useState(false);
@@ -538,6 +545,7 @@ export function App() {
     setPollMode(null);
     setLiveActiveSubmode(null);
     setLiveFps(null);
+    setLiveWaveformStatus(null);
     cancelPendingLivePreview();
   }, [cancelPendingLivePreview]);
 
@@ -1354,6 +1362,7 @@ export function App() {
     setPollMode(null);
     setLiveActiveSubmode(null);
     setLiveFps(null);
+    setLiveWaveformStatus(null);
     setDmmStreaming(false);
     setDmmProbing(false);
     setMiniDmmUserPref("auto");
@@ -1455,6 +1464,7 @@ export function App() {
         setPollMode(null);
         setLiveActiveSubmode(null);
         setLiveFps(null);
+        setLiveWaveformStatus(null);
         setDmmStreaming(false);
         setDmmProbing(false);
         setMiniDmmUserPref("auto");
@@ -1795,19 +1805,21 @@ export function App() {
   );
 
   const runFpgaCapture = useCallback(
-    async (live: boolean, updateStatus = true): Promise<string> => {
+    async (live: boolean, updateStatus = true): Promise<WaveformCaptureResult> => {
       const session = sessionRef.current;
       const historyLoadRevision = historyLoadRevisionRef.current;
-      if (!session) return "";
+      if (!session) return { outcome: "discarded", status: "" };
       const result = await session.capture("waveform");
-      if (sessionRef.current !== session || historyLoadRevisionRef.current !== historyLoadRevision) return "";
+      if (sessionRef.current !== session || historyLoadRevisionRef.current !== historyLoadRevision) {
+        return { outcome: "discarded", status: "" };
+      }
       if (!result) {
         const status = session.identity.family === "openosc"
           ? "No waveform available (waiting for trigger or instrument busy)"
           : "Scope reports BUSY (waiting for trigger)";
         if (updateStatus) setStatusText(status);
         if (!live) appendLog(status, "warn");
-        return status;
+        return { outcome: "busy", status };
       }
       const { item: capture, elapsedMs, transfer } = result;
       const item = live ? { ...capture, id: LIVE_FPGA_PREVIEW_ID } : capture;
@@ -1833,24 +1845,29 @@ export function App() {
           ? `FPGA capture OK: ${item.rawBytes.length} B in ${transfer.frames} frames (${transfer.crcRetries} CRC retries), ${elapsedMs.toFixed(0)} ms.`
           : status, "ok");
       }
-      return status;
+      return { outcome: "frame", status };
     },
     [accumulatePersistenceFrame, addCapture, appendLog, cancelPendingLivePreview, clearPersistence, publishLivePreview, scheduleLivePreview],
   );
 
-  const runEnvelopeCapture = useCallback(async (): Promise<string> => {
+  const runEnvelopeCapture = useCallback(async (): Promise<WaveformCaptureResult> => {
     const session = sessionRef.current;
     const historyLoadRevision = historyLoadRevisionRef.current;
-    if (!session) return "";
+    if (!session) return { outcome: "discarded", status: "" };
     const result = await session.capture("preview");
-    if (sessionRef.current !== session || historyLoadRevisionRef.current !== historyLoadRevision) return "";
+    if (sessionRef.current !== session || historyLoadRevisionRef.current !== historyLoadRevision) {
+      return { outcome: "discarded", status: "" };
+    }
     if (!result) {
-      return "Scope reports BUSY (waiting for trigger)";
+      return { outcome: "busy", status: "" };
     }
     const item = { ...result.item, id: LIVE_ENV_PREVIEW_ID };
     accumulatePersistenceFrame(item);
     scheduleLivePreview(item);
-    return `Live ENV ${getSampleCount(item)} cols${item.ch2 ? " · 2-CH" : " · 1-CH"} (${item.scopeState?.timebaseLabel}/div) in ${result.elapsedMs.toFixed(0)} ms`;
+    return {
+      outcome: "frame",
+      status: `Live ENV ${getSampleCount(item)} cols${item.ch2 ? " · 2-CH" : " · 1-CH"} (${item.scopeState?.timebaseLabel}/div) in ${result.elapsedMs.toFixed(0)} ms`,
+    };
   }, [accumulatePersistenceFrame, scheduleLivePreview]);
 
   const handleCaptureLcd = async (): Promise<void> => {
@@ -1902,6 +1919,7 @@ export function App() {
     setPollMode("fpga");
     setLiveActiveSubmode("envelope");
     setLiveFps(null);
+    setLiveWaveformStatus(null);
     setStatusText("Waiting for OpenOSC acquisition…");
     let fpsStartedAt: number | null = null;
     let framesSinceUpdate = 0;
@@ -1982,8 +2000,10 @@ export function App() {
     let usedFastEnvelope = false;
     let hadError = false;
     const tStart = performance.now();
-    let frameTimes: number[] = [];
-    let lastUiFlushAt = 0;
+    const waveformStats = mode === "fpga" ? createLiveWaveformStats(tStart) : null;
+    setLiveWaveformStatus(waveformStats?.status(tStart) ?? null);
+    const frameTimes: number[] = [];
+    let lastUiFlushAt: number | null = null;
     let lastDmmPollAt = 0;
     let lastCtrlPollAt = 0;
     let latestStatus = "";
@@ -1999,29 +2019,41 @@ export function App() {
         if (nextSubmode !== activeSubmode) {
           activeSubmode = nextSubmode;
           setLiveActiveSubmode(activeSubmode);
-          frameTimes = [];
-          setLiveFps(null);
+          const now = performance.now();
+          waveformStats?.resetWindow(now);
+          setLiveWaveformStatus(waveformStats?.status(now) ?? null);
+          latestStatus = "";
         }
 
+        let outcome: LiveWaveformOutcome | null = null;
         if (mode === "lcd") {
           latestStatus = await runLcdCapture(true, false);
-        } else if (useFastEnv) {
-          usedFastEnvelope = true;
-          latestStatus = await runEnvelopeCapture();
         } else {
-          latestStatus = await runFpgaCapture(true, false);
+          usedFastEnvelope ||= useFastEnv;
+          const result = useFastEnv ? await runEnvelopeCapture() : await runFpgaCapture(true, false);
+          outcome = result.outcome;
+          if (outcome === "frame") latestStatus = result.status;
         }
 
         count++;
         const now = performance.now();
-        frameTimes.push(now);
-        while (frameTimes.length > 24 || (frameTimes.length > 2 && now - frameTimes[0]! > 1500)) {
-          frameTimes.shift();
+        if (outcome !== null) {
+          waveformStats?.record(now, outcome);
+        } else {
+          frameTimes.push(now);
+          while (frameTimes.length > 24 || (frameTimes.length > 2 && now - frameTimes[0]! > 1500)) {
+            frameTimes.shift();
+          }
         }
 
-        if (now - lastUiFlushAt >= LIVE_UI_STATUS_THROTTLE_MS || count === 1) {
+        if (
+          pollActiveRef.current === mode &&
+          (lastUiFlushAt === null || now - lastUiFlushAt >= LIVE_UI_STATUS_THROTTLE_MS)
+        ) {
           lastUiFlushAt = now;
-          if (frameTimes.length >= 2) {
+          if (waveformStats) {
+            setLiveWaveformStatus(waveformStats.status(now));
+          } else if (frameTimes.length >= 2) {
             const dtS = (frameTimes[frameTimes.length - 1]! - frameTimes[0]!) / 1000;
             if (dtS > 0) setLiveFps((frameTimes.length - 1) / dtS);
           } else {
@@ -2080,9 +2112,15 @@ export function App() {
         publishLivePreview(pending);
       }
 
-      const secs = ((performance.now() - tStart) / 1000).toFixed(1);
+      const elapsedSeconds = (performance.now() - tStart) / 1000;
+      const averageRate = (total: number) =>
+        (elapsedSeconds > 0 ? total / elapsedSeconds : 0).toFixed(1);
+      const waveformTotals = waveformStats?.totals();
+      const secs = elapsedSeconds.toFixed(1);
       appendLog(
-        `Stopped live ${activeSubmode === "envelope" ? "ENVELOPE" : mode.toUpperCase()} poll (${count} frames in ${secs} s).`,
+        waveformTotals
+          ? `Stopped live waveform polling after ${secs} s · ${waveformTotals.frames} waveform frames (${averageRate(waveformTotals.frames)} FPS) · ${waveformTotals.polls} completed polls (${averageRate(waveformTotals.polls)} polls/s) · ${waveformTotals.busy} BUSY replies.`
+          : `Stopped live LCD poll (${count} frames in ${secs} s).`,
         "dim",
       );
 
@@ -2105,6 +2143,7 @@ export function App() {
       setPollMode(null);
       setLiveActiveSubmode(null);
       setLiveFps(null);
+      setLiveWaveformStatus(null);
 
       if (hasActivePersistence && !shouldFreeze && mode === "fpga" && usedFastEnvelope && !hadError && !historyReplaced) {
         const persistCount = persistenceAccRef.current.frameCount;
@@ -2152,8 +2191,9 @@ export function App() {
               );
             }
           } else {
+            setStatusText("Live stopped · scope reported BUSY during the 60k fetch");
             appendLog(
-              "Auto 60k FPGA capture on Live stop skipped: scope reported BUSY (kept last live envelope).",
+              "Auto 60k FPGA capture on Live stop skipped: scope reported BUSY.",
               "warn",
             );
             if (shouldFreeze && livePreviewRef.current) {
@@ -2175,6 +2215,8 @@ export function App() {
           };
           addCapture(item, false);
           appendLog(`Saved live ${item.title} into gallery.`, "ok");
+        } else if (waveformTotals?.frames === 0 && !historyReplaced && !hadError && linkRef.current) {
+          setStatusText("Live stopped · no waveform captured");
         }
       } catch (err) {
         appendLog(
@@ -2210,6 +2252,7 @@ export function App() {
     setPollMode(null);
     setLiveActiveSubmode(null);
     setLiveFps(null);
+    setLiveWaveformStatus(null);
     setDmmViewOpen(true);
     const link = linkRef.current;
     if (!link) return;
@@ -3588,6 +3631,7 @@ export function App() {
         deviceVariant={settings.deviceVariant}
         pollMode={pollMode}
         liveFps={liveFps}
+        liveWaveformStatus={liveWaveformStatus}
         hasLivePreview={livePreview !== null && !livePreview.timing && reviewedWaveform === null}
         dmmViewOpen={dmmViewOpen}
         dmmStreaming={dmmStreaming}
@@ -3814,7 +3858,13 @@ export function App() {
             protocolResult={protocolResult}
             cursors={cursors}
             rxBytes={rxBytes}
-            statusText={statusText}
+            statusText={
+              pollMode === "fpga" && liveWaveformStatus?.acquisition === "waiting"
+                ? "No new waveform · waiting for trigger"
+                : pollMode === "fpga" && liveWaveformStatus?.acquisition === "starting"
+                  ? "Requesting live waveform…"
+                  : statusText
+            }
             capturesLoaded={capturesLoaded}
             transportMode={activeTransportMode}
             transportAvailable={transportAvailable}

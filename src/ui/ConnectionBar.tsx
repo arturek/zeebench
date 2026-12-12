@@ -3,6 +3,7 @@ import {
   type KeyboardShortcutsConfig,
   type ShortcutActionId,
 } from "../model/shortcuts.ts";
+import type { LiveWaveformStatus } from "../model/live-waveform-stats.ts";
 import {
   DEVICE_VARIANT_LABELS,
   type DeviceVariant,
@@ -17,6 +18,13 @@ import {
 
 export type PollMode = "lcd" | "fpga" | null;
 export type LiveActiveSubmode = "lcd" | "envelope" | "fpga" | null;
+
+const acquisitionLabels: Record<LiveWaveformStatus["acquisition"], string> = {
+  starting: "Requesting waveform",
+  capturing: "Acquiring",
+  intermittent: "Intermittent",
+  waiting: "Waiting for trigger",
+};
 
 export interface ConnectionBarProps {
   openOscCapabilities: ScopeSession["capabilities"] | null;
@@ -44,6 +52,7 @@ export interface ConnectionBarProps {
   deviceVariant: DeviceVariant;
   pollMode: PollMode;
   liveFps: number | null;
+  liveWaveformStatus: LiveWaveformStatus | null;
   hasLivePreview: boolean;
   dmmViewOpen: boolean;
   dmmStreaming: boolean;
@@ -88,6 +97,7 @@ export function ConnectionBar(props: ConnectionBarProps) {
     pollMode,
     liveActiveSubmode,
     liveFps,
+    liveWaveformStatus,
     hasLivePreview,
     dmmViewOpen,
     dmmStreaming,
@@ -123,6 +133,9 @@ export function ConnectionBar(props: ConnectionBarProps) {
         : pollMode
           ? pollMode.toUpperCase()
           : "";
+  const displayedLiveFps = liveWaveformStatus ? liveWaveformStatus.fps : liveFps;
+  const waveformPollRate = liveWaveformStatus?.pollsPerSecond;
+  const acquisition = liveWaveformStatus?.acquisition;
 
   return (
     <header className="top-bar">
@@ -143,9 +156,19 @@ export function ConnectionBar(props: ConnectionBarProps) {
             </span>
           )}
           {pollMode && (
-            <span className="badge live">
-              LIVE {liveLabel}
-              {liveFps !== null ? ` · ${liveFps.toFixed(1)} FPS` : ""}
+            <span
+              className="badge live"
+              data-acquisition={acquisition}
+              title={liveWaveformStatus
+                ? `FPS counts accepted waveforms. Poll rate includes BUSY replies. ${liveWaveformStatus.busyCount} BUSY replies this run.`
+                : undefined}
+            >
+              <span>
+                LIVE {liveLabel}
+                {acquisition && <> · <span role="status"><strong>{acquisitionLabels[acquisition]}</strong></span></>}
+                {displayedLiveFps !== null ? ` · ${displayedLiveFps.toFixed(1)} FPS` : ""}
+                {waveformPollRate != null ? ` · ${waveformPollRate.toFixed(1)} polls/s` : ""}
+              </span>
             </span>
           )}
           {dmmStreaming && !pollMode && (
@@ -304,7 +327,7 @@ export function ConnectionBar(props: ConnectionBarProps) {
               onClick={() => props.onTogglePoll("fpga")}
               title={withShortcut(
                 openOsc ? "Stream calibrated min/max previews" : supportsEnvelope && liveWaveformMode === "fast"
-                  ? "Stream fast 300-column envelopes (0x12, ~20–25+ FPS); automatically fetches a full 60k FPGA capture on Stop/Freeze"
+                  ? "Stream 300-column envelopes (0x12); waveform rate depends on acquisition and link speed. Automatically fetches a full 60k FPGA capture on Stop/Freeze."
                   : "Stream full 60k FPGA waveform captures (0x11)",
                 "toggleLiveWaveform",
               )}
@@ -316,7 +339,7 @@ export function ConnectionBar(props: ConnectionBarProps) {
                 aria-label="Live waveform transfer mode"
                 value={liveWaveformMode}
                 disabled={pollMode === "lcd" || dmmStreaming}
-                title="Fast (0x12): ~20–25+ FPS 300-col live envelope + auto 60k fetch on Stop. 60k (0x11): full FPGA depth every frame."
+                title="Fast (0x12) requests 300-column envelopes and fetches full depth on Stop. 60k (0x11) requests full FPGA depth for each waveform."
                 onChange={(e) => props.onLiveWaveformModeChange(e.target.value as LiveWaveformMode)}
               >
                 <option value="fast">Live: Fast (0x12)</option>

@@ -19,6 +19,18 @@ Browser-based **Web Serial / WebUSB** oscilloscope workbench for **Zeeweii** han
 - **Offline gallery & export** — `IndexedDB` persistence, drag-and-drop import (`.zwcap`, `.bin`, `.txt`, `.zwshot`, `.zwdump`), `.zwcap` CBOR save/load (compatible with `wm-tools`), PNG save/copy to clipboard, and calibrated CSV export.
 - **Configurable keyboard shortcuts** — sensible bench hotkeys for capture/freeze (`Space`), live streaming (`L` / `Shift+L`), DMM (`M`), zoom/pan (`R`, `=`, `-`, `←`/`→`), FFT/XY (`F`, `Shift+X`), channels & cursors (`1`, `2`, `C`, `X`, `Y`, `D`, `P`), and remote scope control (`Shift+Space`, `N`, `A`, `[`, `]`), all customizable via **Keys** (`?`) and saved in `localStorage`.
 
+### Live Waveform on ZeeTweak
+
+In **Fast** and **60k** modes, **FPS** shows how many waveform frames per second ZeeBench accepts into history. **polls/s** also counts completed requests that returned `BUSY`. These replies leave the trace and history unchanged.
+
+The **LIVE** badge next to the active baud rate shows the acquisition state.
+
+- **Acquiring** (green) means frames are coming in.
+- **Intermittent** (amber) means some frames are arriving, but at least 75% of recent replies were `BUSY`. ZeeBench checks the last second of replies, requires at least four, and returns to green below 65% to avoid flicker.
+- **Waiting for trigger** (red) means at least one second has passed without a new frame and the latest reply was `BUSY`. Check the trigger source and level if you expected a signal.
+
+Hover over the live badge for the number of `BUSY` replies. After stopping, open **Diagnostic Log** for the totals and average rates across the run. The separate 60k capture fetched on stopping Fast mode is excluded from the live statistics.
+
 ### Protocol decoders
 
 In the measurement panel, open **Protocol Decoder**, select the protocol, and assign the source channels. The **?** button beside the selector shows capture requirements. Use a full waveform capture when short pulses or bus timing matter.
