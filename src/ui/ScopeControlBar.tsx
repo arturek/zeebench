@@ -344,15 +344,6 @@ export function ScopeControlBar({
         <div className="scope-ctrl-right">
           <button
             type="button"
-            className={state?.siggen.enabled ? "active" : siggenOpen ? "primary" : ""}
-            disabled={!state}
-            onClick={() => setSiggenOpen((v) => !v)}
-            title="Show/hide built-in Signal Generator controls (frequency, duty, pattern, output)"
-          >
-            SigGen{state ? `: ${state.siggen.enabled ? formatFreq(state.siggen.freqHz) : "OFF"}` : ""}
-          </button>
-          <button
-            type="button"
             className="ghost scope-ctrl-step"
             disabled={busy}
             onClick={onRefresh}
@@ -568,6 +559,17 @@ export function ScopeControlBar({
         </div>
 
         {error && <span className="scope-ctrl-err">{error}</span>}
+        <div className="scope-ctrl-right">
+          <button
+            type="button"
+            className={state?.siggen.enabled ? "active" : siggenOpen ? "primary" : ""}
+            disabled={!state}
+            onClick={() => setSiggenOpen((v) => !v)}
+            title="Show/hide built-in Signal Generator controls (frequency, duty, pattern, output)"
+          >
+            SigGen{state ? `: ${state.siggen.enabled ? formatFreq(state.siggen.freqHz) : "OFF"}` : ""}
+          </button>
+        </div>
       </div>
 
       {siggenOpen && state && (

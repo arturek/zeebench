@@ -62,6 +62,7 @@ import {
 import {
   CANVAS_FONT_SCALE_OPTIONS,
   computePlotRect,
+  getScopePalette,
   gridPxToUnitY,
   isChannelDensityEligible,
   normalizeCanvasFontScale,
@@ -85,7 +86,14 @@ import type { ScopeControlState } from "../transport/zeetweak-link.ts";
 import { ChannelColorPicker } from "./ChannelColorPicker.tsx";
 import type { LegalTab } from "./LegalModal.tsx";
 import { PinnedMetricsBar } from "./PinnedMetricsBar.tsx";
+import { RemoteAxisRail } from "./RemoteAxisRail.tsx";
 import { ViewportPopover } from "./ViewportPopover.tsx";
+import {
+  WaveformHistoryBar,
+  formatHistoryToggleLabel,
+  shouldInlineWaveformHistory,
+  type WaveformHistoryBarProps,
+} from "./WaveformHistoryBar.tsx";
 import { ZoomMinimap } from "./ZoomMinimap.tsx";
 
 export interface ScopeViewportProps {
@@ -145,9 +153,10 @@ export interface ScopeViewportProps {
   tourSeen: boolean;
   miniDmmSlot?: ReactNode;
   remoteControlSlot?: ReactNode;
-  waveformHistorySlot?: ReactNode;
+  waveformHistory?: WaveformHistoryBarProps | null;
   remoteControlState?: ScopeControlState | null;
   remoteControlEditable?: boolean;
+  remoteControlLive?: boolean;
   localCh1ShiftPx?: number;
   localCh2ShiftPx?: number;
   onLocalTraceShiftChange?: (ch: 0 | 1, deltaPx: number) => void;
@@ -263,6 +272,9 @@ export function ScopeViewport(props: ScopeViewportProps) {
   const currentPlotView = isXy ? xyView : isFft ? fftView : view;
 
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const viewportControlsRef = useRef<HTMLDivElement | null>(null);
+  const controlsContentRef = useRef<HTMLDivElement | null>(null);
+  const controlsEndRef = useRef<HTMLDivElement | null>(null);
   const emptyFileInputRef = useRef<HTMLInputElement | null>(null);
   const scopeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const lcdCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -298,6 +310,9 @@ export function ScopeViewport(props: ScopeViewportProps) {
   const [hoverCursorCss, setHoverCursorCss] = useState<string>("crosshair");
   const [hoveredCursor, setHoveredCursor] = useState<HoveredCursor | null>(null);
   const [hoveredRemoteHandle, setHoveredRemoteHandle] = useState<RemoteHandleKind | null>(null);
+  const [historyFitsInline, setHistoryFitsInline] = useState(false);
+  const [historyExpanded, setHistoryExpanded] = useState(false);
+  const prevReviewingHistoryRef = useRef(false);
   const [remoteDraft, setRemoteDraft] = useState<{ handle: RemoteHandleKind; px: number } | null>(
     null,
   );
@@ -308,7 +323,15 @@ export function ScopeViewport(props: ScopeViewportProps) {
   const lastRemoteClickRef = useRef<{ handle: RemoteHandleKind; time: number } | null>(null);
 
   const remoteState = props.remoteControlState ?? null;
-  const remoteEditable = Boolean(props.remoteControlEditable && !isXy && !isFft);
+  const remoteOnCanvas = Boolean(
+    props.remoteControlEditable &&
+      props.remoteControlLive &&
+      !isXy &&
+      !isFft &&
+      capture?.kind !== "lcd-screenshot",
+  );
+  const showRemoteRails = Boolean(props.remoteControlEditable && remoteState && !remoteOnCanvas);
+  const remoteEditable = remoteOnCanvas;
   const localGroundEditable = Boolean(
     !remoteEditable &&
       capture &&
@@ -322,14 +345,16 @@ export function ScopeViewport(props: ScopeViewportProps) {
   const localCh1ShiftPx = remoteEditable ? 0 : (props.localCh1ShiftPx ?? 0);
   const localCh2ShiftPx = remoteEditable ? 0 : (props.localCh2ShiftPx ?? 0);
 
-  const baseCh1OffPx: number | null = remoteState
-    ? remoteState.ch1.vertOffsetPx
-    : (capture?.scopeState?.ch1?.zeroVoltPixels ?? captureZeroOffsetPx(capture?.ch1));
-  const baseCh2OffPx: number | null = remoteState
-    ? remoteState.ch2Enabled
-      ? remoteState.ch2.vertOffsetPx
-      : null
-    : (capture?.scopeState?.ch2?.zeroVoltPixels ?? captureZeroOffsetPx(capture?.ch2));
+  const baseCh1OffPx: number | null =
+    remoteOnCanvas && remoteState
+      ? remoteState.ch1.vertOffsetPx
+      : (capture?.scopeState?.ch1?.zeroVoltPixels ?? captureZeroOffsetPx(capture?.ch1));
+  const baseCh2OffPx: number | null =
+    remoteOnCanvas && remoteState
+      ? remoteState.ch2Enabled
+        ? remoteState.ch2.vertOffsetPx
+        : null
+      : (capture?.scopeState?.ch2?.zeroVoltPixels ?? captureZeroOffsetPx(capture?.ch2));
 
   const effectiveCh1OffPx: number | null =
     remoteEditable && remoteDraft?.handle === "ch1"
@@ -343,14 +368,15 @@ export function ScopeViewport(props: ScopeViewportProps) {
       : baseCh2OffPx !== null
         ? baseCh2OffPx + localCh2ShiftPx
         : null;
-  const effectiveTrigSrc: 0 | 1 = remoteState
-    ? remoteState.trigger.source
-    : capture?.scopeState?.triggerSource === "CH2"
-      ? 1
-      : 0;
+  const effectiveTrigSrc: 0 | 1 =
+    remoteOnCanvas && remoteState
+      ? remoteState.trigger.source
+      : capture?.scopeState?.triggerSource === "CH2"
+        ? 1
+        : 0;
   const effectiveTrigPx: number | null = (() => {
     if (remoteEditable && remoteDraft?.handle === "trig") return remoteDraft.px;
-    if (remoteState) return remoteState.trigger.levelPx;
+    if (remoteOnCanvas && remoteState) return remoteState.trigger.levelPx;
     const st = capture?.scopeState;
     if (!st) return null;
     const trigDiv = effectiveTrigSrc === 1 ? scale.vPerDivCh2 : scale.vPerDivCh1;
@@ -478,6 +504,42 @@ export function ScopeViewport(props: ScopeViewportProps) {
       window.removeEventListener("resize", scheduleSync);
     };
   }, []);
+
+  const waveformHistory = props.waveformHistory ?? null;
+  const hasWaveformHistory = Boolean(waveformHistory);
+  const reviewingWaveformHistory = Boolean(waveformHistory?.reviewedFrame);
+
+  useEffect(() => {
+    const bar = viewportControlsRef.current;
+    if (!bar || !hasWaveformHistory) {
+      setHistoryFitsInline(false);
+      return;
+    }
+    const measure = (): void => {
+      const barWidth = bar.clientWidth;
+      const controlsWidth = controlsContentRef.current?.offsetWidth ?? 0;
+      const endWidth = controlsEndRef.current?.offsetWidth ?? 0;
+      const availableWidth = barWidth - controlsWidth - endWidth - 36;
+      const next = shouldInlineWaveformHistory(availableWidth, reviewingWaveformHistory);
+      setHistoryFitsInline((prev) => (prev === next ? prev : next));
+    };
+    measure();
+    const obs = new ResizeObserver(measure);
+    obs.observe(bar);
+    return () => obs.disconnect();
+  }, [hasWaveformHistory, reviewingWaveformHistory, isLcd, plotMode, props.mathChannels.length, showCh2]);
+
+  useEffect(() => {
+    if (!hasWaveformHistory) {
+      prevReviewingHistoryRef.current = false;
+      setHistoryExpanded(false);
+      return;
+    }
+    if (reviewingWaveformHistory && !prevReviewingHistoryRef.current && !historyFitsInline) {
+      setHistoryExpanded(true);
+    }
+    prevReviewingHistoryRef.current = reviewingWaveformHistory;
+  }, [hasWaveformHistory, reviewingWaveformHistory, historyFitsInline]);
 
   // Native non-passive wheel listener for smooth proportional high-res wheel zoom & thumbwheel pan.
   // Accumulates every wheel tick in `viewRef.current` immediately and coalesces React state updates
@@ -771,6 +833,21 @@ export function ScopeViewport(props: ScopeViewportProps) {
     return { x: clientX - r.left, y: clientY - r.top };
   };
 
+  const cancelRemoteDraftClear = (): void => {
+    if (remoteClearDraftTimerRef.current !== null) {
+      clearTimeout(remoteClearDraftTimerRef.current);
+      remoteClearDraftTimerRef.current = null;
+    }
+  };
+
+  const scheduleRemoteDraftClear = (): void => {
+    cancelRemoteDraftClear();
+    remoteClearDraftTimerRef.current = setTimeout(() => {
+      remoteClearDraftTimerRef.current = null;
+      setRemoteDraft(null);
+    }, 220);
+  };
+
   const sendRemoteHandleValue = (handle: RemoteHandleKind, px: number): void => {
     if (handle === "ch1") {
       props.onRemoteSetVertOffset?.(0, px);
@@ -939,10 +1016,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
           remoteThrottleTimerRef.current = null;
         }
         remotePendingRef.current = null;
-        if (remoteClearDraftTimerRef.current !== null) {
-          clearTimeout(remoteClearDraftTimerRef.current);
-          remoteClearDraftTimerRef.current = null;
-        }
+        cancelRemoteDraftClear();
         setRemoteDraft(null);
         if (isLocal) {
           if (remoteHit === "ch1") props.onLocalTraceShiftChange?.(0, 0);
@@ -968,10 +1042,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
           : remoteHit === "ch2"
             ? curPx - (ro.ch2ShiftPx ?? 0)
             : curPx;
-      if (remoteClearDraftTimerRef.current !== null) {
-        clearTimeout(remoteClearDraftTimerRef.current);
-        remoteClearDraftTimerRef.current = null;
-      }
+      cancelRemoteDraftClear();
       dragRef.current = {
         kind: "remote",
         mode: isLocal ? "local" : "remote",
@@ -1172,13 +1243,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
       if (prev.mode === "remote") {
         if (prev.moved) {
           scheduleRemoteHandleSend(prev.handle, prev.lastPx, true);
-          if (remoteClearDraftTimerRef.current !== null) {
-            clearTimeout(remoteClearDraftTimerRef.current);
-          }
-          remoteClearDraftTimerRef.current = setTimeout(() => {
-            remoteClearDraftTimerRef.current = null;
-            setRemoteDraft(null);
-          }, 220);
+          scheduleRemoteDraftClear();
         } else {
           setRemoteDraft(null);
         }
@@ -1195,6 +1260,9 @@ export function ScopeViewport(props: ScopeViewportProps) {
   };
 
   const showPinnedBar = Boolean(props.showBigReadouts && capture && !isLcd);
+  const hasTopStrip = Boolean(
+    (showPinnedBar && capture) || props.miniDmmSlot || props.remoteControlSlot,
+  );
 
   const yLimits = isFft ? X_LIMITS : Y_LIMITS;
   const yMinSpan = isFft ? 0.05 : 8 / 200;
@@ -1212,33 +1280,36 @@ export function ScopeViewport(props: ScopeViewportProps) {
 
   return (
     <div className="viewport-col" inert={props.inert}>
-      {showPinnedBar && capture ? (
-        <PinnedMetricsBar
-          capture={capture}
-          scale={scale}
-          plotMode={plotMode}
-          xyData={xyData}
-          fftResult={fftResult}
-          showCh1={showCh1}
-          showCh2={showCh2}
-          useVisibleSlice={useVisibleSlice}
-          theme={props.theme}
-          mathTraces={props.mathTraces}
-          cursors={cursors}
-          pinnedMetrics={props.pinnedMetrics}
-          rightSlot={props.miniDmmSlot}
-          onToggleMetric={props.onTogglePinnedMetric}
-        />
-      ) : (
-        props.miniDmmSlot && (
-          <div className="hud-strip">
-            <div className="hud-cards">{props.miniDmmSlot}</div>
-          </div>
-        )
-      )}
+      {hasTopStrip && (
+        <div className="viewport-top-strip">
+          {showPinnedBar && capture ? (
+            <PinnedMetricsBar
+              capture={capture}
+              scale={scale}
+              plotMode={plotMode}
+              xyData={xyData}
+              fftResult={fftResult}
+              showCh1={showCh1}
+              showCh2={showCh2}
+              useVisibleSlice={useVisibleSlice}
+              theme={props.theme}
+              mathTraces={props.mathTraces}
+              cursors={cursors}
+              pinnedMetrics={props.pinnedMetrics}
+              rightSlot={props.miniDmmSlot}
+              onToggleMetric={props.onTogglePinnedMetric}
+            />
+          ) : (
+            props.miniDmmSlot && (
+              <div className="hud-strip">
+                <div className="hud-cards">{props.miniDmmSlot}</div>
+              </div>
+            )
+          )}
 
-      {props.remoteControlSlot}
-      {props.waveformHistorySlot}
+          {props.remoteControlSlot}
+        </div>
+      )}
 
       {capture && !isLcd && !isXy && !isFft && !isUnitView(view) && (
         <ZoomMinimap
@@ -1256,9 +1327,27 @@ export function ScopeViewport(props: ScopeViewportProps) {
         />
       )}
 
-      <div
-        ref={stageRef}
-        className={`canvas-stage ${dragOver ? "drag-over" : ""}`}
+      <div className="canvas-stage-row">
+        {showRemoteRails && remoteState && (() => {
+          const pal = getScopePalette(props.theme, props.ch1Color, props.ch2Color);
+          return (
+            <RemoteAxisRail
+              side="left"
+              state={remoteState}
+              ch1Color={pal.ch1}
+              ch2Color={pal.ch2}
+              draft={remoteDraft}
+              onDraftChange={setRemoteDraft}
+              onScheduleSend={scheduleRemoteHandleSend}
+              onScheduleDraftClear={scheduleRemoteDraftClear}
+              onCancelDraftClear={cancelRemoteDraftClear}
+              onRunAction={props.onRemoteRunAction}
+            />
+          );
+        })()}
+        <div
+          ref={stageRef}
+          className={`canvas-stage ${dragOver ? "drag-over" : ""}`}
         data-tour="stage"
         onDragOver={(e) => {
           e.preventDefault();
@@ -1550,55 +1639,96 @@ export function ScopeViewport(props: ScopeViewportProps) {
             Drop .zwcap / .bin / .txt / .zwshot / .zwdump / .zwenv / .zwflsh / .fls file
           </div>
         )}
+        </div>
+        {showRemoteRails && remoteState && (() => {
+          const pal = getScopePalette(props.theme, props.ch1Color, props.ch2Color);
+          return (
+            <RemoteAxisRail
+              side="right"
+              state={remoteState}
+              ch1Color={pal.ch1}
+              ch2Color={pal.ch2}
+              draft={remoteDraft}
+              onDraftChange={setRemoteDraft}
+              onScheduleSend={scheduleRemoteHandleSend}
+              onScheduleDraftClear={scheduleRemoteDraftClear}
+              onCancelDraftClear={cancelRemoteDraftClear}
+              onRunAction={props.onRemoteRunAction}
+            />
+          );
+        })()}
       </div>
 
-      <div className="viewport-controls" data-tour="viewport-controls">
+      <div ref={viewportControlsRef} className="viewport-controls" data-tour="viewport-controls">
         {isLcd ? (
           <>
           <div className="viewport-controls-row">
-            <span className="status-mono">
-              LCD {lcdWidth}×{lcdHeight} ({effLcdScale.toFixed(1)}×)
-            </span>
-            <div className="sep" />
-            <button
-              className={lcdZoom === "fit" ? "primary" : ""}
-              onClick={() => {
-                setLcdZoom("fit");
-                setLcdPan({ x: 0, y: 0 });
-              }}
-            >
-              Fit
-            </button>
-            {[1, 2, 3, 4].map((scaleVal) => (
+            <div className="viewport-controls-row-inner" ref={controlsContentRef}>
+              <span className="status-mono">
+                LCD {lcdWidth}×{lcdHeight} ({effLcdScale.toFixed(1)}×)
+              </span>
+              <div className="sep" />
               <button
-                key={scaleVal}
-                className={
-                  lcdZoom !== "fit" && Math.abs(lcdZoom - scaleVal) < 0.05 ? "primary" : ""
-                }
+                className={lcdZoom === "fit" ? "primary" : ""}
                 onClick={() => {
-                  setLcdZoom(scaleVal);
+                  setLcdZoom("fit");
                   setLcdPan({ x: 0, y: 0 });
                 }}
               >
-                {scaleVal}×
+                Fit
               </button>
-            ))}
-            {(lcdPan.x !== 0 || lcdPan.y !== 0) && (
-              <button onClick={() => setLcdPan({ x: 0, y: 0 })}>Center</button>
-            )}
+              {[1, 2, 3, 4].map((scaleVal) => (
+                <button
+                  key={scaleVal}
+                  className={
+                    lcdZoom !== "fit" && Math.abs(lcdZoom - scaleVal) < 0.05 ? "primary" : ""
+                  }
+                  onClick={() => {
+                    setLcdZoom(scaleVal);
+                    setLcdPan({ x: 0, y: 0 });
+                  }}
+                >
+                  {scaleVal}×
+                </button>
+              ))}
+              {(lcdPan.x !== 0 || lcdPan.y !== 0) && (
+                <button onClick={() => setLcdPan({ x: 0, y: 0 })}>Center</button>
+              )}
+            </div>
           </div>
-          <button
-            type="button"
-            title={props.focusShortcut ? `Focus Mode (${props.focusShortcut})` : "Focus Mode"}
-            aria-pressed={props.focusMode}
-            onClick={props.onToggleFocusMode}
-          >
-            Focus
-          </button>
+          {waveformHistory && (
+            historyFitsInline ? (
+              <>
+                <div className="sep" />
+                <WaveformHistoryBar {...waveformHistory} inline />
+              </>
+            ) : (
+              <button
+                type="button"
+                className={waveformHistory.reviewedFrame ? "primary" : ""}
+                aria-expanded={historyExpanded}
+                title={historyExpanded ? "Collapse waveform history bar" : "Expand waveform history bar"}
+                onClick={() => setHistoryExpanded((v) => !v)}
+              >
+                {formatHistoryToggleLabel(waveformHistory.frames, waveformHistory.reviewedFrame)}
+              </button>
+            )
+          )}
+          <div className="viewport-controls-end" ref={controlsEndRef}>
+            <button
+              type="button"
+              title={props.focusShortcut ? `Focus Mode (${props.focusShortcut})` : "Focus Mode"}
+              aria-pressed={props.focusMode}
+              onClick={props.onToggleFocusMode}
+            >
+              Focus
+            </button>
+          </div>
         </>
         ) : (
           <>
             <div className="viewport-controls-row" role="group" aria-label="Quick waveform controls">
+              <div className="viewport-controls-row-inner" ref={controlsContentRef}>
               <div className="ch-toggle-group">
                 <label className="check-label">
                   <input
@@ -1748,12 +1878,32 @@ export function ScopeViewport(props: ScopeViewportProps) {
               {!isUnitView(currentPlotView) && (
                 <button type="button" onClick={() => onActiveViewChangeRef.current(UNIT_VIEW)}>Reset Zoom</button>
               )}
+              </div>
             </div>
             {densityNotes.length > 0 && (
               <span className="status-mono viewport-density-note" role="status" title={densityNotes.join(" · ")}>
                 {densityNotes.join(" · ")}
               </span>
             )}
+            {waveformHistory && (
+              historyFitsInline ? (
+                <>
+                  <div className="sep" />
+                  <WaveformHistoryBar {...waveformHistory} inline />
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className={waveformHistory.reviewedFrame ? "primary" : ""}
+                  aria-expanded={historyExpanded}
+                  title={historyExpanded ? "Collapse waveform history bar" : "Expand waveform history bar"}
+                  onClick={() => setHistoryExpanded((v) => !v)}
+                >
+                  {formatHistoryToggleLabel(waveformHistory.frames, waveformHistory.reviewedFrame)}
+                </button>
+              )
+            )}
+            <div className="viewport-controls-end" ref={controlsEndRef}>
             <ViewportPopover
               label="Display"
               trigger={<>Display <span aria-hidden="true">▾</span></>}
@@ -1999,9 +2149,13 @@ export function ScopeViewport(props: ScopeViewportProps) {
             >
               Focus
             </button>
+            </div>
           </>
         )}
       </div>
+      {waveformHistory && !historyFitsInline && historyExpanded && (
+        <WaveformHistoryBar {...waveformHistory} />
+      )}
     </div>
   );
 }

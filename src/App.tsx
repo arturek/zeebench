@@ -198,7 +198,6 @@ import {
 import { UiTour } from "./ui/UiTour.tsx";
 import { WhatsNewModal } from "./ui/WhatsNewModal.tsx";
 import { featureIds, forDevice, releases, withPreviewFeatures } from "./releases/catalogue.ts";
-import { WaveformHistoryBar } from "./ui/WaveformHistoryBar.tsx";
 
 function downloadBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
@@ -980,7 +979,8 @@ export function App() {
       remoteControlState.systemState === 1 &&
       !remoteControlState.menuOpen,
   );
-  const hasLocalOffset = !remoteControlCanvasActive && activeCaptureId !== null &&
+  const remoteControlLiveActive = Boolean(remoteControlCanvasActive && pollMode === "fpga");
+  const hasLocalOffset = !remoteControlLiveActive && activeCaptureId !== null &&
     localTraceOffsetState.captureId === activeCaptureId;
   const activeLocalCh1ShiftPx = reviewView?.ch1ShiftPx ?? (hasLocalOffset ? localTraceOffsetState.ch1DeltaPx : 0);
   const activeLocalCh2ShiftPx = reviewView?.ch2ShiftPx ?? (hasLocalOffset ? localTraceOffsetState.ch2DeltaPx : 0);
@@ -3917,18 +3917,18 @@ export function App() {
               </>
             )}
             openOscConnected={openOscSession !== null}
-            waveformHistorySlot={
-              waveformHistory.length > 0 && (
-                <WaveformHistoryBar
-                  frames={waveformHistory}
-                  reviewedFrame={reviewedWaveform}
-                  streaming={pollMode === "fpga"}
-                  rebuildingPersistence={historyReplay !== null && historyPersistence?.replay !== historyReplay}
-                  onReview={handleReviewWaveform}
-                  onSave={handleSaveHistoryFrame}
-                  onSaveHistory={handleSaveWaveformHistory}
-                />
-              )
+            waveformHistory={
+              waveformHistory.length > 0
+                ? {
+                    frames: waveformHistory,
+                    reviewedFrame: reviewedWaveform,
+                    streaming: pollMode === "fpga",
+                    rebuildingPersistence: historyReplay !== null && historyPersistence?.replay !== historyReplay,
+                    onReview: handleReviewWaveform,
+                    onSave: handleSaveHistoryFrame,
+                    onSaveHistory: handleSaveWaveformHistory,
+                  }
+                : null
             }
             miniDmmSlot={
               miniDmmVisible ? (
@@ -4007,6 +4007,7 @@ export function App() {
             }
             remoteControlState={remoteControlOpen && !reviewedWaveform ? remoteControlState : null}
             remoteControlEditable={remoteControlCanvasActive}
+            remoteControlLive={remoteControlLiveActive}
             localCh1ShiftPx={activeLocalCh1ShiftPx}
             localCh2ShiftPx={activeLocalCh2ShiftPx}
             onLocalTraceShiftChange={(ch, deltaPx) => {

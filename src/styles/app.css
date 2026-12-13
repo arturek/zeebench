@@ -111,10 +111,11 @@ body,
   height: 100%;
 }
 
-.focus-mode .viewport-col > :not(.canvas-stage) {
+.focus-mode .viewport-col > :not(.canvas-stage-row) {
   display: none;
 }
 
+.focus-mode .canvas-stage-row,
 .focus-mode .canvas-stage {
   min-height: 0;
 }
@@ -389,22 +390,55 @@ button.ghost:hover:not(:disabled) {
   flex-shrink: 0;
   gap: 6px 8px;
   padding: 6px 10px;
-  border-bottom: 1px solid var(--border);
+  border-top: 1px solid var(--border);
   background: var(--surface-alt);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
 .waveform-history-bar input[type="range"] {
-  flex: 1 1 8rem;
-  min-width: 6rem;
-  max-width: 22rem;
+  flex: 0 0 auto;
+  width: clamp(8rem, 22vw, 18rem);
   margin: 0;
+}
+
+.waveform-history-bar-inline {
+  flex-wrap: nowrap;
+  padding: 0;
+  border-top: none;
+  background: transparent;
+  gap: 5px;
+}
+
+.waveform-history-bar-inline input[type="range"] {
+  flex: 0 0 96px;
+  width: 96px;
+  min-width: 96px;
+  max-width: 96px;
+}
+
+.waveform-history-bar-inline > button {
+  padding: 3px 6px;
+}
+
+.waveform-history-bar-inline > button.waveform-history-step-btn {
+  min-width: 24px;
+  padding: 3px 4px;
+  text-align: center;
+}
+
+.canvas-stage-row {
+  display: flex;
+  flex: 1;
+  min-height: 260px;
+  align-items: stretch;
+  position: relative;
 }
 
 .canvas-stage {
   position: relative;
   flex: 1;
+  min-width: 0;
   min-height: 260px;
   background: var(--stage-bg);
   display: flex;
@@ -412,6 +446,124 @@ button.ghost:hover:not(:disabled) {
   justify-content: center;
   overflow: hidden;
   user-select: none;
+}
+
+.remote-axis-rail {
+  width: 26px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: var(--panel-bg);
+  padding: 4px 0 8px;
+  user-select: none;
+  position: relative;
+  z-index: 4;
+}
+
+.remote-axis-rail-left {
+  border-right: 1px solid var(--border);
+}
+
+.remote-axis-rail-right {
+  border-left: 1px solid var(--border);
+}
+
+.remote-axis-rail-head {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--text-muted);
+  line-height: 1;
+  margin-bottom: 6px;
+}
+
+.remote-axis-rail-track {
+  position: relative;
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+}
+
+.remote-axis-rail-track::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  transform: translateX(-50%);
+  background: var(--border);
+}
+
+.remote-axis-tick {
+  position: absolute;
+  left: 50%;
+  width: 7px;
+  height: 1px;
+  transform: translate(-50%, -0.5px);
+  background: var(--border);
+  pointer-events: none;
+}
+
+.remote-axis-tick-zero {
+  width: 12px;
+  background: var(--text-muted);
+}
+
+.remote-axis-handle {
+  position: absolute;
+  left: 50%;
+  width: 18px;
+  height: 16px;
+  padding: 0;
+  min-width: 0;
+  border-radius: 3px;
+  border: 1.5px dashed currentColor;
+  background: var(--panel-bg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: ns-resize;
+  touch-action: none;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+}
+
+.remote-axis-handle.active,
+.remote-axis-handle:hover,
+.remote-axis-handle:focus-visible {
+  border-style: solid;
+  background: var(--stage-bg);
+  outline: none;
+}
+
+.remote-axis-tooltip {
+  position: absolute;
+  transform: translateY(-50%);
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid currentColor;
+  background: var(--panel-bg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.32);
+  z-index: 10;
+}
+
+.remote-axis-tooltip-left {
+  left: calc(100% + 6px);
+}
+
+.remote-axis-tooltip-right {
+  right: calc(100% + 6px);
 }
 
 .canvas-stage.drag-over {
@@ -471,13 +623,31 @@ button.ghost:hover:not(:disabled) {
   scrollbar-width: thin;
 }
 
+.viewport-controls-row-inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+}
+
+.viewport-controls-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .viewport-controls-row > *,
-.viewport-controls > button {
+.viewport-controls-row-inner > *,
+.viewport-controls > button,
+.viewport-controls-end > button {
   flex-shrink: 0;
 }
 
 .viewport-controls > button,
+.viewport-controls-end > button,
 .viewport-controls-row > button:not(.color-swatch-btn),
+.viewport-controls-row-inner > button:not(.color-swatch-btn),
 .plot-mode-group > button {
   padding: 3px 8px;
 }
@@ -488,7 +658,8 @@ button.ghost:hover:not(:disabled) {
   background: var(--btn-hover);
 }
 
-.viewport-controls-row .math-dot {
+.viewport-controls-row .math-dot,
+.viewport-controls-row-inner .math-dot {
   max-width: 7ch;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -517,6 +688,7 @@ button.ghost:hover:not(:disabled) {
 }
 
 .viewport-controls-row > button.vert-scale-toggle,
+.viewport-controls-row-inner > button.vert-scale-toggle,
 .vert-scale-toggle {
   display: inline-flex;
   align-items: center;
@@ -1130,6 +1302,25 @@ button.ghost:hover:not(:disabled) {
 
 .meas-row.pinned .pin-star {
   color: var(--ch1);
+}
+
+/* Shared top strip for Big Readouts + Remote Control */
+.viewport-top-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  flex-shrink: 0;
+  gap: 1px;
+  background: var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.viewport-top-strip > .hud-strip,
+.viewport-top-strip > .scope-ctrl-bar {
+  flex: 1 0 auto;
+  max-width: 100%;
+  border-bottom: none;
+  justify-content: center;
 }
 
 /* Big measurement readout HUD strip */
@@ -3668,7 +3859,7 @@ button.diag-toggle-unread:hover:not(:disabled) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 8px;
+  gap: 4px 6px;
 }
 
 .scope-ctrl-channels,
@@ -3681,7 +3872,7 @@ button.diag-toggle-unread:hover:not(:disabled) {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
 }
 
 .scope-ctrl-right {
@@ -3706,12 +3897,12 @@ button.diag-toggle-unread:hover:not(:disabled) {
 }
 
 .scope-ctrl-bar button {
-  padding: 2px 7px;
+  padding: 2px 6px;
   font-size: 11.5px;
 }
 
 .scope-ctrl-bar select {
-  padding: 2px 6px;
+  padding: 2px 4px;
   font-size: 11.5px;
 }
 
@@ -3750,7 +3941,7 @@ button.diag-toggle-unread:hover:not(:disabled) {
 }
 
 .scope-ctrl-slider-wrap input[type="range"] {
-  width: 110px;
+  width: 72px;
   accent-color: var(--accent);
 }
 
@@ -3759,7 +3950,7 @@ button.diag-toggle-unread:hover:not(:disabled) {
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   color: var(--text);
-  min-width: 52px;
+  min-width: 44px;
 }
 
 .scope-ctrl-input {
