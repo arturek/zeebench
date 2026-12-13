@@ -357,9 +357,13 @@ button.ghost:hover:not(:disabled) {
 
 @media (max-width: 960px) {
   .workspace {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(max-content, 1fr) max-content;
     overflow-y: auto;
+  }
+
+  .workspace > .inspector {
+    overflow-y: visible;
   }
 }
 

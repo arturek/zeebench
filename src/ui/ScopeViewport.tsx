@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
+import { DensityRenderer } from "../plot/density-renderer.ts";
 import {
   FFT_WINDOWS,
   type FftConfig,
@@ -23,6 +24,12 @@ import type { TransportMode } from "../transport/platform.ts";
 import { captureZeroOffsetPx, getSampleCount, type CaptureItem, type ResolvedScale } from "../model/capture.ts";
 import type { MetricKey } from "../model/metrics.ts";
 import {
+  hasOnlyWaveformEnvelopes,
+  waveformRenderOptions,
+  waveformViewChoices,
+  type WaveformView,
+} from "../model/waveform-view.ts";
+import {
   UNIT_VIEW,
   X_LIMITS,
   Y_LIMITS,
@@ -40,9 +47,17 @@ import {
   type PersistenceRenderData,
 } from "../plot/persistence.ts";
 import {
+  DENSITY_X_RESOLUTIONS,
+  normalizeDensityCenter,
+  normalizeDensityXResolution,
+  type DensityCenter,
+  type DensityXResolution,
+} from "../plot/sample-density.ts";
+import {
   CANVAS_FONT_SCALE_OPTIONS,
   computePlotRect,
   gridPxToUnitY,
+  isChannelDensityEligible,
   normalizeCanvasFontScale,
   renderFftCanvas,
   renderScopeCanvas,
@@ -54,7 +69,6 @@ import {
   type PlotRect,
   type RemoteCanvasOverlay,
   type RemoteHandleKind,
-  type ViewMode,
 } from "../plot/scope-canvas.ts";
 import {
   SCOPE_ACT_CENTER_CH1,
@@ -78,7 +92,10 @@ export interface ScopeViewportProps {
   view: PlotView;
   xyView: PlotView;
   fftView: PlotView;
-  viewMode: ViewMode;
+  waveformView: WaveformView;
+  densityCenter: DensityCenter;
+  densityAreas: boolean;
+  densityXResolution: DensityXResolution;
   envelopeStyle: EnvelopeStyle;
   persistenceMode: PersistenceMode;
   persistence: PersistenceRenderData | null;
@@ -144,7 +161,10 @@ export interface ScopeViewportProps {
   onMathChannelColorChange: (id: string, color: string | null) => void;
   onToggleDeviceX: (val: boolean) => void;
   onToggleDeviceY: (val: boolean) => void;
-  onViewModeChange: (mode: ViewMode) => void;
+  onWaveformViewChange: (mode: WaveformView) => void;
+  onDensityCenterChange: (center: DensityCenter) => void;
+  onDensityAreasChange: (enabled: boolean) => void;
+  onDensityXResolutionChange: (resolution: DensityXResolution) => void;
   onEnvelopeStyleChange: (style: EnvelopeStyle) => void;
   onPersistenceModeChange: (mode: PersistenceMode) => void;
   onClearPersistence: () => void;
@@ -187,7 +207,10 @@ export function ScopeViewport(props: ScopeViewportProps) {
     view,
     xyView,
     fftView,
-    viewMode,
+    waveformView,
+    densityCenter,
+    densityAreas,
+    densityXResolution,
     envelopeStyle,
     persistenceMode,
     persistence,
@@ -209,6 +232,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
 
   const isXy = plotMode === "xy";
   const isFft = plotMode === "fft";
+  const { viewMode, ytDensity } = waveformRenderOptions(waveformView);
   const currentPlotView = isXy ? xyView : isFft ? fftView : view;
 
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -359,7 +383,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
   const lcdHeight = capture?.lcd?.height ?? 240;
   const fitLcdScale = Math.max(
     1,
-    Math.min((size.width - 20) / lcdWidth, (size.height - 20) / lcdHeight),
+    Math.min((Math.max(200, size.width) - 20) / lcdWidth, (size.height - 20) / lcdHeight),
   );
   const fitLcdScaleRef = useRef(fitLcdScale);
   fitLcdScaleRef.current = fitLcdScale;
@@ -376,6 +400,24 @@ export function ScopeViewport(props: ScopeViewportProps) {
     capture?.visibleRange &&
       (capture.visibleRange.start > 0 || capture.visibleRange.end < totalPts),
   );
+  const envelopeOnly = plotMode === "yt" && hasOnlyWaveformEnvelopes(capture);
+  const showEnvelopeStyle = plotMode === "yt" &&
+    (capture?.ch1?.kind === "envelope" || capture?.ch2?.kind === "envelope");
+  const densityNotes: string[] = [];
+  if (ytDensity && envelopeOnly) {
+    densityNotes.push("Density requires raw samples");
+  } else if (ytDensity && capture) {
+    const activePersistence = persistence?.plotMode === "yt" && persistence.frameCount >= 2 ? persistence : null;
+    const plotWidth = computePlotRect(size.width, size.height, showScales, fontScale).width;
+    for (const [channelKey, visible, label] of [["ch1", showCh1, "CH1"], ["ch2", showCh2, "CH2"]] as const) {
+      const channel = capture[channelKey];
+      if (!visible || channel?.kind !== "raw" || channel.samples.length === 0) continue;
+      if (activePersistence?.[channelKey]) densityNotes.push(`${label}: Persistence covers Density`);
+      else if (!isChannelDensityEligible(capture, channel, useVisibleSlice, view.x, plotWidth, densityXResolution)) {
+        densityNotes.push(`${label}: Line at this zoom`);
+      }
+    }
+  }
 
   // Track stage size & DPR for crisp 1:1 HiDPI rendering (rAF-coalesced to avoid ResizeObserver thrash)
   useEffect(() => {
@@ -385,7 +427,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
     const syncSize = (): void => {
       rafId = null;
       const r = el.getBoundingClientRect();
-      const w = Math.max(200, Math.round(r.width));
+      const w = r.width > 10 ? Math.round(r.width) : 200;
       const h = Math.max(180, Math.round(r.height));
       const dpr = Math.min(window.devicePixelRatio || 1, 3);
       setSize((prev) =>
@@ -548,6 +590,19 @@ export function ScopeViewport(props: ScopeViewportProps) {
     return () => stage.removeEventListener("wheel", handleLcdWheel);
   }, [isLcd]);
 
+  const densityRenderer = useRef<DensityRenderer | undefined>(undefined);
+  const redrawDensity = useRef<(() => void) | null>(null);
+  const useDensityWorker = ytDensity && !isLcd && !isXy && !isFft && !!capture;
+  useEffect(() => {
+    if (!useDensityWorker) return;
+    const renderer = new DensityRenderer(() => redrawDensity.current?.());
+    densityRenderer.current = renderer;
+    return () => {
+      renderer.dispose();
+      densityRenderer.current = undefined;
+    };
+  }, [useDensityWorker]);
+
   // Render waveform canvas
   useEffect(() => {
     if (isLcd) return;
@@ -601,11 +656,15 @@ export function ScopeViewport(props: ScopeViewportProps) {
         fontScale,
       });
     } else {
-      plotRectRef.current = renderScopeCanvas(ctx, cssW, cssH, {
+      const options = {
         capture,
         scale,
         view,
         viewMode,
+        ytDensity,
+        densityCenter,
+        densityAreas,
+        densityXResolution,
         envelopeStyle,
         showCh1,
         showCh2,
@@ -624,7 +683,13 @@ export function ScopeViewport(props: ScopeViewportProps) {
         persistence,
         fontScale,
         suppressEmptyHint: !capture || getSampleCount(capture) === 0,
-      });
+      };
+      const draw = () => {
+        plotRectRef.current = renderScopeCanvas(ctx, cssW, cssH, options, densityRenderer.current);
+      };
+      redrawDensity.current = draw;
+      draw();
+      return () => { redrawDensity.current = null; };
     }
   }, [
     isLcd,
@@ -641,6 +706,10 @@ export function ScopeViewport(props: ScopeViewportProps) {
     xyView,
     fftView,
     viewMode,
+    ytDensity,
+    densityCenter,
+    densityAreas,
+    densityXResolution,
     envelopeStyle,
     persistence,
     persistenceRevision,
@@ -1537,12 +1606,69 @@ export function ScopeViewport(props: ScopeViewportProps) {
                 {fftConfig.freqScale === "log" ? "Log Hz" : "Lin Hz"}
               </button>
             </>
-          ) : !isXy && capture?.ch1?.kind === "envelope" ? (
+          ) : !envelopeOnly && (
+            <>
+              <select
+                aria-label="Waveform view mode"
+                data-tour={plotMode === "yt" && !isLcd ? "density-view" : undefined}
+                value={waveformView}
+                disabled={isLcd}
+                title={ytDensity ? "Density counts raw samples from one sweep and highlights the lowest and highest samples in each column" : undefined}
+                onChange={(e) => props.onWaveformViewChange(e.target.value as WaveformView)}
+              >
+                {waveformViewChoices(plotMode).map(({ value, label }) => (
+                  <option key={value} value={value}>View: {label}</option>
+                ))}
+              </select>
+              {ytDensity && (
+                <button
+                  type="button"
+                  className={densityAreas ? "primary" : ""}
+                  aria-pressed={densityAreas}
+                  title="Fill between nearby samples within each column’s measured range. Turn off to show dots."
+                  onClick={() => props.onDensityAreasChange(!densityAreas)}
+                >
+                  Areas
+                </button>
+              )}
+              {ytDensity && (
+                <select
+                  aria-label="Density centre"
+                  value={densityCenter}
+                  title="Centre line for each column. Average is the arithmetic mean and can lie between occupied levels."
+                  onChange={(e) => props.onDensityCenterChange(normalizeDensityCenter(e.target.value))}
+                >
+                  <option value="median">Centre: Median</option>
+                  <option value="average">Centre: Average</option>
+                  <option value="mode">Centre: Mode</option>
+                  <option value="off">Centre: Off</option>
+                </select>
+              )}
+              {ytDensity && (
+                <select
+                  aria-label="Density X resolution"
+                  value={densityXResolution}
+                  title="Density columns per horizontal division. Auto uses one column per logical pixel."
+                  onChange={(e) => {
+                    const value = e.currentTarget.value;
+                    props.onDensityXResolutionChange(normalizeDensityXResolution(value === "auto" ? value : Number(value)));
+                  }}
+                >
+                  {DENSITY_X_RESOLUTIONS.map((resolution) => (
+                    <option key={resolution} value={resolution}>
+                      X res: {resolution === "auto" ? "Auto" : `${resolution}/div`}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </>
+          )}
+          {showEnvelopeStyle && (
             <select
               aria-label="Gallery envelope display style"
               value={envelopeStyle}
               disabled={isLcd}
-              title="How 2048-byte Gallery min/max envelopes are drawn"
+              title="How min/max envelopes are drawn"
               onChange={(e) => props.onEnvelopeStyleChange(e.target.value as EnvelopeStyle)}
             >
               <option value="band">Envelope: Shaded Band</option>
@@ -1550,19 +1676,9 @@ export function ScopeViewport(props: ScopeViewportProps) {
               <option value="mid">Envelope: Midpoint Line</option>
               <option value="bars">Envelope: Peak Bars</option>
             </select>
-          ) : (
-            <select
-              aria-label="Waveform view mode"
-              value={viewMode}
-              disabled={isLcd}
-              onChange={(e) => props.onViewModeChange(e.target.value as ViewMode)}
-            >
-              <option value="line">View: Line</option>
-              <option value="phosphor">View: Phosphor</option>
-              <option value="sinc">View: Sinc</option>
-              <option value="dot">View: Dot</option>
-              <option value="smooth">View: Smooth</option>
-            </select>
+          )}
+          {densityNotes.length > 0 && (
+            <span className="status-mono" role="status">{densityNotes.join(" · ")}</span>
           )}
 
           {!isFft && (

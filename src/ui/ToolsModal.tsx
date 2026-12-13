@@ -111,7 +111,7 @@ const DEMO_TRACES = [
     load: "onLoadPhosphorDemo",
     label: "Digital Phosphor",
     whatItDoes: "Phosphor draws frequently hit pixels brighter. The 60,000-sample AM signal has a bright core, a halo of Gaussian noise, and three rare glitches.",
-    tryIt: "Load the trace and switch between Line and Phosphor. Look for the faint glitches in Phosphor and see how the dense signal stands out from the noise.",
+    tryIt: "Switch between Phosphor and Density. Density counts only recorded samples. Look for three isolated glitches above CH1, then turn the centre line off to inspect the noise.",
   },
   {
     load: "onLoadSincDemo",

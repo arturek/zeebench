@@ -66,6 +66,13 @@ import {
   normalizeShortcutsConfig,
   type ShortcutActionId,
 } from "./model/shortcuts.ts";
+import {
+  hasOnlyWaveformEnvelopes,
+  nextWaveformView,
+  resolveWaveformView,
+  waveformRenderOptions,
+  waveformViewSettings,
+} from "./model/waveform-view.ts";
 import { detectAndParse } from "./parsers/detect.ts";
 import {
   FS9922_BAUD_RATE,
@@ -114,7 +121,7 @@ import {
   type PersistenceMode,
   type PersistenceRenderData,
 } from "./plot/persistence.ts";
-import { renderCapturePngBlob, type CursorState, type ViewMode } from "./plot/scope-canvas.ts";
+import { renderCapturePngBlob, type CursorState } from "./plot/scope-canvas.ts";
 import { toHex } from "./protocol/bytes.ts";
 import { SCOPE_ACT_AUTO } from "./protocol/frame.ts";
 import { playCaptureBeep } from "./storage/audio.ts";
@@ -789,6 +796,10 @@ export function App() {
   const calibratedPreview = Boolean(activeCapture?.timing && activeCapture.kind === "live-envelope");
   const canUseFft = !calibratedPreview;
   const canUseXy = !activeCapture?.timing || (!calibratedPreview && Boolean(activeCapture.ch1 && activeCapture.ch2));
+  const waveformView = resolveWaveformView(settings, plotMode);
+  const densityCenter = settings.densityCenter ?? DEFAULT_SETTINGS.densityCenter;
+  const densityAreas = settings.densityAreas ?? DEFAULT_SETTINGS.densityAreas;
+  const densityXResolution = settings.densityXResolution ?? DEFAULT_SETTINGS.densityXResolution;
   useEffect(() => {
     if ((plotMode === "fft" && !canUseFft) || (plotMode === "xy" && !canUseXy)) setPlotMode("yt");
   }, [canUseFft, canUseXy, plotMode]);
@@ -2628,7 +2639,10 @@ export function App() {
           : plotMode === "fft"
             ? activeFftView
             : activeView,
-      viewMode: settings.viewMode,
+      ...waveformRenderOptions(waveformView),
+      densityCenter,
+      densityAreas,
+      densityXResolution,
       envelopeStyle: settings.envelopeStyle ?? "band",
       fontScale: settings.canvasFontScale ?? 1,
       showCh1,
@@ -2978,7 +2992,10 @@ export function App() {
     const slotScale = resolveCaptureScale(slot.capture, settings.manualScale);
     return renderCapturePngBlob(slot.capture, {
       scale: slotScale,
-      viewMode: settings.viewMode,
+      ...waveformRenderOptions(resolveWaveformView(settings, "yt")),
+      densityCenter,
+      densityAreas,
+      densityXResolution,
       envelopeStyle: settings.envelopeStyle ?? "band",
       showCh1: true,
       showCh2: Boolean(slot.capture.ch2),
@@ -3193,7 +3210,7 @@ export function App() {
     const item = createPhosphorDemoCapture();
     addCapture(item, false);
     setPlotMode("yt");
-    setSettings((s) => ({ ...s, viewMode: "phosphor" }));
+    setSettings((s) => ({ ...s, ...waveformViewSettings(s, "phosphor", "yt") }));
     setToolsTab(null);
     setStatusText("Loaded 60k Phosphor demo (try toggling Line vs Phosphor)");
     appendLog("Loaded 60k noisy AM + glitch Phosphor demo trace.", "ok");
@@ -3203,7 +3220,7 @@ export function App() {
     const item = createSincDemoCapture();
     addCapture(item, false);
     setPlotMode("yt");
-    setSettings((s) => ({ ...s, viewMode: "sinc" }));
+    setSettings((s) => ({ ...s, ...waveformViewSettings(s, "sinc", "yt") }));
     setToolsTab(null);
     setStatusText("Loaded 48-pt Sinc demo (try toggling Line vs Sinc)");
     appendLog("Loaded 48-sample 50 ns/div Sinc demo trace.", "ok");
@@ -3214,7 +3231,7 @@ export function App() {
     addCapture(item, false);
     setPlotMode("xy");
     setXySwapAxes(false);
-    setSettings((s) => ({ ...s, viewMode: "phosphor" }));
+    setSettings((s) => ({ ...s, ...waveformViewSettings(s, "phosphor", "xy") }));
     setToolsTab(null);
     setStatusText("Loaded XY Lissajous demo (1 kHz · 60° phase shift)");
     appendLog("Loaded 12k 60° phase-shift XY Lissajous demo trace.", "ok");
@@ -3226,7 +3243,7 @@ export function App() {
     setPlotMode("yt");
     setSettings((s) => ({
       ...s,
-      viewMode: "line",
+      ...waveformViewSettings(s, "line", "yt"),
       protocol: {
         ...normalizeProtocolConfig(s.protocol),
         enabled: true,
@@ -3247,7 +3264,7 @@ export function App() {
     setPlotMode("yt");
     setSettings((s) => ({
       ...s,
-      viewMode: "line",
+      ...waveformViewSettings(s, "line", "yt"),
       protocol: {
         ...normalizeProtocolConfig(s.protocol),
         enabled: true,
@@ -3290,7 +3307,7 @@ export function App() {
     if (item.ch2) setShowCh2(true);
     setSettings((s) => ({
       ...s,
-      viewMode: "line",
+      ...waveformViewSettings(s, "line", "yt"),
       protocol: {
         ...normalizeProtocolConfig(s.protocol), enabled: true, channel: "ch1", autoThreshold: true, ...config,
       },
@@ -3370,8 +3387,6 @@ export function App() {
   const handleTransportModeChange = (transportMode: TransportMode): void => {
     setSettings((s) => ({ ...s, transportMode }));
   };
-
-  const VIEW_MODE_CYCLE: readonly ViewMode[] = ["line", "phosphor", "sinc", "dot", "smooth"];
 
   const zoomActivePlot = (scale: number): void => {
     if (plotMode === "xy") {
@@ -3507,12 +3522,11 @@ export function App() {
         if (!dmmViewOpen && canUseXy) setPlotMode((m) => (m === "xy" ? "yt" : "xy"));
         return;
       case "cycleViewMode":
-        if (dmmViewOpen) return;
-        setSettings((s) => {
-          const idx = VIEW_MODE_CYCLE.indexOf(s.viewMode);
-          const next = VIEW_MODE_CYCLE[(idx + 1) % VIEW_MODE_CYCLE.length] ?? "line";
-          return { ...s, viewMode: next };
-        });
+        if (
+          dmmViewOpen || plotMode === "fft" || activeCapture?.kind === "lcd-screenshot" ||
+          (plotMode === "yt" && hasOnlyWaveformEnvelopes(activeCapture))
+        ) return;
+        setSettings((s) => ({ ...s, ...waveformViewSettings(s, nextWaveformView(s, plotMode), plotMode) }));
         return;
       case "toggleCh1":
         if (!dmmViewOpen) setShowCh1((v) => !v);
@@ -3875,7 +3889,10 @@ export function App() {
             view={activeView}
             xyView={activeXyView}
             fftView={activeFftView}
-            viewMode={settings.viewMode}
+            waveformView={waveformView}
+            densityCenter={densityCenter}
+            densityAreas={densityAreas}
+            densityXResolution={densityXResolution}
             envelopeStyle={settings.envelopeStyle ?? "band"}
             persistenceMode={persistenceMode}
             persistence={activePersistence}
@@ -3946,7 +3963,10 @@ export function App() {
             }}
             onToggleDeviceX={setShowDeviceX}
             onToggleDeviceY={setShowDeviceY}
-            onViewModeChange={(viewMode) => setSettings((s) => ({ ...s, viewMode }))}
+            onWaveformViewChange={(selection) => setSettings((s) => ({ ...s, ...waveformViewSettings(s, selection, plotMode) }))}
+            onDensityCenterChange={(densityCenter) => setSettings((s) => ({ ...s, densityCenter }))}
+            onDensityAreasChange={(densityAreas) => setSettings((s) => ({ ...s, densityAreas }))}
+            onDensityXResolutionChange={(densityXResolution) => setSettings((s) => ({ ...s, densityXResolution }))}
             onEnvelopeStyleChange={(envelopeStyle) => setSettings((s) => ({ ...s, envelopeStyle }))}
             onPersistenceModeChange={handlePersistenceModeChange}
             onClearPersistence={() => {

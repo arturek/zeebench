@@ -1,0 +1,67 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_SETTINGS, loadSettings, saveSettings } from "./db.ts";
+
+describe("waveform Density settings", () => {
+  const key = "zeebench:settings:v1";
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  function fakeLocalStorage(raw: unknown) {
+    const entries = new Map([[key, JSON.stringify(raw)]]);
+    vi.stubGlobal("localStorage", {
+      getItem: (entry: string) => entries.get(entry) ?? null,
+      setItem: (entry: string, value: string) => entries.set(entry, value),
+    });
+    return entries;
+  }
+
+  it("uses defaults for old profiles and preserves their shared waveform view", () => {
+    fakeLocalStorage({ viewMode: "phosphor" });
+    expect(loadSettings()).toMatchObject({
+      viewMode: "phosphor",
+      ytDensity: false,
+      densityAreas: true,
+      densityCenter: "median",
+      densityXResolution: 64,
+    });
+  });
+
+  it.each([[null], ["true"], [1], [{}], [[]]])("repairs invalid Density settings (%j)", (malformed) => {
+    fakeLocalStorage({
+      ytDensity: malformed,
+      densityAreas: malformed,
+      densityCenter: malformed,
+      densityXResolution: malformed,
+    });
+    expect(loadSettings()).toMatchObject({
+      ytDensity: false,
+      densityAreas: true,
+      densityCenter: "median",
+      densityXResolution: 64,
+    });
+  });
+
+  it("starts with Areas in Density and remembers an explicit switch back to dots", () => {
+    const entries = fakeLocalStorage({});
+    expect(DEFAULT_SETTINGS.densityAreas).toBe(true);
+    saveSettings({ ...DEFAULT_SETTINGS, ytDensity: true, densityAreas: false, densityCenter: "average" });
+    expect([...entries.keys()]).toEqual([key]);
+    expect(loadSettings()).toMatchObject({ ytDensity: true, densityAreas: false, densityCenter: "average" });
+  });
+
+  it.each(["auto", 256, 128, 64, 32, 16, 8] as const)("persists Density X resolution %s", (densityXResolution) => {
+    fakeLocalStorage({});
+    saveSettings({ ...DEFAULT_SETTINGS, densityXResolution });
+    expect(loadSettings().densityXResolution).toBe(densityXResolution);
+  });
+
+  it("repairs a saved numeric string without changing the other Density preferences", () => {
+    fakeLocalStorage({ densityXResolution: "32", ytDensity: true, densityAreas: false, densityCenter: "mode" });
+    expect(loadSettings()).toMatchObject({
+      ytDensity: true,
+      densityAreas: false,
+      densityCenter: "mode",
+      densityXResolution: 64,
+    });
+  });
+});

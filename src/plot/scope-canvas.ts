@@ -67,6 +67,7 @@ import {
   smoothFloatSamples,
   smoothSamples,
   unitYToVolts,
+  type AxisView,
   type PlotView,
 } from "./decimate.ts";
 import {
@@ -84,6 +85,9 @@ import {
   type PersistencePlane,
   type PersistenceRenderData,
 } from "./persistence.ts";
+import { densityBinCount, isSampleDensityEligible, type DensityCenter, type DensityXResolution } from "./sample-density.ts";
+import { drawSampleDensity, type DensityRenderOptions } from "./density-canvas.ts";
+import { drawDensityImage, type DensityRenderer, type DensityTrace } from "./density-renderer.ts";
 
 export type ViewMode = "line" | "dot" | "smooth" | "sinc" | "phosphor";
 export type EnvelopeStyle = "band" | "outline" | "mid" | "bars";
@@ -169,6 +173,10 @@ export interface ScopeRenderOptions {
   scale: ResolvedScale;
   view: PlotView;
   viewMode: ViewMode;
+  ytDensity?: boolean;
+  densityCenter?: DensityCenter;
+  densityAreas?: boolean;
+  densityXResolution?: DensityXResolution;
   envelopeStyle?: EnvelopeStyle;
   showCh1: boolean;
   showCh2: boolean;
@@ -448,17 +456,33 @@ export function computeFftPlotRect(
   };
 }
 
+function getVisibleSamples(samples: Uint8Array, capture: CaptureItem, useVisibleSlice: boolean): Uint8Array {
+  const range = useVisibleSlice ? capture.visibleRange : null;
+  return range ? samples.subarray(range.start, range.end) : samples;
+}
+
+export function isChannelDensityEligible(
+  capture: CaptureItem,
+  channel: WaveformChannel | null,
+  useVisibleSlice: boolean,
+  xView: AxisView,
+  plotWidth: number,
+  resolution?: DensityXResolution,
+): boolean {
+  if (channel?.kind !== "raw") return false;
+  const samples = getVisibleSamples(channel.samples, capture, useVisibleSlice);
+  return isSampleDensityEligible(samples.length, xView, densityBinCount(plotWidth, resolution));
+}
+
 function getSlice(
   ch: WaveformChannel,
   capture: CaptureItem,
   useVisibleSlice: boolean,
 ): WaveformChannel {
-  ch = toScreenChannel(ch);
-  if (ch.kind === "envelope" || !useVisibleSlice || !capture.visibleRange) {
-    return ch;
-  }
-  const { start, end } = capture.visibleRange;
-  return { kind: "raw", samples: ch.samples.subarray(start, end) };
+  const screen = toScreenChannel(ch);
+  if (screen.kind === "envelope") return screen;
+  const samples = getVisibleSamples(screen.samples, capture, useVisibleSlice);
+  return samples === screen.samples ? screen : { kind: "raw", samples };
 }
 
 let sharedPhosphorCanvas: HTMLCanvasElement | null = null;
@@ -1063,6 +1087,7 @@ export function renderScopeCanvas(
   width: number,
   height: number,
   opts: ScopeRenderOptions,
+  densityRenderer?: DensityRenderer,
 ): PlotRect {
   const { capture, scale, view, viewMode, showCh1, showCh2, showScales } = opts;
   const envelopeStyle = opts.envelopeStyle ?? "band";
@@ -1071,6 +1096,11 @@ export function renderScopeCanvas(
   const mathTraces = opts.mathTraces ?? [];
   const pal = getScopePalette(theme, opts.ch1Color, opts.ch2Color, opts.mathColor);
   const rect = computePlotRect(width, height, showScales, fs);
+  const density: DensityRenderOptions | undefined = opts.ytDensity ? {
+    bins: densityBinCount(rect.width, opts.densityXResolution),
+    center: opts.densityCenter ?? "median",
+    areas: opts.densityAreas ?? true,
+  } : undefined;
 
   // Outer background
   ctx.fillStyle = pal.outerBg;
@@ -1163,57 +1193,47 @@ export function renderScopeCanvas(
       : null;
 
   if (capture) {
-    if (showCh2 && capture.ch2) {
-      if (ytPersist?.ch2) {
-        drawPersistenceYtPlane(
-          ctx,
-          rect,
-          ytPersist.ch2,
-          ch2View,
-          pal.ch2Rgb,
-          ytPersist.mode,
-          theme,
-        );
-      } else {
-        drawTrace(
-          ctx,
-          rect,
-          getSlice(capture.ch2, capture, opts.useVisibleSlice),
-          ch2View,
-          viewMode,
-          envelopeStyle,
-          pal.ch2,
-          pal.ch2Rgb,
-        );
+    // Request both channels together, then draw their layers in trace order.
+    const traces: DensityTrace[] = [];
+    const channels = [
+      { channel: 2, source: showCh2 && capture.ch2, plane: ytPersist?.ch2, view: ch2View, color: pal.ch2, rgb: pal.ch2Rgb },
+      { channel: 1, source: showCh1 && capture.ch1, plane: ytPersist?.ch1, view: ch1View, color: pal.ch1, rgb: pal.ch1Rgb },
+    ] as const;
+    const layers = channels.map(({ channel, source, plane, view, color, rgb }) => {
+      const slice = source && !plane ? getSlice(source, capture, opts.useVisibleSlice) : null;
+      const eligible = density && slice?.kind === "raw" && isSampleDensityEligible(slice.samples.length, view.x, density.bins);
+      if (eligible) traces.push({ channel, samples: slice.samples, view, rgb });
+      return { channel, slice, plane: source && plane, view, color, rgb, eligible };
+    });
+    const images = density && densityRenderer?.request({
+      ...density, ...rect, dpr: ctx.getTransform().a, theme, traces,
+    });
+    for (const { channel, slice, plane, view, color, rgb, eligible } of layers) {
+      if (plane && ytPersist) {
+        drawPersistenceYtPlane(ctx, rect, plane, view, rgb, ytPersist.mode, theme);
+        continue;
       }
-    }
-    if (showCh1 && capture.ch1) {
-      if (ytPersist?.ch1) {
-        drawPersistenceYtPlane(
-          ctx,
-          rect,
-          ytPersist.ch1,
-          ch1View,
-          pal.ch1Rgb,
-          ytPersist.mode,
-          theme,
-        );
-      } else {
-        drawTrace(
-          ctx,
-          rect,
-          getSlice(capture.ch1, capture, opts.useVisibleSlice),
-          ch1View,
-          viewMode,
-          envelopeStyle,
-          pal.ch1,
-          pal.ch1Rgb,
-        );
+      if (!slice) continue;
+      if (eligible && images !== undefined) {
+        const image = images?.[channel];
+        const preview = () => {
+          // Only the uncovered part of this channel needs a dim Line preview.
+          ctx.save();
+          ctx.globalAlpha *= density?.areas ? 0.55 : 0.22;
+          drawTrace(ctx, rect, slice, view, "line", envelopeStyle, color, rgb);
+          ctx.restore();
+        };
+        if (image) drawDensityImage(ctx, rect, image, preview);
+        else preview();
+        continue;
       }
+      if (eligible && density && slice.kind === "raw" &&
+          drawSampleDensity(ctx, channel, rect, slice.samples, view, rgb, density, theme)) continue;
+      drawTrace(ctx, rect, slice, view, density ? "line" : viewMode, envelopeStyle, color, rgb);
     }
     for (const mt of mathTraces) {
       const mc = resolveMathTraceColor(mt.color, mt.slotIndex, theme);
-      drawMathTrace(ctx, rect, mt, view, viewMode, mc.hex, mc.rgb);
+      drawMathTrace(ctx, rect, mt, view, density ? "line" : viewMode, mc.hex, mc.rgb);
     }
   }
 

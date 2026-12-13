@@ -42,6 +42,13 @@ import {
   type PersistenceMode,
 } from "../plot/persistence.ts";
 import {
+  DEFAULT_DENSITY_X_RESOLUTION,
+  normalizeDensityCenter,
+  normalizeDensityXResolution,
+  type DensityCenter,
+  type DensityXResolution,
+} from "../plot/sample-density.ts";
+import {
   normalizeCanvasFontScale,
   type EnvelopeStyle,
   type ViewMode,
@@ -78,6 +85,10 @@ export interface AppSettings {
   fft: FftConfig;
   deviceVariant: DeviceVariant;
   viewMode: ViewMode;
+  ytDensity: boolean;
+  densityAreas: boolean;
+  densityCenter: DensityCenter;
+  densityXResolution: DensityXResolution;
   envelopeStyle: EnvelopeStyle;
   persistenceMode: PersistenceMode;
   canvasFontScale: number;
@@ -112,6 +123,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   fft: { ...DEFAULT_FFT_CONFIG },
   deviceVariant: "dso3d12",
   viewMode: "line",
+  ytDensity: false,
+  densityAreas: true,
+  densityCenter: "median",
+  densityXResolution: DEFAULT_DENSITY_X_RESOLUTION,
   envelopeStyle: "band",
   persistenceMode: "off",
   canvasFontScale: 1,
@@ -169,6 +184,10 @@ export function loadSettings(): AppSettings {
       windowsMhsNoticeDismissed: Boolean(parsed.windowsMhsNoticeDismissed),
       ackWindow: normalizeAckWindow(parsed.ackWindow),
       liveWaveformMode: parsed.liveWaveformMode === "full" ? "full" : "fast",
+      ytDensity: parsed.ytDensity === true,
+      densityAreas: typeof parsed.densityAreas === "boolean" ? parsed.densityAreas : DEFAULT_SETTINGS.densityAreas,
+      densityCenter: normalizeDensityCenter(parsed.densityCenter),
+      densityXResolution: normalizeDensityXResolution(parsed.densityXResolution),
       persistenceMode: normalizePersistenceMode(parsed.persistenceMode),
       canvasFontScale: normalizeCanvasFontScale(parsed.canvasFontScale),
       remoteControlOpen: parsed.remoteControlOpen ?? DEFAULT_SETTINGS.remoteControlOpen,

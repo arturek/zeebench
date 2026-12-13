@@ -183,7 +183,7 @@ export const SHORTCUT_ACTIONS: readonly ShortcutActionDef[] = [
     id: "cycleViewMode",
     category: "view",
     label: "Cycle Render Mode",
-    description: "Cycle waveform rendering between Line, Phosphor, Sinc, Dot, and Smooth.",
+    description: "Cycle waveform rendering through Line, Phosphor, Density (Y-T only), Sinc, Dot, and Smooth.",
     defaultBinding: "V",
   },
 

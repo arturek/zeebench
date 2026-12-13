@@ -19,6 +19,31 @@ export interface Release {
 // Newest first. This ships in the same offline bundle as the controls it describes.
 export const releases: readonly Release[] = [
   {
+    date: "2026-12-13",
+    features: [
+      {
+        id: "waveform-density",
+        title: "See sample density in a single waveform",
+        summary: "Choose View → Density on a zoomed-out Y-T trace. Brighter bands show where more samples landed, and highlighted extremes help you spot brief spikes.",
+        details: [
+          "X res starts at 64 columns per division. Choose fewer columns to see broader trends or more to resolve short events. Auto uses one column per logical pixel.",
+          "Areas is on by default. It fills between nearby samples within each column’s measured range. Switch it off to inspect individual dots. Choose Median, Average, Mode or Off for the centre line.",
+          "Try Demo Traces → Digital Phosphor → Load Demo, then select Density. Use a raw sweep such as 60k on your scope. Fast and Gallery envelopes only store the extremes.",
+          "Zoom in to return to Line automatically. Your density settings also apply to PNG exports.",
+        ],
+        tour: [
+          {
+            id: "density",
+            targetId: "density-view",
+            placement: "top",
+            title: "Choose Density",
+            summary: "Select Density here to reveal Areas, Centre and X res. Load a raw waveform and zoom out, then try 16/div to see broader trends.",
+          },
+        ],
+      },
+    ],
+  },
+  {
     date: "2026-12-12",
     features: [
       {

@@ -19,6 +19,26 @@ Browser-based **Web Serial / WebUSB** oscilloscope workbench for **Zeeweii** han
 - **Offline gallery & export** — `IndexedDB` persistence, drag-and-drop import (`.zwcap`, `.bin`, `.txt`, `.zwshot`, `.zwdump`), `.zwcap` CBOR save/load (compatible with `wm-tools`), PNG save/copy to clipboard, and calibrated CSV export.
 - **Configurable keyboard shortcuts** — sensible bench hotkeys for capture/freeze (`Space`), live streaming (`L` / `Shift+L`), DMM (`M`), zoom/pan (`R`, `=`, `-`, `←`/`→`), FFT/XY (`F`, `Shift+X`), channels & cursors (`1`, `2`, `C`, `X`, `Y`, `D`, `P`), and remote scope control (`Shift+Space`, `N`, `A`, `[`, `]`), all customizable via **Keys** (`?`) and saved in `localStorage`.
 
+### Single-capture density
+
+Open **Demo Traces → Digital Phosphor → Load Demo**, then select **View → Density** in the Y-T toolbar. Each column groups samples from a short time interval in one capture. Brighter parts of the trace show where more samples landed. The centre line follows the median by default. It connects neighbouring columns where their bands overlap and breaks at gaps or separate signal levels.
+
+**X res** sets the number of columns per horizontal grid division. The default **64/div** gives 768 columns across the 12 divisions, about 78 samples per column for a full 60k capture. Choose **8, 16 or 32/div** to see broader trends, or **128 or 256/div** for finer timing. **Auto** restores one column per logical pixel.
+
+Fixed resolutions keep the same grouping across window sizes, display scales and PNG exports for the same time range. If several columns share a pixel, the strongest shading at each voltage stays visible. Zooming regroups the visible samples. Measurements and cursor readings still use the original capture.
+
+**Areas** is on by default in Density. It fills between nearby readings within each column’s measured range. A constant voltage stays one pixel high, and large gaps between levels remain clear. Turn Areas off to see the individual dots. Both styles use the same sample counts and centre values. ZeeBench remembers your choice and uses it for PNG exports.
+
+- **Noise** appears as a bright band with fainter edges. Change the centre to **Average** to follow the mean or **Mode** to follow the most common sample value.
+- **Spikes** stay visible because Density highlights the highest and lowest sample in each column. Look for three short glitches above the yellow demo trace.
+- **PWM** can produce two distinct bands in the same column. Choose **Off** for the centre to see just the distribution and extremes. An average between the levels can represent a voltage the signal never reached.
+
+Density counts recorded samples only. Phosphor also lights the segments between samples. If multi-frame persistence is covering the trace, clear it to inspect a single sweep. Use a raw capture such as **60k** for Density. Fast live and Gallery min/max envelopes lack the individual samples.
+
+Zooming in below four visible samples per column on average switches the display to Line automatically. Zoom out or choose a coarser X resolution to return to Density. In Auto, the PNG plot width determines the grouping and can change when Line takes over.
+
+During zoom and pan, ZeeBench moves the previous density image with the grid while a background worker recalculates both channels. Newly exposed samples briefly appear as a dimmed line to reduce flashing. PNG exports always recalculate the selected view. Browsers without worker canvas support render Density synchronously.
+
 ### Live Waveform on ZeeTweak
 
 In **Fast** and **60k** modes, **FPS** shows how many waveform frames per second ZeeBench accepts into history. **polls/s** also counts completed requests that returned `BUSY`. These replies leave the trace and history unchanged.

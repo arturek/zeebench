@@ -51,6 +51,13 @@ describe("bundled announcements", () => {
     expect(install.tour?.map((step) => step.targetId)).toEqual(["install-app"]);
     expect(install.details?.join(" ")).toContain("Add to Home Screen");
   });
+
+  it("shows the Density tour for every device family", () => {
+    const density = releases.flatMap((entry) => entry.features).find((f) => f.id === "waveform-density");
+    if (!density) return;
+    expect(density.devices).toBeUndefined();
+    expect(density.tour?.map((step) => step.targetId)).toEqual(["density-view"]);
+  });
 });
 
 describe("local announcement history", () => {

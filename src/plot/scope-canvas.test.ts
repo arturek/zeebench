@@ -9,11 +9,33 @@ import {
   computePlotRect,
   computeXyPlotRect,
   gridPxToUnitY,
+  isChannelDensityEligible,
   normalizeCanvasFontScale,
   renderScopeCanvas,
   shiftViewY,
   unitYToGridPx,
 } from "./scope-canvas.ts";
+
+it("uses the effective slice length independently for each raw channel", () => {
+  const capture = captureFromAscii({ ch1: new Uint8Array(24), ch2: new Uint8Array(15) }, Uint8Array.of());
+  capture.visibleRange = { start: 8, end: 16 };
+  expect(isChannelDensityEligible(capture, capture.ch1, true, UNIT_VIEW.x, 2, "auto")).toBe(true);
+  expect(isChannelDensityEligible(capture, capture.ch2, true, UNIT_VIEW.x, 2, "auto")).toBe(false);
+  expect(isChannelDensityEligible(capture, capture.ch2, false, UNIT_VIEW.x, 2, "auto")).toBe(true);
+  const envelope = { kind: "envelope", min: new Uint8Array(24), max: new Uint8Array(24) } as const;
+  expect(isChannelDensityEligible(capture, envelope, false, UNIT_VIEW.x, 2)).toBe(false);
+});
+
+it("uses the chosen bin count for the Line fallback through zoom and resize", () => {
+  const capture = captureFromAscii({ ch1: new Uint8Array(6144), ch2: null }, Uint8Array.of());
+  const half = { lo: 0.25, hi: 0.75 };
+  for (const width of [400, 3500]) {
+    expect(isChannelDensityEligible(capture, capture.ch1, false, half, width)).toBe(true);
+    expect(isChannelDensityEligible(capture, capture.ch1, false, half, width, 128)).toBe(false);
+    expect(isChannelDensityEligible(capture, capture.ch1, false, UNIT_VIEW.x, width, 128)).toBe(true);
+    expect(isChannelDensityEligible(capture, capture.ch1, false, half, width, "auto")).toBe(width === 400);
+  }
+});
 
 it("labels CH2-only Y cursors with the displayed CH2 axis calibration", () => {
   const capture = captureFromAscii({ ch1: Uint8Array.of(), ch2: Uint8Array.of(120, 140) }, Uint8Array.of());
