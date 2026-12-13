@@ -6,13 +6,14 @@ interface ViewportPopoverProps {
   children: (close: () => void) => ReactNode;
   buttonClassName?: string;
   panelClassName?: string;
+  align?: "left" | "right";
   disabled?: boolean;
   title?: string;
   tour?: string;
 }
 
 export function ViewportPopover({
-  label, trigger, children, buttonClassName, panelClassName, disabled, title, tour,
+  label, trigger, children, buttonClassName, panelClassName, align = "right", disabled, title, tour,
 }: ViewportPopoverProps) {
   const id = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -32,8 +33,10 @@ export function ViewportPopover({
         panel.hidePopover();
         return;
       }
-      panel.style.maxHeight = `${Math.max(0, (placeAbove ? top : height - bottom) - 12)}px`;
-      panel.style.left = `${Math.max(6, Math.min(right - panel.offsetWidth, width - panel.offsetWidth - 6))}px`;
+      panel.style.setProperty("--popover-available-height", `${Math.max(0, (placeAbove ? top : height - bottom) - 12)}px`);
+      const panelWidth = panel.offsetWidth;
+      const anchorLeft = align === "left" ? left : right - panelWidth;
+      panel.style.left = `${Math.max(6, Math.min(anchorLeft, width - panelWidth - 6))}px`;
       panel.style.top = `${placeAbove ? top - panel.offsetHeight - 6 : bottom + 6}px`;
     };
     position();
@@ -50,7 +53,7 @@ export function ViewportPopover({
       window.removeEventListener("resize", position);
       window.removeEventListener("scroll", position, true);
     };
-  }, [open]);
+  }, [align, open]);
 
   return (
     <>

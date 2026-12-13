@@ -215,7 +215,7 @@ export const UI_TOUR_STEPS: readonly TourStep[] = [
     bullets: [
       {
         label: "Local Gallery",
-        text: "Open Gallery to switch between captures stored in your browser. Each capture keeps its own zoom. Use × to remove a capture and Undo to restore it.",
+        text: "Open Gallery to browse and filter saved captures in a multi-column popover, or use ‹ and › in the dock to step through them. Each capture keeps its own zoom. Use × to remove a capture and Undo to restore it.",
       },
       {
         label: "Export & Open",

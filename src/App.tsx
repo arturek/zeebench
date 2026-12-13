@@ -4190,6 +4190,9 @@ export function App() {
 
       <GalleryStrip
         hidden={showFocusMode}
+        theme={effectiveTheme}
+        ch1Color={ch1Color}
+        ch2Color={ch2Color}
         captures={captures}
         waveformCount={captures.filter((c) => c.kind !== "lcd-screenshot" && c.ch1 !== null).length}
         selectedId={activeCapture?.id ?? null}
@@ -4215,6 +4218,8 @@ export function App() {
         }}
         onDelete={handleDeleteCapture}
         onUndoDelete={handleUndoDelete}
+        onPrevCapture={() => stepSavedCapture(-1)}
+        onNextCapture={() => stepSavedCapture(1)}
         onOpenFiles={(files) => void handleOpenFiles(files)}
         onSaveZwCap={handleSaveZwCap}
         onSaveAllZwCap={handleSaveAllZwCap}

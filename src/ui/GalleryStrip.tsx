@@ -1,9 +1,13 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ViewportPopover } from "./ViewportPopover.tsx";
+import { GalleryWaveformPreview } from "./GalleryWaveformPreview.tsx";
 import { getSampleCount, type CaptureItem } from "../model/capture.ts";
 
 export interface GalleryStripProps {
   hidden?: boolean;
+  theme: "dark" | "light";
+  ch1Color: string | null;
+  ch2Color: string | null;
   captures: readonly CaptureItem[];
   waveformCount: number;
   selectedId: string | null;
@@ -19,6 +23,8 @@ export interface GalleryStripProps {
   onSelect: (id: string) => void;
   onDelete: (id: string) => void;
   onUndoDelete: () => void;
+  onPrevCapture: () => void;
+  onNextCapture: () => void;
   onOpenFiles: (files: FileList) => void;
   onSaveZwCap: () => void;
   onSaveAllZwCap: () => void;
@@ -27,6 +33,14 @@ export interface GalleryStripProps {
   onExportCsv: () => void;
   onToggleLog: () => void;
 }
+
+const galleryFilters = ["All", "FPGA", "LCD", "Other"] as const;
+const captureTimeFormat = new Intl.DateTimeFormat(undefined, {
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+});
 
 function tagFor(cap: CaptureItem): { label: string; cls: string; detail: string } {
   if (cap.kind === "lcd-screenshot") {
@@ -50,24 +64,140 @@ function tagFor(cap: CaptureItem): { label: string; cls: string; detail: string 
 
 export function GalleryStrip(props: GalleryStripProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const galleryId = useId();
-  const [galleryOpen, setGalleryOpen] = useState(false);
+  const closeGalleryRef = useRef<HTMLButtonElement>(null);
+  const [filter, setFilter] = useState<(typeof galleryFilters)[number]>("All");
+  const [search, setSearch] = useState("");
+  const { captures } = props;
+  const showSearch = captures.length > 6;
+  const query = showSearch ? search.trim().toLowerCase() : "";
+  const selectedIndex = props.liveActive ? -1 : captures.findIndex((cap) => cap.id === props.selectedId);
+  const galleryLabel = selectedIndex < 0
+    ? `Gallery (${captures.length})`
+    : `Gallery (${selectedIndex + 1}/${captures.length})`;
+  const visibleCaptures = captures.map((cap, index) => ({ cap, index })).filter(({ cap }) => {
+    const type = cap.kind === "fpga-dump" ? "FPGA" : cap.kind === "lcd-screenshot" ? "LCD" : "Other";
+    return (filter === "All" || type === filter) &&
+      (!query || cap.title.toLowerCase().includes(query) || cap.deviceModel.toLowerCase().includes(query));
+  });
   const unread = props.unreadFpgaDiagnostics;
   const rx = `RX: ${props.rxBytes.toLocaleString()} B`;
   const status = `${props.statusText} · ${rx}`;
   const unreadLabel = unread ? `${unread} unread FPGA transfer ${unread === 1 ? "diagnostic" : "diagnostics"}` : undefined;
 
+  useEffect(() => {
+    if (!showSearch) setSearch("");
+    if (captures.length === 0) setFilter("All");
+  }, [captures.length, showSearch]);
+
+  const renderUndoControls = (onUndo: () => void) => props.undoLabel && (
+    <>
+      <span role="status" title={props.undoLabel}>Removed {props.undoLabel}</span>
+      <button type="button" onClick={onUndo}>Undo</button>
+    </>
+  );
+
   return (
     <footer className="bottom-bar" data-tour="bottom-bar" hidden={props.hidden}>
       <div className="action-bar">
-        <button
-          type="button"
-          aria-expanded={galleryOpen}
-          aria-controls={galleryId}
-          onClick={() => setGalleryOpen((open) => !open)}
-        >
-          Gallery ({props.captures.length}) <span aria-hidden="true">{galleryOpen ? "▾" : "▴"}</span>
-        </button>
+        <div className="gallery-step-group">
+          <ViewportPopover
+            label={galleryLabel}
+            trigger={<>{galleryLabel} <span aria-hidden="true">▴</span></>}
+            panelClassName="gallery-popover"
+            align="left"
+          >
+            {(close) => (
+              <>
+                <div className="gallery-popover-head">
+                  <h2>Saved Captures ({captures.length})</h2>
+                  {captures.length > 0 && (
+                    <div className="gallery-filter-bar" role="group" aria-label="Capture type">
+                      {galleryFilters.map((type) => (
+                        <button key={type} type="button" aria-pressed={filter === type} onClick={() => setFilter(type)}>
+                          {type}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {showSearch && (
+                    <input
+                      type="search"
+                      aria-label="Search captures by title or device model"
+                      placeholder="Search…"
+                      value={search}
+                      onChange={(event) => setSearch(event.currentTarget.value)}
+                    />
+                  )}
+                  <button ref={closeGalleryRef} type="button" aria-label="Close Gallery" onClick={close}>×</button>
+                  {props.undoLabel && (
+                    <div className="gallery-undo">
+                      {renderUndoControls(() => {
+                        closeGalleryRef.current?.focus();
+                        props.onUndoDelete();
+                      })}
+                    </div>
+                  )}
+                </div>
+                <div className="gallery-grid">
+                  {captures.length === 0 ? (
+                    <p className="gallery-empty">
+                      No saved captures yet. Capture from USB, trigger a Gallery push, or open a file.
+                    </p>
+                  ) : visibleCaptures.length === 0 ? (
+                    <div className="gallery-empty">
+                      No captures match the current filters.
+                      <button type="button" onClick={() => {
+                        closeGalleryRef.current?.focus();
+                        setFilter("All");
+                        setSearch("");
+                      }}>Clear filter</button>
+                    </div>
+                  ) : visibleCaptures.map(({ cap, index }) => {
+                    const tag = tagFor(cap);
+                    const selected = index === selectedIndex;
+                    const timestamp = new Date(cap.createdAt);
+                    return (
+                      <div key={cap.id} className={`gallery-card${selected ? " selected" : ""}`}>
+                        <button
+                          type="button"
+                          className="gallery-card-select"
+                          aria-pressed={selected}
+                          onClick={() => props.onSelect(cap.id)}
+                        >
+                          <span className="gallery-card-text">
+                            <span className="gallery-card-title">
+                              <span className={`thumb-tag ${tag.cls}`}>{tag.label}</span>
+                              <span>#{index + 1}</span>
+                              <span title={cap.title}>{cap.title}</span>
+                            </span>
+                            <span className="gallery-card-detail">
+                              {tag.detail}
+                              {!Number.isNaN(timestamp.getTime()) && (
+                                <> · <time dateTime={timestamp.toISOString()}>{captureTimeFormat.format(timestamp)}</time></>
+                              )}
+                            </span>
+                          </span>
+                          {cap.kind !== "lcd-screenshot" && getSampleCount(cap) > 0 && (
+                            <GalleryWaveformPreview capture={cap} theme={props.theme}
+                              ch1Color={props.ch1Color} ch2Color={props.ch2Color} />
+                          )}
+                        </button>
+                        <button type="button" className="thumb-del" aria-label={`Remove ${cap.title}`} onClick={() => {
+                          closeGalleryRef.current?.focus();
+                          props.onDelete(cap.id);
+                        }}>×</button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </ViewportPopover>
+          <button type="button" aria-label="Previous saved capture" title="Previous saved capture"
+            disabled={captures.length <= 1} onClick={props.onPrevCapture}>‹</button>
+          <button type="button" aria-label="Next saved capture" title="Next saved capture"
+            disabled={captures.length <= 1} onClick={props.onNextCapture}>›</button>
+        </div>
         <input
           ref={fileInputRef}
           type="file"
@@ -132,41 +262,7 @@ export function GalleryStrip(props: GalleryStripProps) {
         </span>
       </div>
 
-      <div className="gallery-strip" id={galleryId} role="region" aria-label="Saved captures" hidden={!galleryOpen}>
-        {props.captures.length === 0 ? (
-          <span className="gallery-empty">
-            No saved captures yet. Capture from USB, trigger a Gallery push, or open a file.
-          </span>
-        ) : (
-          props.captures.map((cap, idx) => {
-            const tag = tagFor(cap);
-            const selected = !props.liveActive && cap.id === props.selectedId;
-            return (
-              <div key={cap.id} className={`thumb-chip ${selected ? "selected" : ""}`}>
-                <button type="button" className="thumb-select" aria-pressed={selected} onClick={() => props.onSelect(cap.id)}>
-                  <span className={`thumb-tag ${tag.cls}`}>{tag.label}</span>
-                  <span>#{idx + 1} {cap.title} ({tag.detail})</span>
-                </button>
-                <button
-                  type="button"
-                  className="thumb-del"
-                  aria-label={`Remove ${cap.title}`}
-                  onClick={() => props.onDelete(cap.id)}
-                >
-                  ×
-                </button>
-              </div>
-            );
-          })
-        )}
-      </div>
-
-      {props.undoLabel && (
-        <div className="undo-toast">
-          <span role="status" title={props.undoLabel}>Removed {props.undoLabel}</span>
-          <button type="button" onClick={props.onUndoDelete}>Undo</button>
-        </div>
-      )}
+      {props.undoLabel && <div className="undo-toast">{renderUndoControls(props.onUndoDelete)}</div>}
     </footer>
   );
 }

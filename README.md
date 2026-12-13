@@ -25,7 +25,7 @@ Click the **Offline** or **Connected** badge for **Link Setup**. Use **Connect �
 
 Toggle **Inspector** (`I`) to give the waveform the full width of the window. ZeeBench remembers this setting on desktop. At 1100 px or narrower the inspector starts closed and opens over the plot. Press `Esc` or click outside the drawer to dismiss it.
 
-Open **Gallery** in the bottom dock to browse saved captures. Use **Open File…** to import captures, **Export** to save or copy the current view, and **Log** to see diagnostic events.
+Open **Gallery** in the bottom dock to browse and filter saved captures in a multi-column popover. The popover stays open as you select captures. Use **‹** / **›** in the dock to step through saved captures while the popover is closed. Use **Open File…** to import captures, **Export** to save or copy the current view, and **Log** to see diagnostic events.
 
 Click **Focus** on the waveform or press `Shift+F` to expand the plot. The floating controls include **Fullscreen** when the browser supports it. **Exit Focus** returns to the workbench with your current zoom and cursor settings.
 
