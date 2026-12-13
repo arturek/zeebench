@@ -195,7 +195,7 @@ import {
 } from "./ui/ToolsModal.tsx";
 import { UiTour } from "./ui/UiTour.tsx";
 import { WhatsNewModal } from "./ui/WhatsNewModal.tsx";
-import { featureIds, forDevice, releases } from "./releases/catalogue.ts";
+import { featureIds, forDevice, releases, withPreviewFeatures } from "./releases/catalogue.ts";
 import { WaveformHistoryBar } from "./ui/WaveformHistoryBar.tsx";
 
 function downloadBlob(blob: Blob, filename: string): void {
@@ -362,8 +362,10 @@ export function App() {
   const [connectionModalHint, setConnectionModalHint] = useState<string | null>(null);
   const [tourOpen, setTourOpen] = useState(false);
   const [whatsNewOpen, setWhatsNewOpen] = useState(false);
+  const previewFeaturesEnabled = settings.previewFeaturesEnabled ?? DEFAULT_SETTINGS.previewFeaturesEnabled;
   const releaseFamily = connected ? (openOscSession ? "openosc" : "zeeweii") : activeDeviceFamily;
-  const relevantReleases = useMemo(() => forDevice(releases, releaseFamily), [releaseFamily]);
+  const availableReleases = useMemo(() => withPreviewFeatures(releases, previewFeaturesEnabled), [previewFeaturesEnabled]);
+  const relevantReleases = useMemo(() => forDevice(availableReleases, releaseFamily), [availableReleases, releaseFamily]);
   const seenFeatureIds = settings.seenFeatureIds ?? [];
   const hasNewFeatures = useMemo(
     () => featureIds(relevantReleases).some((id) => !seenFeatureIds.includes(id)),
@@ -3890,6 +3892,7 @@ export function App() {
             xyView={activeXyView}
             fftView={activeFftView}
             waveformView={waveformView}
+            previewFeaturesEnabled={previewFeaturesEnabled}
             densityCenter={densityCenter}
             densityAreas={densityAreas}
             densityXResolution={densityXResolution}
@@ -4034,6 +4037,7 @@ export function App() {
         canExportZwCap={Boolean(activeCapture && !activeCapture.timing && activeCapture.kind !== "lcd-screenshot")}
         canExportAny={activeCapture !== null}
         beepEnabled={settings.beepOnCapture}
+        previewFeaturesEnabled={previewFeaturesEnabled}
         logOpen={logOpen}
         unreadFpgaDiagnostics={unreadFpgaDiagnostics}
         undoLabel={deletedUndo?.title ?? null}
@@ -4051,6 +4055,7 @@ export function App() {
         onCopyPng={() => void handleCopyPng()}
         onExportCsv={handleExportCsv}
         onToggleBeep={(beepOnCapture) => setSettings((s) => ({ ...s, beepOnCapture }))}
+        onTogglePreviewFeatures={(previewFeaturesEnabled) => setSettings((s) => ({ ...s, previewFeaturesEnabled }))}
         onToggleLog={() => toggleDiagnosticLog()}
         onOpenLegal={(tab) => setLegalTab(tab)}
       />
@@ -4137,6 +4142,7 @@ export function App() {
           transportMode={activeTransportMode}
           hostPlatform={hostPlatform}
           theme={effectiveTheme}
+          previewFeaturesEnabled={previewFeaturesEnabled}
           ch1Color={ch1Color}
           ch2Color={ch2Color}
           supportsFlashBackup={supportsFlashBackup}
@@ -4289,6 +4295,7 @@ export function App() {
       {whatsNewOpen && (
         <WhatsNewModal
           family={releaseFamily}
+          available={availableReleases}
           relevant={relevantReleases}
           seen={seenFeatureIds}
           onSeen={markFeaturesSeen}
@@ -4298,6 +4305,7 @@ export function App() {
 
       <UiTour
         open={tourOpen}
+        previewFeaturesEnabled={previewFeaturesEnabled}
         hasCapture={activeCapture !== null}
         onClose={() => setTourOpen(false)}
         onLoadDemoTrace={handleLoadPhosphorDemo}

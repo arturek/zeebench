@@ -10,6 +10,7 @@ export type TourPlacement = "bottom" | "top" | "left" | "right" | "inside";
 export interface TourBullet {
   readonly label?: string;
   readonly text: string;
+  readonly preview?: boolean;
 }
 
 export interface TourStep {
@@ -156,6 +157,7 @@ export const UI_TOUR_STEPS: readonly TourStep[] = [
       },
       {
         label: "Waveform Density",
+        preview: true,
         text: "In Y-T, choose View → Density to see how often a raw sweep visited each voltage. Areas fills between nearby samples within the measured range. Switch it off for dots, or zoom in to see the Line trace.",
       },
     ],

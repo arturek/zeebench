@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SETTINGS, loadSettings, saveSettings } from "./db.ts";
 
-describe("waveform Density settings", () => {
+describe("preview and waveform Density settings", () => {
   const key = "zeebench:settings:v1";
 
   afterEach(() => vi.unstubAllGlobals());
@@ -18,6 +18,7 @@ describe("waveform Density settings", () => {
   it("uses defaults for old profiles and preserves their shared waveform view", () => {
     fakeLocalStorage({ viewMode: "phosphor" });
     expect(loadSettings()).toMatchObject({
+      previewFeaturesEnabled: false,
       viewMode: "phosphor",
       ytDensity: false,
       densityAreas: true,
@@ -28,12 +29,14 @@ describe("waveform Density settings", () => {
 
   it.each([[null], ["true"], [1], [{}], [[]]])("repairs invalid Density settings (%j)", (malformed) => {
     fakeLocalStorage({
+      previewFeaturesEnabled: malformed,
       ytDensity: malformed,
       densityAreas: malformed,
       densityCenter: malformed,
       densityXResolution: malformed,
     });
     expect(loadSettings()).toMatchObject({
+      previewFeaturesEnabled: false,
       ytDensity: false,
       densityAreas: true,
       densityCenter: "median",
@@ -41,12 +44,26 @@ describe("waveform Density settings", () => {
     });
   });
 
+  it("requires an explicit opt-in even if a legacy profile last used Density", () => {
+    fakeLocalStorage({ viewMode: "density", ytDensity: true });
+    expect(loadSettings()).toMatchObject({
+      previewFeaturesEnabled: false,
+      viewMode: "line",
+      ytDensity: true,
+    });
+  });
+
   it("starts with Areas in Density and remembers an explicit switch back to dots", () => {
     const entries = fakeLocalStorage({});
     expect(DEFAULT_SETTINGS.densityAreas).toBe(true);
-    saveSettings({ ...DEFAULT_SETTINGS, ytDensity: true, densityAreas: false, densityCenter: "average" });
+    saveSettings({ ...DEFAULT_SETTINGS, previewFeaturesEnabled: true, ytDensity: true, densityAreas: false, densityCenter: "average" });
     expect([...entries.keys()]).toEqual([key]);
-    expect(loadSettings()).toMatchObject({ ytDensity: true, densityAreas: false, densityCenter: "average" });
+    expect(loadSettings()).toMatchObject({
+      previewFeaturesEnabled: true,
+      ytDensity: true,
+      densityAreas: false,
+      densityCenter: "average",
+    });
   });
 
   it.each(["auto", 256, 128, 64, 32, 16, 8] as const)("persists Density X resolution %s", (densityXResolution) => {

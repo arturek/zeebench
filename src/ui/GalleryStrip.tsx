@@ -1,6 +1,8 @@
-import { useRef } from "react";
+import { useId, useRef } from "react";
 import { getSampleCount, type CaptureItem } from "../model/capture.ts";
 import type { LegalTab } from "./LegalModal.tsx";
+
+const PREVIEW_DESCRIPTION = "Try experimental features that may change or be removed.";
 
 export interface GalleryStripProps {
   captures: readonly CaptureItem[];
@@ -11,6 +13,7 @@ export interface GalleryStripProps {
   canExportZwCap: boolean;
   canExportAny: boolean;
   beepEnabled: boolean;
+  previewFeaturesEnabled: boolean;
   logOpen: boolean;
   unreadFpgaDiagnostics: number;
   undoLabel: string | null;
@@ -24,6 +27,7 @@ export interface GalleryStripProps {
   onCopyPng: () => void;
   onExportCsv: () => void;
   onToggleBeep: (val: boolean) => void;
+  onTogglePreviewFeatures: (enabled: boolean) => void;
   onToggleLog: () => void;
   onOpenLegal: (tab: LegalTab) => void;
 }
@@ -50,6 +54,7 @@ function tagFor(cap: CaptureItem): { label: string; cls: string; detail: string 
 
 export function GalleryStrip(props: GalleryStripProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const previewDescriptionId = useId();
   const unread = props.unreadFpgaDiagnostics;
   const unreadLabel = unread ? `${unread} unread FPGA transfer ${unread === 1 ? "diagnostic" : "diagnostics"}` : undefined;
 
@@ -166,6 +171,16 @@ export function GalleryStrip(props: GalleryStripProps) {
             {unread > 0 && <span className="diag-unread-count" aria-hidden="true">{unread}</span>}
           </button>
           {import.meta.env.DEV && <span className="diag-announcement" role="status">{unreadLabel}</span>}
+          <label className="check-label" title={PREVIEW_DESCRIPTION}>
+            <input
+              type="checkbox"
+              checked={props.previewFeaturesEnabled}
+              aria-describedby={previewDescriptionId}
+              onChange={(e) => props.onTogglePreviewFeatures(e.target.checked)}
+            />
+            Preview features
+          </label>
+          <span id={previewDescriptionId} hidden>{PREVIEW_DESCRIPTION}</span>
           <div className="sep" />
           <div className="legal-footer-links">
             <button

@@ -7,6 +7,7 @@ export interface Feature {
   readonly title: string;
   readonly summary: string;
   readonly details?: readonly string[];
+  readonly preview?: boolean;
   readonly devices?: readonly Exclude<DeviceFamily, "auto">[];
   readonly tour?: readonly TourStep[];
 }
@@ -24,6 +25,7 @@ export const releases: readonly Release[] = [
       {
         id: "waveform-density",
         title: "See sample density in a single waveform",
+        preview: true,
         summary: "Choose View → Density on a zoomed-out Y-T trace. Brighter bands show where more samples landed, and highlighted extremes help you spot brief spikes.",
         details: [
           "X res starts at 64 columns per division. Choose fewer columns to see broader trends or more to resolve short events. Auto uses one column per logical pixel.",
@@ -70,6 +72,14 @@ export const releases: readonly Release[] = [
 
 export function featureIds(entries: readonly Release[]): string[] {
   return entries.flatMap((release) => release.features.map((feature) => feature.id));
+}
+
+export function withPreviewFeatures(entries: readonly Release[], enabled = false): readonly Release[] {
+  if (enabled) return entries;
+  return entries.map(({ date, features }) => ({
+    date,
+    features: features.filter((feature) => !feature.preview),
+  })).filter((release) => release.features.length > 0);
 }
 
 export function forDevice(entries: readonly Release[], family: DeviceFamily): Release[] {

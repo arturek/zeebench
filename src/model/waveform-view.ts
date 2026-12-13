@@ -7,6 +7,7 @@ export type WaveformView = ViewMode | "density";
 interface WaveformViewSettings {
   viewMode: ViewMode;
   ytDensity?: boolean;
+  previewFeaturesEnabled?: boolean;
 }
 
 const YT_VIEWS: readonly { value: WaveformView; label: string }[] = [
@@ -17,18 +18,24 @@ const YT_VIEWS: readonly { value: WaveformView; label: string }[] = [
   { value: "dot", label: "Dot" },
   { value: "smooth", label: "Smooth" },
 ];
-const XY_VIEWS = YT_VIEWS.filter(({ value }) => value !== "density");
+const STANDARD_VIEWS = YT_VIEWS.filter(
+  (choice): choice is { value: ViewMode; label: string } => choice.value !== "density",
+);
 
-export function waveformViewChoices(plotMode: PlotMode) {
-  return plotMode === "yt" ? YT_VIEWS : XY_VIEWS;
+export function normalizeWaveformViewMode(value: unknown): ViewMode {
+  return STANDARD_VIEWS.find((choice) => choice.value === value)?.value ?? "line";
+}
+
+export function waveformViewChoices(plotMode: PlotMode, previewFeaturesEnabled = false) {
+  return plotMode === "yt" && previewFeaturesEnabled ? YT_VIEWS : STANDARD_VIEWS;
 }
 
 export function resolveWaveformView(settings: WaveformViewSettings, plotMode: PlotMode): WaveformView {
-  return plotMode === "yt" && (settings.ytDensity ?? false) ? "density" : settings.viewMode;
+  return plotMode === "yt" && settings.previewFeaturesEnabled && settings.ytDensity ? "density" : settings.viewMode;
 }
 
 export function nextWaveformView(settings: WaveformViewSettings, plotMode: PlotMode): WaveformView {
-  const choices = waveformViewChoices(plotMode);
+  const choices = waveformViewChoices(plotMode, settings.previewFeaturesEnabled);
   const current = resolveWaveformView(settings, plotMode);
   const index = choices.findIndex(({ value }) => value === current);
   return choices[(index + 1) % choices.length]?.value ?? "line";
@@ -38,10 +45,13 @@ export function waveformViewSettings(
   settings: WaveformViewSettings,
   selection: WaveformView,
   plotMode: PlotMode,
-): Required<WaveformViewSettings> {
+): { viewMode: ViewMode; ytDensity: boolean } {
+  const densitySelected = selection === "density";
   return {
-    viewMode: selection === "density" ? settings.viewMode : selection,
-    ytDensity: plotMode === "yt" ? selection === "density" : settings.ytDensity ?? false,
+    viewMode: densitySelected ? settings.viewMode : selection,
+    ytDensity: plotMode === "yt"
+      ? densitySelected && settings.previewFeaturesEnabled === true
+      : settings.ytDensity ?? false,
   };
 }
 

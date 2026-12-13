@@ -14,6 +14,7 @@ export interface UiTourProps {
   hasCapture: boolean;
   onClose: () => void;
   onLoadDemoTrace?: () => void;
+  previewFeaturesEnabled?: boolean;
   steps?: readonly TourStep[];
   title?: string;
 }
@@ -54,6 +55,7 @@ export function UiTour({
   hasCapture,
   onClose,
   onLoadDemoTrace,
+  previewFeaturesEnabled = false,
   steps: requestedSteps,
   title,
 }: UiTourProps) {
@@ -216,6 +218,7 @@ export function UiTour({
   if (!open) return null;
 
   const layout = computeTourPopoverPosition(targetRect, cardSize, viewport, step?.placement ?? "inside");
+  const bullets = step?.bullets?.filter((bullet) => previewFeaturesEnabled || !bullet.preview);
 
   return (
     <div className="tour-overlay">
@@ -278,9 +281,9 @@ export function UiTour({
             : step?.summary}
         </p>
 
-        {!isUnavailable && step?.bullets && step.bullets.length > 0 && (
+        {!isUnavailable && bullets && bullets.length > 0 && (
           <ul className="tour-bullets">
-            {step.bullets.map((b, idx) => (
+            {bullets.map((b, idx) => (
               <li key={idx}>
                 {b.label && <strong>{b.label}: </strong>}
                 {b.text}

@@ -93,6 +93,7 @@ export interface ScopeViewportProps {
   xyView: PlotView;
   fftView: PlotView;
   waveformView: WaveformView;
+  previewFeaturesEnabled: boolean;
   densityCenter: DensityCenter;
   densityAreas: boolean;
   densityXResolution: DensityXResolution;
@@ -208,6 +209,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
     xyView,
     fftView,
     waveformView,
+    previewFeaturesEnabled,
     densityCenter,
     densityAreas,
     densityXResolution,
@@ -1610,13 +1612,13 @@ export function ScopeViewport(props: ScopeViewportProps) {
             <>
               <select
                 aria-label="Waveform view mode"
-                data-tour={plotMode === "yt" && !isLcd ? "density-view" : undefined}
+                data-tour={previewFeaturesEnabled && plotMode === "yt" && !isLcd ? "density-view" : undefined}
                 value={waveformView}
                 disabled={isLcd}
                 title={ytDensity ? "Density counts raw samples from one sweep and highlights the lowest and highest samples in each column" : undefined}
                 onChange={(e) => props.onWaveformViewChange(e.target.value as WaveformView)}
               >
-                {waveformViewChoices(plotMode).map(({ value, label }) => (
+                {waveformViewChoices(plotMode, previewFeaturesEnabled).map(({ value, label }) => (
                   <option key={value} value={value}>View: {label}</option>
                 ))}
               </select>

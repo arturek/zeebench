@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { featureIds, releases, type Feature, type Release } from "../releases/catalogue.ts";
+import { featureIds, type Feature, type Release } from "../releases/catalogue.ts";
 import { DEVICE_FAMILY_LABELS, type DeviceFamily } from "../transport/platform.ts";
 import { availableTourSteps, UiTour } from "./UiTour.tsx";
 
 interface WhatsNewProps {
   family: DeviceFamily;
+  available: readonly Release[];
   relevant: readonly Release[];
   seen: readonly string[];
   onSeen: (ids: string[]) => void;
@@ -12,16 +13,16 @@ interface WhatsNewProps {
 }
 
 const dateFormat = new Intl.DateTimeFormat("en-GB", { dateStyle: "long", timeZone: "UTC" });
-const hasDeviceUpdates = releases.some(({ features }) => features.some((f) => f.devices));
 
-export function WhatsNewModal({ family, relevant, seen, onSeen, onClose }: WhatsNewProps) {
+export function WhatsNewModal({ family, available, relevant, seen, onSeen, onClose }: WhatsNewProps) {
   const [all, setAll] = useState(false);
   const [tour, setTour] = useState<Feature | null>(null);
   const [availableTours, setAvailableTours] = useState<ReadonlySet<string>>(new Set());
   const dialog = useRef<HTMLDialogElement>(null);
   const tourTrigger = useRef<HTMLButtonElement>(null);
   const seenOnOpen = useRef(seen);
-  const visible = all ? releases : relevant;
+  const visible = all ? available : relevant;
+  const hasDeviceUpdates = available.some(({ features }) => features.some((feature) => feature.devices));
 
   // Conditional controls such as Install app can appear after the list opens.
   useLayoutEffect(() => {
@@ -107,6 +108,7 @@ export function WhatsNewModal({ family, relevant, seen, onSeen, onClose }: Whats
                   <article key={feature.id}>
                     <h3>
                       {feature.title}
+                      {feature.preview && <span className="badge">Preview</span>}
                       {feature.devices?.map((device) =>
                         <span className="badge" key={device}>{DEVICE_FAMILY_LABELS[device]}</span>)}
                       {!seenOnOpen.current.includes(feature.id) && <span className="release-new">New</span>}

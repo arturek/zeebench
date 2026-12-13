@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadSettings, saveSettings } from "../storage/db.ts";
-import { featureIds, forDevice, releases, type Release } from "./catalogue.ts";
+import { featureIds, forDevice, releases, withPreviewFeatures, type Release } from "./catalogue.ts";
 
 const example: Release[] = [
   {
@@ -52,11 +52,16 @@ describe("bundled announcements", () => {
     expect(install.details?.join(" ")).toContain("Add to Home Screen");
   });
 
-  it("shows the Density tour for every device family", () => {
-    const density = releases.flatMap((entry) => entry.features).find((f) => f.id === "waveform-density");
-    if (!density) return;
-    expect(density.devices).toBeUndefined();
-    expect(density.tour?.map((step) => step.targetId)).toEqual(["density-view"]);
+  it("only exposes Density in all updates and per-device updates after opting in", () => {
+    const enabled = withPreviewFeatures(releases, true);
+    const disabled = withPreviewFeatures(releases, false);
+    expect(featureIds(disabled)).not.toContain("waveform-density");
+    expect(disabled.every(({ features }) => features.length > 0)).toBe(true);
+    for (const family of ["auto", "zeeweii", "openosc"] as const) {
+      expect(featureIds(forDevice(disabled, family))).not.toContain("waveform-density");
+      const density = forDevice(enabled, family).flatMap(({ features }) => features).find((f) => f.id === "waveform-density");
+      expect(density?.tour?.map((step) => step.targetId)).toEqual(["density-view"]);
+    }
   });
 });
 
@@ -73,7 +78,8 @@ describe("local announcement history", () => {
   it("starts a fresh profile quietly and remembers that baseline", () => {
     storage(null);
     const settings = loadSettings();
-    expect(settings.seenFeatureIds).toEqual(featureIds(releases));
+    expect(settings.seenFeatureIds).toEqual(featureIds(withPreviewFeatures(releases)));
+    expect(settings.seenFeatureIds).not.toContain("waveform-density");
     saveSettings(settings);
     expect(loadSettings().seenFeatureIds).toEqual(settings.seenFeatureIds);
   });
@@ -89,5 +95,15 @@ describe("local announcement history", () => {
     const ids = featureIds(releases).slice(0, 1);
     storage(JSON.stringify({ themeMode: "light", seenFeatureIds: [...ids, ...ids, null, "retired"] }));
     expect(loadSettings()).toMatchObject({ themeMode: "light", seenFeatureIds: ids });
+  });
+
+  it("remembers seen preview announcements across opt-outs", () => {
+    storage(null);
+    const settings = loadSettings();
+    saveSettings({ ...settings, previewFeaturesEnabled: false, seenFeatureIds: ["waveform-density"] });
+    expect(loadSettings()).toMatchObject({
+      previewFeaturesEnabled: false,
+      seenFeatureIds: ["waveform-density"],
+    });
   });
 });

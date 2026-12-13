@@ -9,29 +9,42 @@ import {
 } from "./waveform-view.ts";
 
 describe("waveform view selection", () => {
-  it("cycles the same choices as the View control, with Density beside Phosphor in Y-T", () => {
-    const settings = { viewMode: "line", ytDensity: false } as const;
+  it.each([false, true])("cycles the choices shown by the View control with previews set to %s", (previewFeaturesEnabled) => {
+    const settings = { viewMode: "line", ytDensity: false, previewFeaturesEnabled } as const;
     for (const plotMode of ["yt", "xy"] as const) {
-      const choices = waveformViewChoices(plotMode).map(({ value }) => value);
-      expect(choices).toEqual(plotMode === "yt"
+      const choices = waveformViewChoices(plotMode, previewFeaturesEnabled).map(({ value }) => value);
+      expect(choices).toEqual(previewFeaturesEnabled && plotMode === "yt"
         ? ["line", "phosphor", "density", "sinc", "dot", "smooth"]
         : ["line", "phosphor", "sinc", "dot", "smooth"]);
       for (const [index, choice] of choices.entries()) {
-        const selected = waveformViewSettings(settings, choice, plotMode);
+        const selected = { ...settings, ...waveformViewSettings(settings, choice, plotMode) };
         expect(nextWaveformView(selected, plotMode)).toBe(choices[(index + 1) % choices.length]);
       }
     }
   });
 
+  it("falls back to the last standard renderer when previews are off, even with Density saved", () => {
+    const saved = { viewMode: "phosphor", ytDensity: true } as const;
+    expect(waveformRenderOptions(resolveWaveformView(saved, "yt"))).toEqual({ viewMode: "phosphor", ytDensity: false });
+    expect(nextWaveformView(saved, "yt")).toBe("sinc");
+    expect(resolveWaveformView({ ...saved, previewFeaturesEnabled: true }, "yt")).toBe("density");
+  });
+
+  it("ignores an attempt to select Density while previews are off or in XY", () => {
+    const settings = { viewMode: "sinc", ytDensity: false } as const;
+    expect(waveformViewSettings(settings, "density", "yt")).toEqual(settings);
+    expect(waveformViewSettings({ ...settings, previewFeaturesEnabled: true }, "density", "xy")).toEqual(settings);
+  });
+
   it("keeps Y-T Density selected through standard XY selections and clears it on a standard Y-T selection", () => {
-    const initial = { viewMode: "phosphor" } as const;
+    const initial = { viewMode: "phosphor", previewFeaturesEnabled: true } as const;
     expect(resolveWaveformView(initial, "yt")).toBe("phosphor");
-    const density = waveformViewSettings(initial, "density", "yt");
+    const density = { ...initial, ...waveformViewSettings(initial, "density", "yt") };
     expect(waveformRenderOptions(resolveWaveformView(density, "yt"))).toEqual({ viewMode: "line", ytDensity: true });
     expect(waveformRenderOptions(resolveWaveformView(density, "xy"))).toEqual({ viewMode: "phosphor", ytDensity: false });
     expect(resolveWaveformView(density, "fft")).toBe("phosphor");
 
-    const xySinc = waveformViewSettings(density, "sinc", "xy");
+    const xySinc = { ...density, ...waveformViewSettings(density, "sinc", "xy") };
     expect(resolveWaveformView(xySinc, "xy")).toBe("sinc");
     expect(resolveWaveformView(xySinc, "yt")).toBe("density");
     expect(waveformViewSettings(xySinc, "sinc", "yt")).toEqual({ viewMode: "sinc", ytDensity: false });

@@ -231,7 +231,7 @@ export function LegalModal(props: LegalModalProps) {
                   <li>
                     <code>localStorage[&quot;zeebench:settings:v1&quot;]</code> — UI preferences
                     (baud rate, theme, custom trace colors, Math/Protocol/FFT configuration, pinned
-                    metrics, UI tour state, and IDs of announcements already seen).
+                    metrics, the preview features setting, UI tour state, and IDs of announcements already seen).
                   </li>
                   <li>
                     <code>IndexedDB (&quot;zeebench-v1&quot;)</code> — Captures you choose to save

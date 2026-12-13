@@ -19,9 +19,9 @@ Browser-based **Web Serial / WebUSB** oscilloscope workbench for **Zeeweii** han
 - **Offline gallery & export** — `IndexedDB` persistence, drag-and-drop import (`.zwcap`, `.bin`, `.txt`, `.zwshot`, `.zwdump`), `.zwcap` CBOR save/load (compatible with `wm-tools`), PNG save/copy to clipboard, and calibrated CSV export.
 - **Configurable keyboard shortcuts** — sensible bench hotkeys for capture/freeze (`Space`), live streaming (`L` / `Shift+L`), DMM (`M`), zoom/pan (`R`, `=`, `-`, `←`/`→`), FFT/XY (`F`, `Shift+X`), channels & cursors (`1`, `2`, `C`, `X`, `Y`, `D`, `P`), and remote scope control (`Shift+Space`, `N`, `A`, `[`, `]`), all customizable via **Keys** (`?`) and saved in `localStorage`.
 
-### Single-capture density
+### Single-capture density (preview)
 
-Open **Demo Traces → Digital Phosphor → Load Demo**, then select **View → Density** in the Y-T toolbar. Each column groups samples from a short time interval in one capture. Brighter parts of the trace show where more samples landed. The centre line follows the median by default. It connects neighbouring columns where their bands overlap and breaks at gaps or separate signal levels.
+Enable **Preview features** in the bottom bar, open **Demo Traces → Digital Phosphor → Load Demo**, then select **View → Density** in the Y-T toolbar. Each column groups samples from a short time interval in one capture. Brighter parts of the trace show where more samples landed. The centre line follows the median by default. It connects neighbouring columns where their bands overlap and breaks at gaps or separate signal levels.
 
 **X res** sets the number of columns per horizontal grid division. The default **64/div** gives 768 columns across the 12 divisions, about 78 samples per column for a full 60k capture. Choose **8, 16 or 32/div** to see broader trends, or **128 or 256/div** for finer timing. **Auto** restores one column per logical pixel.
 
@@ -84,6 +84,8 @@ Updates download in the background. Once an update is ready, close all ZeeBench 
 ### What's New
 
 Open **What's New** beside **UI Tour** for the release notes included with this build. A small dot marks unseen updates for returning users. Opening the list clears the dot for the entries shown. **Show me where** highlights the relevant controls and returns to the list when you finish. If your browser doesn't offer **Install app**, the announcement shows installation instructions directly.
+
+**Preview features** are off by default. Use the checkbox in the bottom bar to show or hide experimental features and their What's New entries. ZeeBench remembers your choice in this browser. Experiments may change or be removed.
 
 When there are device-specific announcements, the list uses the connected family or your Link Setup selection. With **Auto** and no connection, only general updates appear. Choose **All updates** to browse the rest.
 

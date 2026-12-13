@@ -40,6 +40,7 @@ export interface ToolsModalProps {
   transportMode: TransportMode;
   hostPlatform: HostPlatform;
   theme: "dark" | "light";
+  previewFeaturesEnabled: boolean;
   ch1Color: string | null;
   ch2Color: string | null;
   supportsFlashBackup: boolean | null;
@@ -111,7 +112,8 @@ const DEMO_TRACES = [
     load: "onLoadPhosphorDemo",
     label: "Digital Phosphor",
     whatItDoes: "Phosphor draws frequently hit pixels brighter. The 60,000-sample AM signal has a bright core, a halo of Gaussian noise, and three rare glitches.",
-    tryIt: "Switch between Phosphor and Density. Density counts only recorded samples. Look for three isolated glitches above CH1, then turn the centre line off to inspect the noise.",
+    tryIt: "Switch between Line and Phosphor. Look for three isolated glitches above CH1.",
+    previewTryIt: "Compare Phosphor with Density, which counts only recorded samples. Turn the centre line off in Density to inspect the noise.",
   },
   {
     load: "onLoadSincDemo",
@@ -1215,6 +1217,9 @@ export function ToolsModal(props: ToolsModalProps) {
                 <strong>Try it</strong><br />
                 {demo.tryIt}
               </p>
+              {props.previewFeaturesEnabled && "previewTryIt" in demo && (
+                <p className="hint-text">{demo.previewTryIt}</p>
+              )}
             </div>
           </div>
         )}

@@ -35,8 +35,9 @@ import {
   normalizeShortcutsConfig,
   type KeyboardShortcutsConfig,
 } from "../model/shortcuts.ts";
+import { normalizeWaveformViewMode } from "../model/waveform-view.ts";
 import type { DeviceVariant } from "../parsers/screenshot.ts";
-import { featureIds, releases } from "../releases/catalogue.ts";
+import { featureIds, releases, withPreviewFeatures } from "../releases/catalogue.ts";
 import {
   normalizePersistenceMode,
   type PersistenceMode,
@@ -63,6 +64,7 @@ import {
 const DB_NAME = "zeebench-v1";
 const STORE_CAPTURES = "captures";
 const SETTINGS_KEY = "zeebench:settings:v1";
+const catalogueFeatureIds = featureIds(releases);
 
 export type ThemeMode = "dark" | "light" | "auto";
 export type LiveWaveformMode = "fast" | "full";
@@ -84,6 +86,7 @@ export interface AppSettings {
   protocol: ProtocolDecodeConfig;
   fft: FftConfig;
   deviceVariant: DeviceVariant;
+  previewFeaturesEnabled: boolean;
   viewMode: ViewMode;
   ytDensity: boolean;
   densityAreas: boolean;
@@ -122,6 +125,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   protocol: { ...DEFAULT_PROTOCOL_CONFIG },
   fft: { ...DEFAULT_FFT_CONFIG },
   deviceVariant: "dso3d12",
+  previewFeaturesEnabled: false,
   viewMode: "line",
   ytDensity: false,
   densityAreas: true,
@@ -140,8 +144,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   dmmShunt: { ...DEFAULT_DMM_SHUNT_CONFIG },
   shortcuts: { ...DEFAULT_SHORTCUTS_CONFIG, bindings: {} },
   tourSeen: false,
-  // Start fresh profiles (including Clear Local Browser Data) without a backlog.
-  seenFeatureIds: featureIds(releases),
+  // Start fresh profiles without a backlog for features that are already available.
+  seenFeatureIds: featureIds(withPreviewFeatures(releases)),
 };
 
 function normalizeAckWindow(value: unknown): number {
@@ -177,13 +181,15 @@ export function loadSettings(): AppSettings {
       ...DEFAULT_SETTINGS,
       ...parsed,
       // Profiles saved before What's New should see the first announcement.
-      seenFeatureIds: DEFAULT_SETTINGS.seenFeatureIds.filter((id) => seen.has(id)),
+      seenFeatureIds: catalogueFeatureIds.filter((id) => seen.has(id)),
       deviceFamily: normalizeDeviceFamily(parsed.deviceFamily),
       transportMode: normalizeTransportMode(parsed.transportMode),
       hasConnectedOnce: Boolean(parsed.hasConnectedOnce),
       windowsMhsNoticeDismissed: Boolean(parsed.windowsMhsNoticeDismissed),
       ackWindow: normalizeAckWindow(parsed.ackWindow),
       liveWaveformMode: parsed.liveWaveformMode === "full" ? "full" : "fast",
+      previewFeaturesEnabled: parsed.previewFeaturesEnabled === true,
+      viewMode: normalizeWaveformViewMode(parsed.viewMode),
       ytDensity: parsed.ytDensity === true,
       densityAreas: typeof parsed.densityAreas === "boolean" ? parsed.densityAreas : DEFAULT_SETTINGS.densityAreas,
       densityCenter: normalizeDensityCenter(parsed.densityCenter),
