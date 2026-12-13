@@ -97,6 +97,7 @@ export interface AppSettings {
   canvasFontScale: number;
   showScales: boolean;
   showBigReadouts: boolean;
+  inspectorOpen?: boolean;
   remoteControlOpen: boolean;
   pinnedMetrics: MetricKey[];
   beepOnCapture: boolean;
@@ -136,6 +137,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   canvasFontScale: 1,
   showScales: true,
   showBigReadouts: true,
+  inspectorOpen: true,
   remoteControlOpen: true,
   pinnedMetrics: [...DEFAULT_PINNED_METRICS],
   beepOnCapture: true,
@@ -196,6 +198,7 @@ export function loadSettings(): AppSettings {
       densityXResolution: normalizeDensityXResolution(parsed.densityXResolution),
       persistenceMode: normalizePersistenceMode(parsed.persistenceMode),
       canvasFontScale: normalizeCanvasFontScale(parsed.canvasFontScale),
+      inspectorOpen: typeof parsed.inspectorOpen === "boolean" ? parsed.inspectorOpen : DEFAULT_SETTINGS.inspectorOpen,
       remoteControlOpen: parsed.remoteControlOpen ?? DEFAULT_SETTINGS.remoteControlOpen,
       mathChannels,
       protocol: normalizeProtocolConfig(parsed.protocol),

@@ -106,26 +106,7 @@ body,
   overflow: hidden;
 }
 
-/* Top connection & capture toolbar */
-.top-bar {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 12px;
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
-}
-
-.top-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.brand-group,
+/* Shared toolbar controls */
 .ctrl-group {
   display: flex;
   flex-wrap: wrap;
@@ -286,31 +267,6 @@ button.ghost:hover:not(:disabled) {
   color: var(--text);
 }
 
-.repo-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 8px;
-  border-radius: 5px;
-  border: 1px solid transparent;
-  color: var(--muted);
-  text-decoration: none;
-  font-size: 12px;
-  transition: background 0.12s, color 0.12s, border-color 0.12s;
-}
-
-.repo-link:hover {
-  background: var(--btn-hover);
-  border-color: var(--border);
-  color: var(--text);
-}
-
-.theme-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
 .notice-banner {
   display: flex;
   align-items: center;
@@ -346,25 +302,14 @@ button.ghost:hover:not(:disabled) {
 
 /* Main workspace split */
 .workspace {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 1fr 278px;
+  grid-template-columns: minmax(0, 1fr) auto;
   grid-template-rows: minmax(0, 1fr);
   gap: 0;
   overflow: hidden;
-}
-
-@media (max-width: 960px) {
-  .workspace {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(max-content, 1fr) max-content;
-    overflow-y: auto;
-  }
-
-  .workspace > .inspector {
-    overflow-y: visible;
-  }
 }
 
 /* Viewport column */
@@ -373,7 +318,7 @@ button.ghost:hover:not(:disabled) {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  border-right: 1px solid var(--border);
+  overflow: auto;
 }
 
 .waveform-history-bar {
@@ -610,6 +555,8 @@ button.ghost:hover:not(:disabled) {
 
 /* Measurement right sidebar */
 .inspector {
+  width: 278px;
+  border-left: 1px solid var(--border);
   background: var(--surface);
   min-height: 0;
   overflow-y: auto;
@@ -617,6 +564,47 @@ button.ghost:hover:not(:disabled) {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.inspector[hidden] {
+  display: none;
+}
+
+.inspector-backdrop {
+  position: absolute;
+  inset: 0;
+  background: var(--tour-backdrop);
+  z-index: 41;
+}
+
+.inspector-drawer {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: min(320px, 100%);
+  z-index: 42;
+  overscroll-behavior: contain;
+  box-shadow: var(--tour-card-shadow);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .inspector-drawer:not([hidden]) {
+    animation: inspector-slide-in 150ms ease-out;
+  }
+}
+
+@keyframes inspector-slide-in {
+  from { transform: translateX(100%); }
+}
+
+.inspector-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.inspector-heading button {
+  font-size: 16px;
+  line-height: 1;
 }
 
 .panel-section {
@@ -2926,18 +2914,6 @@ button.diag-toggle-unread:hover:not(:disabled) {
 
 
 /* Disclaimer & Privacy links and modal */
-.legal-footer-links {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-
-.legal-link-btn {
-  padding: 3px 6px;
-  font-size: 11.5px;
-  color: var(--muted);
-}
-
 .stage-welcome-legal {
   font-size: 11px;
   color: var(--muted);

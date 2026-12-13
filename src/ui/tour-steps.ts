@@ -48,15 +48,15 @@ export const UI_TOUR_STEPS: readonly TourStep[] = [
     targetId: "usb-bar",
     title: "USB Connection & Link",
     summary:
-      "Connect to a CH340 Zeeweii scope over Web Serial (desktop default) or WebUSB (Android default / optional WinUSB on Windows).",
+      "Connect a Zeeweii scope over Web Serial or WebUSB, or try OpenOSC over Web Serial.",
     bullets: [
       {
         label: "Connect",
-        text: "First-time Connect opens a method picker comparing Web Serial vs WebUSB and remembers your choice for one-click Connect & Reconnect later.",
+        text: "Choose your device family and connection method on first use. Reconnect uses a previously authorized device.",
       },
       {
         label: "Link Setup",
-        text: "Configure Target baud (1.5M / 2M), Auto-baud (uncheck for 115200 passive/stock mode), DATA_ACK window, legacy Gallery variant, OS setup guides, and HELLO / Switch Baud.",
+        text: "Click the Offline or Connected badge to change connection settings, check setup instructions or adjust Zeeweii baud and Gallery options.",
       },
     ],
     placement: "bottom",
@@ -65,21 +65,21 @@ export const UI_TOUR_STEPS: readonly TourStep[] = [
   {
     id: "capture-live",
     targetId: "capture-controls",
-    title: "Capture, Live Streaming & DMM",
+    title: "Capture & Live Streaming",
     summary:
-      "Pull single frames or stream live from ZeeTweak 5.x, while passive 2048 B Gallery pushes and stock ASCII dumps are captured automatically.",
+      "Click the main button to read a waveform or start streaming. Use the arrow beside it for more options on supported scopes.",
     bullets: [
       {
-        label: "LCD vs FPGA",
-        text: "LCD Screenshot grabs the 320×240 screen image; FPGA Capture fetches raw sample data (up to 60k pts) for zooming, math, and decoding.",
+        label: "Capture",
+        text: "Read raw samples for zooming, math and decoding. Choose LCD Screenshot from the arrow menu for a 320×240 image instead.",
       },
       {
-        label: "Live modes",
-        text: "Live LCD and Live Waveform stream continuously — click Freeze to Gallery whenever you want to keep a frame.",
+        label: "Live",
+        text: "Choose Fast envelopes, full 60k waveforms or Live LCD. Use Freeze to Gallery to keep a preview.",
       },
       {
-        label: "Multimeter (DMM)",
-        text: "Switches to the FS9922 @ 2400 baud bench readout & trend chart (also auto-detected when you enter fullscreen DMM on the scope).",
+        label: "Passive capture",
+        text: "Zeeweii Gallery pushes and stock ASCII dumps arrive automatically.",
       },
     ],
     placement: "bottom",
@@ -90,7 +90,7 @@ export const UI_TOUR_STEPS: readonly TourStep[] = [
     targetId: "tools-controls",
     title: "Scope Tools & Offline Demos",
     summary:
-      "Utilities for bulk flash extraction, backups, firmware checks, and built-in sample waveforms.",
+      "Open Tools for flash extraction, backups, firmware checks and built-in sample waveforms.",
     bullets: [
       {
         label: "Arb Wave",
@@ -112,6 +112,17 @@ export const UI_TOUR_STEPS: readonly TourStep[] = [
     placement: "bottom",
     padding: 6,
     showDemoAction: true,
+  },
+  {
+    id: "more",
+    targetId: "more-controls",
+    title: "More options",
+    summary: "Open More (⋯) for this tour, keyboard shortcuts, the DSO3D12 key guide, appearance and capture preferences.",
+    bullets: [
+      { label: "What’s New", text: "A dot marks unread updates. Enable Preview features here to try experimental features." },
+      { label: "App and resources", text: "Find GitHub, Disclaimer and Privacy here. Install app appears when your browser offers it." },
+    ],
+    placement: "bottom",
   },
   {
     id: "stage-gestures",
@@ -169,8 +180,12 @@ export const UI_TOUR_STEPS: readonly TourStep[] = [
     targetId: "inspector",
     title: "Inspector: Scales, Math, Decode & Metrics",
     summary:
-      "Detailed configuration and live readouts for the active capture.",
+      "Use Inspector in the top bar to show or hide these controls. On narrow screens the panel opens over the waveform.",
     bullets: [
+      {
+        label: "Other panels",
+        text: "Use DMM for the multimeter view. Supported scopes also offer Remote controls and a Mini-DMM strip in the top bar.",
+      },
       {
         label: "Scales",
         text: "Auto-populated from capture metadata; editable for uncalibrated stock ASCII dumps.",

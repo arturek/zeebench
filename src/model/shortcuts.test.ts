@@ -16,6 +16,13 @@ import {
 } from "./shortcuts.ts";
 
 describe("keyboard shortcuts model", () => {
+  it("adds the inspector shortcut without taking over an existing custom binding", () => {
+    expect(matchShortcutAction(DEFAULT_SHORTCUTS_CONFIG, "I")?.id).toBe("toggleInspector");
+    const config = normalizeShortcutsConfig({ bindings: { cycleTheme: "i" } });
+    expect(matchShortcutAction(config, "I")?.id).toBe("cycleTheme");
+    expect(getEffectiveBinding(config, "toggleInspector")).toBe("");
+  });
+
   it("defines unique, non-empty, canonical defaults for every action", () => {
     const seen = new Set<string>();
     for (const def of SHORTCUT_ACTIONS) {

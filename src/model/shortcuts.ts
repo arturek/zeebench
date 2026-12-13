@@ -42,6 +42,7 @@ export type ShortcutActionId =
   | "savePng"
   | "copyPng"
   | "toggleLog"
+  | "toggleInspector"
   | "cycleTheme"
   | "openShortcuts";
 
@@ -321,6 +322,13 @@ export const SHORTCUT_ACTIONS: readonly ShortcutActionDef[] = [
     defaultBinding: "Alt+L",
   },
   {
+    id: "toggleInspector",
+    category: "workbench",
+    label: "Toggle Inspector",
+    description: "Show or hide scales, math, decoding and measurements beside the waveform.",
+    defaultBinding: "I",
+  },
+  {
     id: "cycleTheme",
     category: "workbench",
     label: "Cycle Theme (Dark / Light / Auto)",
@@ -531,6 +539,10 @@ export function normalizeShortcutsConfig(raw: unknown): KeyboardShortcutsConfig 
     }
   }
 
+  // An older profile may already use I for another command.
+  if (bindings.toggleInspector === undefined && Object.values(bindings).includes("I")) {
+    bindings.toggleInspector = "";
+  }
   return { enabled, bindings };
 }
 

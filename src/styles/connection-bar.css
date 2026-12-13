@@ -1,0 +1,182 @@
+.connection-bar,
+.connection-bar-group,
+.connection-split {
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.connection-bar {
+  position: relative;
+  z-index: 45;
+  flex: 0 0 auto;
+  gap: 12px;
+  min-height: 40px;
+  padding: 4px 10px;
+  overflow-x: auto;
+  scroll-padding-right: 40px;
+  scrollbar-width: thin;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.connection-bar-group {
+  flex: 0 0 auto;
+  gap: 5px;
+}
+
+.connection-bar-group:empty,
+.connection-split:empty {
+  display: none;
+}
+
+.connection-bar-actions {
+  margin-left: auto;
+}
+
+.connection-more-wrap {
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  background: var(--surface);
+  box-shadow: -5px 0 0 var(--surface);
+}
+
+.connection-bar button.connection-status {
+  background: var(--bg);
+}
+
+.connection-bar button.connection-status:hover {
+  background: var(--btn-hover);
+}
+
+.connection-split:has(> button + .connection-popover) > button {
+  border-radius: 5px 0 0 5px;
+}
+
+.connection-split > button + .connection-popover > button {
+  border-left: 0;
+  border-radius: 0 5px 5px 0;
+}
+
+.connection-popover > button[aria-expanded="true"] {
+  border-color: var(--border-hi);
+  background: var(--btn-hover);
+}
+
+.connection-popover-content {
+  position: fixed;
+  z-index: 45;
+  display: grid;
+  gap: 2px;
+  min-width: min(185px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 5px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-hi);
+  border-radius: 7px;
+  box-shadow: var(--tour-card-shadow);
+}
+
+.connection-popover-content[hidden] {
+  display: none;
+}
+
+.connection-popover-content > button,
+.connection-popover-content > a {
+  padding: 5px 8px;
+  text-align: left;
+  white-space: normal;
+  color: var(--text);
+  border-color: transparent;
+  background: transparent;
+}
+
+.connection-popover-content > button:focus-visible,
+.connection-popover-content > a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.connection-popover-content > a {
+  border: 1px solid transparent;
+  border-radius: 5px;
+  font-size: 12px;
+  text-decoration: none;
+}
+
+.connection-popover-content > a:hover {
+  border-color: var(--border-hi);
+  background: var(--btn-hover);
+}
+
+.connection-popover-content > .check-label,
+.connection-transfer-mode {
+  padding: 5px 8px;
+}
+
+.connection-popover-content > .connection-section {
+  border-top: 1px solid var(--border);
+  margin-top: 3px;
+  padding-top: 8px;
+}
+
+.connection-transfer-mode {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  white-space: normal;
+}
+
+.connection-more {
+  font-weight: 700;
+}
+
+.connection-more .whats-new-dot {
+  position: absolute;
+  top: 0;
+  right: -5px;
+  margin: 0;
+}
+
+@media (max-width: 1399px) {
+  .connection-poll-rate {
+    display: none;
+  }
+}
+
+@media (max-width: 1279px) {
+  .connection-freeze-detail {
+    display: none;
+  }
+
+  .connection-bar {
+    gap: 6px;
+    padding-inline: 5px;
+  }
+
+  .connection-bar-group > button,
+  .connection-split > button,
+  .connection-popover > button {
+    padding-inline: 5px;
+  }
+
+  .connection-bar-group {
+    gap: 3px;
+  }
+}
+
+@media (max-width: 1099px) {
+  .connection-bar:has(.badge.live) .brand {
+    display: none;
+  }
+}
+
+@media (max-width: 999px) {
+  .connection-bar:has(.badge.live) .connection-state {
+    display: none;
+  }
+}

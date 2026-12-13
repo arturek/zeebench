@@ -17,11 +17,17 @@ Browser-based **Web Serial / WebUSB** oscilloscope workbench for **Zeeweii** han
 - **Tools** — **Scope Gallery (Flash)** bulk importer (`0x17 PERSIST` over `0x080BF000..0x080DF7FF` in ~1–2 s or offline `.zwflsh`/`.bin` extraction with rendered waveform thumbnails, one-click Workbench import, individual PNG save, bulk PNG `.zip` export, and `.zwcap` export), live Persistent Flash Backup (`0x17 PERSIST` → `ZWFLSH` with progress bar, region CRC-32/SHA-256 table, `.bin` / `.zwflsh` / manifest `.json` downloads, plus offline `.zwflsh` inspection), an offline `.fls` firmware validator + **experimental** W806 XMODEM-1K WebUSB flasher (strictly enforcing `0x08010000..0x08096000` app-only safety bounds), and built-in **Demo Traces** for waveform, spectrum, and protocol analysis.
 - **Waveform History** — browse up to 120 recent Fast (300-column envelope) or full 60k Live Waveform frames with shared zoom and vertical adjustments. Enable phosphor persistence in Y-T or XY to replay earlier sweeps using their capture timing. **Save history** exports a `.zwhist` archive (ZIP) with individual `.zwenv` and `.zwdump` files plus `history.json` with frame order, timestamps, and shared view. Use **Open File** or drag the archive onto the plot to replace the current history. You can also save individual frames to the Gallery.
 - **Offline gallery & export** — `IndexedDB` persistence, drag-and-drop import (`.zwcap`, `.bin`, `.txt`, `.zwshot`, `.zwdump`), `.zwcap` CBOR save/load (compatible with `wm-tools`), PNG save/copy to clipboard, and calibrated CSV export.
-- **Configurable keyboard shortcuts** — sensible bench hotkeys for capture/freeze (`Space`), live streaming (`L` / `Shift+L`), DMM (`M`), zoom/pan (`R`, `=`, `-`, `←`/`→`), FFT/XY (`F`, `Shift+X`), channels & cursors (`1`, `2`, `C`, `X`, `Y`, `D`, `P`), and remote scope control (`Shift+Space`, `N`, `A`, `[`, `]`), all customizable via **Keys** (`?`) and saved in `localStorage`.
+- **Configurable keyboard shortcuts** — sensible bench hotkeys for capture/freeze (`Space`), live streaming (`L` / `Shift+L`), DMM (`M`), zoom/pan (`R`, `=`, `-`, `←`/`→`), FFT/XY (`F`, `Shift+X`), channels & cursors (`1`, `2`, `C`, `X`, `Y`, `D`, `P`), and remote scope control (`Shift+Space`, `N`, `A`, `[`, `]`), all customizable via **More (⋯) → Keyboard Shortcuts** (`?`) and saved in `localStorage`.
+
+### Workbench toolbar
+
+Click the **Offline** or **Connected** badge for **Link Setup**. Use **Connect ▾** to reconnect to a previously authorized device. **Capture** reads a waveform and **Live** starts streaming. On supported scopes, their arrows offer LCD screenshots, Live LCD and the waveform transfer mode. **Tools** contains the generator, scope gallery, backup, firmware and demo tabs.
+
+Toggle **Inspector** (`I`) to give the waveform the full width of the window. ZeeBench remembers this setting on desktop. At 1100 px or narrower the inspector starts closed and opens over the plot. Press `Esc` or click outside the drawer to dismiss it.
 
 ### Single-capture density (preview)
 
-Enable **Preview features** in the bottom bar, open **Demo Traces → Digital Phosphor → Load Demo**, then select **View → Density** in the Y-T toolbar. Each column groups samples from a short time interval in one capture. Brighter parts of the trace show where more samples landed. The centre line follows the median by default. It connects neighbouring columns where their bands overlap and breaks at gaps or separate signal levels.
+Enable **More (⋯) → Preview features**, open **Tools → Demo Traces → Digital Phosphor → Load Demo**, then select **View → Density** in the Y-T toolbar. Each column groups samples from a short time interval in one capture. Brighter parts of the trace show where more samples landed. The centre line follows the median by default. It connects neighbouring columns where their bands overlap and breaks at gaps or separate signal levels.
 
 **X res** sets the number of columns per horizontal grid division. The default **64/div** gives 768 columns across the 12 divisions, about 78 samples per column for a full 60k capture. Choose **8, 16 or 32/div** to see broader trends, or **128 or 256/div** for finer timing. **Auto** restores one column per logical pixel.
 
@@ -43,7 +49,7 @@ During zoom and pan, ZeeBench moves the previous density image with the grid whi
 
 In **Fast** and **60k** modes, **FPS** shows how many waveform frames per second ZeeBench accepts into history. **polls/s** also counts completed requests that returned `BUSY`. These replies leave the trace and history unchanged.
 
-The **LIVE** badge next to the active baud rate shows the acquisition state.
+The **LIVE** badge shows the acquisition state. Hover over it to see the poll rate on smaller screens.
 
 - **Acquiring** (green) means frames are coming in.
 - **Intermittent** (amber) means some frames are arriving, but at least 75% of recent replies were `BUSY`. ZeeBench checks the last second of replies, requires at least four, and returns to green below 65% to avoid flicker.
@@ -75,7 +81,7 @@ To try a decoder with a synthetic capture, choose a waveform in **Demo Traces** 
 
 ### Install and use offline
 
-Open [ZeeBench](https://zeebench.oritio.com/) while online. Choose **Install app** when it appears in the toolbar, or use your browser's install or **Add to Home Screen** command. Installation opens the workbench in its own window. Device access still depends on browser and driver support.
+Open [ZeeBench](https://zeebench.oritio.com/) while online. Choose **More (⋯) → Install app** when available, or use your browser's install or **Add to Home Screen** command. Installation opens the workbench in its own window. Device access still depends on browser and driver support.
 
 After the first successful online load and service worker setup, you can reopen the workbench offline, even without installing it. Demo traces, local imports, saved captures, exports, the DSO3D12 key guide and the privacy page work offline. Downloading firmware patches and opening external links require a connection.
 
@@ -83,9 +89,9 @@ Updates download in the background. Once an update is ready, close all ZeeBench 
 
 ### What's New
 
-Open **What's New** beside **UI Tour** for the release notes included with this build. A small dot marks unseen updates for returning users. Opening the list clears the dot for the entries shown. **Show me where** highlights the relevant controls and returns to the list when you finish. If your browser doesn't offer **Install app**, the announcement shows installation instructions directly.
+Open **More (⋯) → What's New** for the release notes included with this build. A small dot marks unseen updates for returning users. Opening the list clears the dot for the entries shown. **Show me where** highlights the relevant controls and returns to the list when you finish. If your browser doesn't offer **Install app**, the announcement shows installation instructions directly.
 
-**Preview features** are off by default. Use the checkbox in the bottom bar to show or hide experimental features and their What's New entries. ZeeBench remembers your choice in this browser. Experiments may change or be removed.
+**Preview features** are off by default. Use the checkbox in **More (⋯)** to show or hide experimental features and their What's New entries. ZeeBench remembers your choice in this browser. Experiments may change or be removed.
 
 When there are device-specific announcements, the list uses the connected family or your Link Setup selection. With **Auto** and no connection, only general updates appear. Choose **All updates** to browse the rest.
 

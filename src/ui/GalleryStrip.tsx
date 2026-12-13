@@ -1,8 +1,5 @@
-import { useId, useRef } from "react";
+import { useRef } from "react";
 import { getSampleCount, type CaptureItem } from "../model/capture.ts";
-import type { LegalTab } from "./LegalModal.tsx";
-
-const PREVIEW_DESCRIPTION = "Try experimental features that may change or be removed.";
 
 export interface GalleryStripProps {
   captures: readonly CaptureItem[];
@@ -12,8 +9,6 @@ export interface GalleryStripProps {
   canExportWaveform: boolean;
   canExportZwCap: boolean;
   canExportAny: boolean;
-  beepEnabled: boolean;
-  previewFeaturesEnabled: boolean;
   logOpen: boolean;
   unreadFpgaDiagnostics: number;
   undoLabel: string | null;
@@ -26,10 +21,7 @@ export interface GalleryStripProps {
   onSavePng: () => void;
   onCopyPng: () => void;
   onExportCsv: () => void;
-  onToggleBeep: (val: boolean) => void;
-  onTogglePreviewFeatures: (enabled: boolean) => void;
   onToggleLog: () => void;
-  onOpenLegal: (tab: LegalTab) => void;
 }
 
 function tagFor(cap: CaptureItem): { label: string; cls: string; detail: string } {
@@ -54,7 +46,6 @@ function tagFor(cap: CaptureItem): { label: string; cls: string; detail: string 
 
 export function GalleryStrip(props: GalleryStripProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const previewDescriptionId = useId();
   const unread = props.unreadFpgaDiagnostics;
   const unreadLabel = unread ? `${unread} unread FPGA transfer ${unread === 1 ? "diagnostic" : "diagnostics"}` : undefined;
 
@@ -153,14 +144,6 @@ export function GalleryStrip(props: GalleryStripProps) {
         </div>
 
         <div className="ctrl-group">
-          <label className="check-label">
-            <input
-              type="checkbox"
-              checked={props.beepEnabled}
-              onChange={(e) => props.onToggleBeep(e.target.checked)}
-            />
-            Beep on capture
-          </label>
           <button
             onClick={props.onToggleLog}
             className={unread ? "diag-toggle-unread" : undefined}
@@ -171,38 +154,6 @@ export function GalleryStrip(props: GalleryStripProps) {
             {unread > 0 && <span className="diag-unread-count" aria-hidden="true">{unread}</span>}
           </button>
           {import.meta.env.DEV && <span className="diag-announcement" role="status">{unreadLabel}</span>}
-          <label className="check-label" title={PREVIEW_DESCRIPTION}>
-            <input
-              type="checkbox"
-              checked={props.previewFeaturesEnabled}
-              aria-describedby={previewDescriptionId}
-              onChange={(e) => props.onTogglePreviewFeatures(e.target.checked)}
-            />
-            Preview features
-          </label>
-          <span id={previewDescriptionId} hidden>{PREVIEW_DESCRIPTION}</span>
-          <div className="sep" />
-          <div className="legal-footer-links">
-            <button
-              type="button"
-              className="ghost legal-link-btn"
-              title="Use at your own risk — view Disclaimer & Terms of Use"
-              onClick={() => props.onOpenLegal("disclaimer")}
-            >
-              Disclaimer
-            </button>
-            <span className="stage-welcome-sep" aria-hidden="true">
-              ·
-            </span>
-            <button
-              type="button"
-              className="ghost legal-link-btn"
-              title="Local storage & Cloudflare Web Analytics privacy notice"
-              onClick={() => props.onOpenLegal("privacy")}
-            >
-              Privacy
-            </button>
-          </div>
         </div>
       </div>
     </footer>

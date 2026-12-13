@@ -82,6 +82,7 @@ import { PinnedMetricsBar } from "./PinnedMetricsBar.tsx";
 import { ZoomMinimap } from "./ZoomMinimap.tsx";
 
 export interface ScopeViewportProps {
+  inert: boolean;
   capture: CaptureItem | null;
   scale: ResolvedScale;
   plotMode: PlotMode;
@@ -1171,7 +1172,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
   const showPinnedBar = Boolean(props.showBigReadouts && capture && !isLcd);
 
   return (
-    <div className="viewport-col">
+    <div className="viewport-col" inert={props.inert}>
       {showPinnedBar && capture ? (
         <PinnedMetricsBar
           capture={capture}
@@ -1339,7 +1340,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
                   className={!props.tourSeen ? "tour-propose-btn" : ""}
                   onClick={props.onStartTour}
                 >
-                  Start UI Tour (7 steps)
+                  Start UI Tour
                 </button>
               </div>
 

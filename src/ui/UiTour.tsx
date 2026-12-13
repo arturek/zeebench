@@ -26,8 +26,15 @@ function getViewport(): Size {
   };
 }
 
-function findTargetElement(targetId: string): HTMLElement | null {
+function findControl(targetId: string): HTMLElement | null {
   return document.querySelector<HTMLElement>(`[data-tour="${targetId}"]`);
+}
+
+function findTargetElement(targetId: string): HTMLElement | null {
+  const control = findControl(targetId);
+  // Only offer the walkthrough when the control exists, even if its menu is closed.
+  const anchor = control?.dataset.tourAnchor;
+  return anchor ? findControl(anchor) : control;
 }
 
 function getTargetRect(el: HTMLElement, requireVisible: boolean): DOMRect | null {
@@ -123,7 +130,8 @@ export function UiTour({
     const r = el ? getTargetRect(el, isFocusedTour) : null;
     if (el && r) {
       const vp = getViewport();
-      if (r.top < 0 || r.bottom > vp.height || r.left < 0 || r.right > vp.width) {
+      // Respect the header's scroll padding so the sticky More button never covers a target.
+      if (el.closest(".top-bar") || r.top < 0 || r.bottom > vp.height || r.left < 0 || r.right > vp.width) {
         el.scrollIntoView({ block: "nearest", inline: "nearest" });
       }
     }
@@ -142,7 +150,9 @@ export function UiTour({
     const obs =
       typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => measure()) : null;
     const targetEl = step ? findTargetElement(step.targetId) : null;
+    const control = step ? findControl(step.targetId) : null;
     if (obs && targetEl) obs.observe(targetEl);
+    if (obs && control && control !== targetEl) obs.observe(control);
     if (obs && cardRef.current) obs.observe(cardRef.current);
 
     // Watch only the target's path. Live capture updates elsewhere in the
@@ -158,11 +168,11 @@ export function UiTour({
             });
           })
         : null;
-    for (let node = targetEl; mutations && node; node = node.parentElement) {
+    for (let node = control; mutations && node; node = node.parentElement) {
       mutations.observe(node, {
         childList: true,
         attributes: true,
-        attributeFilter: ["class", "style", "hidden", "open", "data-tour"],
+        attributeFilter: ["class", "style", "hidden", "open", "data-tour", "data-tour-anchor"],
       });
     }
 

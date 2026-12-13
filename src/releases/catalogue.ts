@@ -53,7 +53,7 @@ export const releases: readonly Release[] = [
         title: "Install ZeeBench and work offline",
         summary: "Install ZeeBench to open it in its own window. After the first online setup, you can also analyse saved captures and export results offline without installing anything.",
         details: [
-          "Choose Install app in the toolbar when available, or look for Install or Add to Home Screen in your browser’s menu.",
+          "Choose More (⋯) → Install app when available, or look for Install or Add to Home Screen in your browser’s menu.",
           "Let the workbench finish loading online before going offline. Firmware patch downloads and external links still need a connection.",
         ],
         tour: [
@@ -62,7 +62,7 @@ export const releases: readonly Release[] = [
             targetId: "install-app",
             placement: "bottom",
             title: "Install ZeeBench",
-            summary: "Choose Install app to open your browser’s installation prompt. You can then launch ZeeBench directly in its own window.",
+            summary: "Open More (⋯) and choose Install app to open your browser’s installation prompt. You can then launch ZeeBench directly in its own window.",
           },
         ],
       },

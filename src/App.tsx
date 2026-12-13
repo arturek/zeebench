@@ -240,6 +240,8 @@ function isFirmwareTab(tab: ToolsTab | null): boolean {
   return tab === "firmware" || tab === "patch";
 }
 
+const INSPECTOR_DRAWER_QUERY = "(max-width: 1100px)";
+
 export function App() {
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [captures, setCaptures] = useState<CaptureItem[]>([]);
@@ -379,6 +381,36 @@ export function App() {
     });
   }, []);
   const [logOpen, setLogOpen] = useState(false);
+  // Narrow windows get a temporary drawer without overwriting the desktop preference.
+  const [narrow, setNarrow] = useState(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia(INSPECTOR_DRAWER_QUERY).matches
+      : false,
+  );
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const inspectorOpen = narrow ? drawerOpen : (settings.inspectorOpen ?? true);
+  const closeDrawer = useCallback(() => {
+    setDrawerOpen(false);
+    document.querySelector<HTMLButtonElement>('[aria-controls="measurement-panel"]')?.focus();
+  }, []);
+  const toggleInspector = () => {
+    if (drawerOpen) closeDrawer();
+    else if (narrow) setDrawerOpen(true);
+    else setSettings((s) => ({ ...s, inspectorOpen: !(s.inspectorOpen ?? true) }));
+  };
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const query = window.matchMedia(INSPECTOR_DRAWER_QUERY);
+    const onChange = () => {
+      setNarrow(query.matches);
+      setDrawerOpen(false);
+    };
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }, []);
+  useEffect(() => {
+    if (dmmViewOpen || tourOpen) setDrawerOpen(false);
+  }, [dmmViewOpen, tourOpen]);
   const [systemLight, setSystemLight] = useState<boolean>(() =>
     typeof window !== "undefined" && typeof window.matchMedia === "function"
       ? window.matchMedia("(prefers-color-scheme: light)").matches
@@ -3456,6 +3488,9 @@ export function App() {
       case "toggleLog":
         toggleDiagnosticLog();
         return;
+      case "toggleInspector":
+        if (!dmmViewOpen) toggleInspector();
+        return;
       case "toggleDmm":
         if (!busy || dmmViewOpen) handleToggleDmm();
         return;
@@ -3638,6 +3673,18 @@ export function App() {
     flashingActive;
 
   useEffect(() => {
+    if (!drawerOpen || modalOrTourOpen) return;
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      if (document.querySelector(".color-popover")) return;
+      event.preventDefault();
+      closeDrawer();
+    };
+    window.addEventListener("keydown", dismiss);
+    return () => window.removeEventListener("keydown", dismiss);
+  }, [drawerOpen, modalOrTourOpen, closeDrawer]);
+
+  useEffect(() => {
     if (!shortcutsConfig.enabled || modalOrTourOpen) return;
 
     const onKeyDown = (e: KeyboardEvent): void => {
@@ -3680,6 +3727,13 @@ export function App() {
         miniDmmVisible={miniDmmVisible}
         miniDmmEnabledOnScope={miniDmmEnabledOnScope}
         remoteControlVisible={remoteControlVisible}
+        inspectorOpen={inspectorOpen}
+        onToggleInspector={toggleInspector}
+        beepEnabled={settings.beepOnCapture}
+        previewFeaturesEnabled={previewFeaturesEnabled}
+        onToggleBeep={(beepOnCapture) => setSettings((s) => ({ ...s, beepOnCapture }))}
+        onTogglePreviewFeatures={(previewFeaturesEnabled) => setSettings((s) => ({ ...s, previewFeaturesEnabled }))}
+        onOpenLegal={setLegalTab}
         themeMode={themeMode}
         deviceVariant={settings.deviceVariant}
         pollMode={pollMode}
@@ -3754,6 +3808,7 @@ export function App() {
       ) : (
         <main className="workspace">
           <ScopeViewport
+            inert={drawerOpen}
             openOscConnected={openOscSession !== null}
             waveformHistorySlot={
               waveformHistory.length > 0 && (
@@ -3990,7 +4045,13 @@ export function App() {
             onFilesDropped={(files) => void handleOpenFiles(files)}
           />
 
+          {drawerOpen && (
+            <div className="inspector-backdrop" aria-hidden="true" onClick={closeDrawer} />
+          )}
           <MeasurementPanel
+            open={inspectorOpen}
+            drawer={narrow}
+            onClose={closeDrawer}
             capture={activeCapture}
             scale={resolvedScale}
             manualScale={settings.manualScale}
@@ -4036,8 +4097,6 @@ export function App() {
         canExportWaveform={Boolean(activeCapture && activeCapture.kind !== "lcd-screenshot")}
         canExportZwCap={Boolean(activeCapture && !activeCapture.timing && activeCapture.kind !== "lcd-screenshot")}
         canExportAny={activeCapture !== null}
-        beepEnabled={settings.beepOnCapture}
-        previewFeaturesEnabled={previewFeaturesEnabled}
         logOpen={logOpen}
         unreadFpgaDiagnostics={unreadFpgaDiagnostics}
         undoLabel={deletedUndo?.title ?? null}
@@ -4054,10 +4113,7 @@ export function App() {
         onSavePng={() => void handleSavePng()}
         onCopyPng={() => void handleCopyPng()}
         onExportCsv={handleExportCsv}
-        onToggleBeep={(beepOnCapture) => setSettings((s) => ({ ...s, beepOnCapture }))}
-        onTogglePreviewFeatures={(previewFeaturesEnabled) => setSettings((s) => ({ ...s, previewFeaturesEnabled }))}
         onToggleLog={() => toggleDiagnosticLog()}
-        onOpenLegal={(tab) => setLegalTab(tab)}
       />
 
       {logOpen && (

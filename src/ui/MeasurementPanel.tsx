@@ -90,6 +90,9 @@ import { DualRangeSlider } from "./DualRangeSlider.tsx";
 import { ProtocolSelector } from "./ProtocolSelector.tsx";
 
 export interface MeasurementPanelProps {
+  open: boolean;
+  drawer: boolean;
+  onClose: () => void;
   capture: CaptureItem | null;
   scale: ResolvedScale;
   manualScale: ManualScale;
@@ -200,6 +203,9 @@ function ModbusPacketFields({ packet, direction }: {
 }
 
 export function MeasurementPanel({
+  open,
+  drawer,
+  onClose,
   capture,
   scale,
   manualScale,
@@ -418,7 +424,20 @@ export function MeasurementPanel({
   };
 
   return (
-    <aside className="inspector" aria-label="Measurements and scales" data-tour="inspector">
+    <aside
+      id="measurement-panel"
+      hidden={!open}
+      className={drawer ? "inspector inspector-drawer" : "inspector"}
+      aria-label="Measurements and scales"
+      data-tour="inspector"
+      data-tour-anchor={open ? undefined : "inspector-toggle"}
+    >
+      {drawer && open && (
+        <div className="inspector-heading">
+          <strong>Inspector</strong>
+          <button type="button" autoFocus aria-label="Close inspector" onClick={onClose}>×</button>
+        </div>
+      )}
       {/* Scale Configuration */}
       <section className="panel-section">
         <h3>

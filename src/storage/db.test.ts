@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SETTINGS, loadSettings, saveSettings } from "./db.ts";
 
-describe("preview and waveform Density settings", () => {
+describe("workbench settings", () => {
   const key = "zeebench:settings:v1";
 
   afterEach(() => vi.unstubAllGlobals());
@@ -14,6 +14,15 @@ describe("preview and waveform Density settings", () => {
     });
     return entries;
   }
+
+  it("defaults the desktop inspector to open and remembers an explicit collapse", () => {
+    fakeLocalStorage({});
+    expect(loadSettings().inspectorOpen).toBe(true);
+    fakeLocalStorage({ inspectorOpen: "false" });
+    expect(loadSettings().inspectorOpen).toBe(true);
+    saveSettings({ ...DEFAULT_SETTINGS, inspectorOpen: false });
+    expect(loadSettings().inspectorOpen).toBe(false);
+  });
 
   it("uses defaults for old profiles and preserves their shared waveform view", () => {
     fakeLocalStorage({ viewMode: "phosphor" });
