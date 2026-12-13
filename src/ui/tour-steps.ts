@@ -152,7 +152,7 @@ export const UI_TOUR_STEPS: readonly TourStep[] = [
     targetId: "viewport-controls",
     title: "Display, Cursors & Plot Modes",
     summary:
-      "Quick toggles for what is drawn on the canvas and how samples are rendered.",
+      "Toggle traces and switch between Y-T, XY, and FFT from the waveform toolbar.",
     bullets: [
       {
         label: "Channels & Colors",
@@ -160,16 +160,16 @@ export const UI_TOUR_STEPS: readonly TourStep[] = [
       },
       {
         label: "Cursors",
-        text: "Cursor X/Y are draggable pink measurement cursors; Dev X/Y overlay the green cursors stored in scope captures.",
+        text: "Open Cursors to enable the draggable pink X and Y cursors. Use Display → Dev X / Dev Y to show the green cursors stored in a scope capture.",
       },
       {
-        label: "Modes & Buffers",
-        text: "Pick Line, Phosphor, Sinc, Dot, or Smooth rendering, enable Multi-Frame Persist (1s/3s/10s/∞) to overlay live sweeps, toggle Decode, XY, or FFT spectrum mode, show/hide Scales and top Readouts, or switch Screen Window to inspect the full FPGA buffer.",
+        label: "Display & Decode",
+        text: "Open Display for rendering, persistence, scales, pinned readouts, and mode-specific settings. Use Screen Window there to switch between the scope LCD window and the full FPGA buffer. Decode toggles the protocol overlay in Y-T.",
       },
       {
         label: "Waveform Density",
         preview: true,
-        text: "In Y-T, choose View → Density to see how often a raw sweep visited each voltage. Areas fills between nearby samples within the measured range. Switch it off for dots, or zoom in to see the Line trace.",
+        text: "In Y-T, open Display and choose View → Density to see how often a raw sweep visited each voltage. Areas fills between nearby samples within the measured range. Switch it off for dots, or zoom in to see the Line trace.",
       },
     ],
     placement: "top",

@@ -9,6 +9,8 @@ export interface GalleryStripProps {
   canExportWaveform: boolean;
   canExportZwCap: boolean;
   canExportAny: boolean;
+  statusText: string;
+  rxBytes: number;
   logOpen: boolean;
   unreadFpgaDiagnostics: number;
   undoLabel: string | null;
@@ -47,6 +49,7 @@ function tagFor(cap: CaptureItem): { label: string; cls: string; detail: string 
 export function GalleryStrip(props: GalleryStripProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const unread = props.unreadFpgaDiagnostics;
+  const status = `${props.statusText} · RX: ${props.rxBytes.toLocaleString()} B`;
   const unreadLabel = unread ? `${unread} unread FPGA transfer ${unread === 1 ? "diagnostic" : "diagnostics"}` : undefined;
 
   return (
@@ -155,6 +158,7 @@ export function GalleryStrip(props: GalleryStripProps) {
           </button>
           {import.meta.env.DEV && <span className="diag-announcement" role="status">{unreadLabel}</span>}
         </div>
+        <span className="status-mono footer-status" title={status}>{status}</span>
       </div>
     </footer>
   );

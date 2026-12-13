@@ -26,7 +26,7 @@ export const releases: readonly Release[] = [
         id: "waveform-density",
         title: "See sample density in a single waveform",
         preview: true,
-        summary: "Choose View → Density on a zoomed-out Y-T trace. Brighter bands show where more samples landed, and highlighted extremes help you spot brief spikes.",
+        summary: "Choose Display → View → Density on a zoomed-out Y-T trace. Brighter bands show where more samples landed, and highlighted extremes help you spot brief spikes.",
         details: [
           "X res starts at 64 columns per division. Choose fewer columns to see broader trends or more to resolve short events. Auto uses one column per logical pixel.",
           "Areas is on by default. It fills between nearby samples within each column’s measured range. Switch it off to inspect individual dots. Choose Median, Average, Mode or Off for the centre line.",
@@ -39,7 +39,7 @@ export const releases: readonly Release[] = [
             targetId: "density-view",
             placement: "top",
             title: "Choose Density",
-            summary: "Select Density here to reveal Areas, Centre and X res. Load a raw waveform and zoom out, then try 16/div to see broader trends.",
+            summary: "Open Display and select Density from View to reveal Areas, Centre and X res. Load a raw waveform and zoom out, then try 16/div to see broader trends.",
           },
         ],
       },

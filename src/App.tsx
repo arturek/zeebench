@@ -3673,10 +3673,15 @@ export function App() {
     flashingActive;
 
   useEffect(() => {
+    if (!modalOrTourOpen) return;
+    document.querySelectorAll<HTMLElement>(".viewport-popover:popover-open").forEach((panel) => panel.hidePopover());
+  }, [modalOrTourOpen]);
+
+  useEffect(() => {
     if (!drawerOpen || modalOrTourOpen) return;
     const dismiss = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
-      if (document.querySelector(".color-popover")) return;
+      if (document.querySelector(".viewport-popover:popover-open")) return;
       event.preventDefault();
       closeDrawer();
     };
@@ -3689,6 +3694,7 @@ export function App() {
 
     const onKeyDown = (e: KeyboardEvent): void => {
       if (e.defaultPrevented || e.isComposing) return;
+      if (e.key === "Escape" && document.querySelector(".viewport-popover:popover-open")) return;
       if (isEditableEventTarget(e.target)) return;
       const binding = eventToShortcut(e);
       if (!binding) return;
@@ -3973,14 +3979,6 @@ export function App() {
             protocolConfig={protocolConfig}
             protocolResult={protocolResult}
             cursors={cursors}
-            rxBytes={rxBytes}
-            statusText={
-              pollMode === "fpga" && liveWaveformStatus?.acquisition === "waiting"
-                ? "No new waveform · waiting for trigger"
-                : pollMode === "fpga" && liveWaveformStatus?.acquisition === "starting"
-                  ? "Requesting live waveform…"
-                  : statusText
-            }
             capturesLoaded={capturesLoaded}
             transportMode={activeTransportMode}
             transportAvailable={transportAvailable}
@@ -4097,6 +4095,14 @@ export function App() {
         canExportWaveform={Boolean(activeCapture && activeCapture.kind !== "lcd-screenshot")}
         canExportZwCap={Boolean(activeCapture && !activeCapture.timing && activeCapture.kind !== "lcd-screenshot")}
         canExportAny={activeCapture !== null}
+        rxBytes={rxBytes}
+        statusText={
+          pollMode === "fpga" && liveWaveformStatus?.acquisition === "waiting"
+            ? "No new waveform · waiting for trigger"
+            : pollMode === "fpga" && liveWaveformStatus?.acquisition === "starting"
+              ? "Requesting live waveform…"
+              : statusText
+        }
         logOpen={logOpen}
         unreadFpgaDiagnostics={unreadFpgaDiagnostics}
         undoLabel={deletedUndo?.title ?? null}

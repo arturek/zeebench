@@ -79,6 +79,7 @@ import type { ScopeControlState } from "../transport/zeetweak-link.ts";
 import { ChannelColorPicker } from "./ChannelColorPicker.tsx";
 import type { LegalTab } from "./LegalModal.tsx";
 import { PinnedMetricsBar } from "./PinnedMetricsBar.tsx";
+import { ViewportPopover } from "./ViewportPopover.tsx";
 import { ZoomMinimap } from "./ZoomMinimap.tsx";
 
 export interface ScopeViewportProps {
@@ -120,8 +121,6 @@ export interface ScopeViewportProps {
   protocolConfig: ProtocolDecodeConfig;
   protocolResult: ProtocolDecodeResult | null;
   cursors: CursorState;
-  rxBytes: number;
-  statusText: string;
   capturesLoaded: boolean;
   transportMode: TransportMode;
   transportAvailable: boolean;
@@ -227,8 +226,6 @@ export function ScopeViewport(props: ScopeViewportProps) {
     showDeviceY,
     useVisibleSlice,
     cursors,
-    rxBytes,
-    statusText,
   } = props;
 
   const fontScale = normalizeCanvasFontScale(canvasFontScale);
@@ -1408,7 +1405,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
 
       <div className="viewport-controls" data-tour="viewport-controls">
         {isLcd ? (
-          <div className="ctrl-group">
+          <div className="viewport-controls-row">
             <span className="status-mono">
               LCD {lcdWidth}×{lcdHeight} ({effLcdScale.toFixed(1)}×)
             </span>
@@ -1441,385 +1438,391 @@ export function ScopeViewport(props: ScopeViewportProps) {
             )}
           </div>
         ) : (
-        <div className="ctrl-group">
-          <div className="ch-toggle-group">
-            <label className="check-label">
-              <input
-                type="checkbox"
-                checked={showCh1}
-                disabled={isLcd}
-                onChange={(e) => props.onToggleCh1(e.target.checked)}
-              />
-              <span className="ch1-dot">CH1</span>
-            </label>
-            <ChannelColorPicker
-              channel="CH1"
-              value={props.ch1Color}
-              theme={props.theme}
-              disabled={isLcd}
-              onChange={props.onCh1ColorChange}
-            />
-          </div>
-          <div className="ch-toggle-group">
-            <label className={`check-label ${!capture?.ch2 || isLcd ? "disabled" : ""}`}>
-              <input
-                type="checkbox"
-                checked={showCh2}
-                disabled={!capture?.ch2 || isLcd}
-                onChange={(e) => props.onToggleCh2(e.target.checked)}
-              />
-              <span className="ch2-dot">CH2</span>
-            </label>
-            <ChannelColorPicker
-              channel="CH2"
-              value={props.ch2Color}
-              theme={props.theme}
-              disabled={isLcd}
-              onChange={props.onCh2ColorChange}
-            />
-          </div>
-          {!isFft && props.mathChannels.map((mc, idx) => {
-            const defHex = getDefaultMathColor(idx, props.theme);
-            const effHex = mc.color ?? defHex;
-            const displayName = props.mathChannels.length === 1 ? "Math" : mc.name;
-            return (
-              <div key={mc.id} className="ch-toggle-group">
-                <label
-                  className={`check-label ${isLcd ? "disabled" : ""}`}
-                  title={`Toggle ${mc.name} (${getMathOpDef(mc.op).label}) — configure in right sidebar`}
-                >
+          <>
+            <div className="viewport-controls-row" role="group" aria-label="Quick waveform controls">
+              <div className="ch-toggle-group">
+                <label className="check-label">
                   <input
                     type="checkbox"
-                    checked={mc.enabled}
-                    disabled={isLcd}
-                    onChange={(e) => props.onToggleMathChannel(mc.id, e.target.checked)}
+                    checked={showCh1}
+                    onChange={(e) => props.onToggleCh1(e.target.checked)}
                   />
-                  <span className="math-dot" style={{ color: effHex }}>
-                    {displayName}
-                  </span>
+                  <span className="ch1-dot">CH1</span>
                 </label>
                 <ChannelColorPicker
-                  channel={mc.name}
-                  value={mc.color}
-                  defaultColor={defHex}
+                  channel="CH1"
+                  value={props.ch1Color}
                   theme={props.theme}
-                  disabled={isLcd}
-                  onChange={(color) => props.onMathChannelColorChange(mc.id, color)}
+                  onChange={props.onCh1ColorChange}
                 />
               </div>
-            );
-          })}
-
-          <div className="sep" />
-
-          <label className={`check-label ${isLcd ? "disabled" : ""}`} title={isFft ? "Show draggable frequency cursors (X1/X2)" : "Show draggable time measurement cursors (X1/X2)"}>
-            <input
-              type="checkbox"
-              checked={cursors.xEnabled}
-              disabled={isLcd}
-              onChange={(e) => props.onCursorsChange({ ...cursors, xEnabled: e.target.checked })}
-            />
-            <span className="pink-dot">{isFft ? "Freq X" : "Cursor X"}</span>
-          </label>
-          <label className={`check-label ${isLcd ? "disabled" : ""}`} title={isFft ? "Show draggable amplitude cursors (Y1/Y2)" : "Show draggable voltage measurement cursors (Y1/Y2)"}>
-            <input
-              type="checkbox"
-              checked={cursors.yEnabled}
-              disabled={isLcd}
-              onChange={(e) => props.onCursorsChange({ ...cursors, yEnabled: e.target.checked })}
-            />
-            <span className="pink-dot">{isFft ? "Level Y" : "Cursor Y"}</span>
-          </label>
-
-          {!isFft && (
-            <>
-              <div className="sep" />
-
-              <label className={`check-label ${!hasDeviceX || isLcd ? "disabled" : ""}`}>
-                <input
-                  type="checkbox"
-                  checked={showDeviceX}
-                  disabled={!hasDeviceX || isLcd}
-                  onChange={(e) => props.onToggleDeviceX(e.target.checked)}
+              <div className="ch-toggle-group">
+                <label className={`check-label ${!capture?.ch2 ? "disabled" : ""}`}>
+                  <input
+                    type="checkbox"
+                    checked={showCh2}
+                    disabled={!capture?.ch2}
+                    onChange={(e) => props.onToggleCh2(e.target.checked)}
+                  />
+                  <span className="ch2-dot">CH2</span>
+                </label>
+                <ChannelColorPicker
+                  channel="CH2"
+                  value={props.ch2Color}
+                  theme={props.theme}
+                  onChange={props.onCh2ColorChange}
                 />
-                <span className="dev-dot">Dev X</span>
-              </label>
-              <label className={`check-label ${!hasDeviceY || isLcd ? "disabled" : ""}`}>
-                <input
-                  type="checkbox"
-                  checked={showDeviceY}
-                  disabled={!hasDeviceY || isLcd}
-                  onChange={(e) => props.onToggleDeviceY(e.target.checked)}
-                />
-                <span className="dev-dot">Dev Y</span>
-              </label>
-            </>
-          )}
+              </div>
+              {!isFft && props.mathChannels.map((mc, idx) => {
+                const defHex = getDefaultMathColor(idx, props.theme);
+                const effHex = mc.color ?? defHex;
+                const displayName = props.mathChannels.length === 1 ? "Math" : mc.name;
+                return (
+                  <div key={mc.id} className="ch-toggle-group">
+                    <label
+                      className="check-label"
+                      title={`Toggle ${mc.name} (${getMathOpDef(mc.op).label}) — configure in right sidebar`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={mc.enabled}
+                        onChange={(e) => props.onToggleMathChannel(mc.id, e.target.checked)}
+                      />
+                      <span className="math-dot" style={{ color: effHex }}>
+                        {displayName}
+                      </span>
+                    </label>
+                    <ChannelColorPicker
+                      channel={mc.name}
+                      value={mc.color}
+                      defaultColor={defHex}
+                      theme={props.theme}
+                      onChange={(color) => props.onMathChannelColorChange(mc.id, color)}
+                    />
+                  </div>
+                );
+              })}
 
-          <div className="sep" />
-
-          {isFft ? (
-            <>
-              <select
-                aria-label="FFT window function"
-                value={fftConfig.window}
-                disabled={isLcd}
-                title="FFT window function"
-                onChange={(e) =>
-                  props.onFftConfigChange({
-                    ...fftConfig,
-                    window: e.target.value as FftWindowKind,
-                  })
-                }
-              >
-                {FFT_WINDOWS.map((w) => (
-                  <option key={w.kind} value={w.kind}>
-                    Win: {w.shortLabel}
-                  </option>
-                ))}
-              </select>
-              <select
-                aria-label="FFT magnitude unit"
-                value={fftConfig.unit}
-                disabled={isLcd}
-                title="FFT vertical magnitude unit"
-                onChange={(e) =>
-                  props.onFftConfigChange({
-                    ...fftConfig,
-                    unit: e.target.value as FftUnit,
-                  })
-                }
-              >
-                <option value="dbv">dBV</option>
-                <option value="dbm">dBm ({fftConfig.impedanceOhm}Ω)</option>
-                <option value="vrms">Vrms</option>
-              </select>
-              <button
-                type="button"
-                className={fftConfig.freqScale === "log" ? "primary" : ""}
-                disabled={isLcd}
-                title="Toggle Linear vs Logarithmic frequency axis"
-                onClick={() =>
-                  props.onFftConfigChange({
-                    ...fftConfig,
-                    freqScale: fftConfig.freqScale === "log" ? "linear" : "log",
-                  })
-                }
-              >
-                {fftConfig.freqScale === "log" ? "Log Hz" : "Lin Hz"}
-              </button>
-            </>
-          ) : !envelopeOnly && (
-            <>
-              <select
-                aria-label="Waveform view mode"
-                data-tour={previewFeaturesEnabled && plotMode === "yt" && !isLcd ? "density-view" : undefined}
-                value={waveformView}
-                disabled={isLcd}
-                title={ytDensity ? "Density counts raw samples from one sweep and highlights the lowest and highest samples in each column" : undefined}
-                onChange={(e) => props.onWaveformViewChange(e.target.value as WaveformView)}
-              >
-                {waveformViewChoices(plotMode, previewFeaturesEnabled).map(({ value, label }) => (
-                  <option key={value} value={value}>View: {label}</option>
-                ))}
-              </select>
-              {ytDensity && (
+              <div className="plot-mode-group" role="group" aria-label="Plot mode">
                 <button
                   type="button"
-                  className={densityAreas ? "primary" : ""}
-                  aria-pressed={densityAreas}
-                  title="Fill between nearby samples within each column’s measured range. Turn off to show dots."
-                  onClick={() => props.onDensityAreasChange(!densityAreas)}
+                  className={plotMode === "yt" ? "primary" : ""}
+                  aria-pressed={plotMode === "yt"}
+                  onClick={() => props.onPlotModeChange("yt")}
                 >
-                  Areas
+                  Y-T
                 </button>
-              )}
-              {ytDensity && (
-                <select
-                  aria-label="Density centre"
-                  value={densityCenter}
-                  title="Centre line for each column. Average is the arithmetic mean and can lie between occupied levels."
-                  onChange={(e) => props.onDensityCenterChange(normalizeDensityCenter(e.target.value))}
-                >
-                  <option value="median">Centre: Median</option>
-                  <option value="average">Centre: Average</option>
-                  <option value="mode">Centre: Mode</option>
-                  <option value="off">Centre: Off</option>
-                </select>
-              )}
-              {ytDensity && (
-                <select
-                  aria-label="Density X resolution"
-                  value={densityXResolution}
-                  title="Density columns per horizontal division. Auto uses one column per logical pixel."
-                  onChange={(e) => {
-                    const value = e.currentTarget.value;
-                    props.onDensityXResolutionChange(normalizeDensityXResolution(value === "auto" ? value : Number(value)));
-                  }}
-                >
-                  {DENSITY_X_RESOLUTIONS.map((resolution) => (
-                    <option key={resolution} value={resolution}>
-                      X res: {resolution === "auto" ? "Auto" : `${resolution}/div`}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </>
-          )}
-          {showEnvelopeStyle && (
-            <select
-              aria-label="Gallery envelope display style"
-              value={envelopeStyle}
-              disabled={isLcd}
-              title="How min/max envelopes are drawn"
-              onChange={(e) => props.onEnvelopeStyleChange(e.target.value as EnvelopeStyle)}
-            >
-              <option value="band">Envelope: Shaded Band</option>
-              <option value="outline">Envelope: Min/Max Outline</option>
-              <option value="mid">Envelope: Midpoint Line</option>
-              <option value="bars">Envelope: Peak Bars</option>
-            </select>
-          )}
-          {densityNotes.length > 0 && (
-            <span className="status-mono" role="status">{densityNotes.join(" · ")}</span>
-          )}
-
-          {!isFft && (
-            <>
-              <select
-                aria-label="Multi-frame phosphor persistence"
-                value={persistenceMode}
-                disabled={isLcd}
-                title="Overlay consecutive live sweeps or replay sweeps up to the selected history frame, with decay or infinite hold"
-                onChange={(e) => props.onPersistenceModeChange(e.target.value as PersistenceMode)}
-              >
-                {PERSISTENCE_MODE_OPTIONS.map((opt) => (
-                  <option key={opt.mode} value={opt.mode}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-              {persistenceMode !== "off" && (
                 <button
                   type="button"
-                  disabled={isLcd || persistenceFrameCount === 0}
-                  title="Clear accumulated multi-frame persistence buffer"
-                  onClick={props.onClearPersistence}
+                  className={isXy ? "primary" : ""}
+                  aria-pressed={isXy}
+                  disabled={Boolean(capture?.timing && (capture.kind === "live-envelope" || !capture.ch1 || !capture.ch2))}
+                  title="Plot CH1 vs CH2 for phase and I–V curves"
+                  onClick={() => props.onPlotModeChange("xy")}
                 >
-                  Clear{persistenceFrameCount > 0 ? ` (${persistenceFrameCount})` : ""}
+                  XY
+                </button>
+                <button
+                  type="button"
+                  className={isFft ? "primary" : ""}
+                  aria-pressed={isFft}
+                  disabled={Boolean(capture?.timing && capture.kind === "live-envelope")}
+                  title="FFT Spectrum Analyzer"
+                  onClick={() => props.onPlotModeChange("fft")}
+                >
+                  FFT
+                </button>
+              </div>
+
+              <ViewportPopover
+                label="Cursors"
+                trigger={<>Cursors <span aria-hidden="true">▾</span></>}
+                buttonClassName={cursors.xEnabled || cursors.yEnabled ? "primary" : undefined}
+              >
+                {() => (
+                  <>
+                    <label className="check-label" title={isFft ? "Show draggable frequency cursors (X1/X2)" : isXy ? "Show draggable horizontal voltage cursors (X1/X2)" : "Show draggable time measurement cursors (X1/X2)"}>
+                      <input
+                        type="checkbox"
+                        checked={cursors.xEnabled}
+                        onChange={(e) => props.onCursorsChange({ ...cursors, xEnabled: e.target.checked })}
+                      />
+                      <span className="pink-dot">{isFft ? "Freq X" : "Cursor X"}</span>
+                    </label>
+                    <label className="check-label" title={isFft ? "Show draggable amplitude cursors (Y1/Y2)" : "Show draggable voltage measurement cursors (Y1/Y2)"}>
+                      <input
+                        type="checkbox"
+                        checked={cursors.yEnabled}
+                        onChange={(e) => props.onCursorsChange({ ...cursors, yEnabled: e.target.checked })}
+                      />
+                      <span className="pink-dot">{isFft ? "Level Y" : "Cursor Y"}</span>
+                    </label>
+                  </>
+                )}
+              </ViewportPopover>
+
+              {!isXy && !isFft && !(capture?.timing && capture.kind === "live-envelope") && (
+                <button
+                  type="button"
+                  className={props.protocolConfig.enabled ? "primary" : ""}
+                  aria-pressed={props.protocolConfig.enabled}
+                  title={`Toggle Protocol Decoder (${PROTOCOL_LABELS[props.protocolConfig.protocol]}) — configure in right sidebar`}
+                  onClick={() => props.onToggleProtocol(!props.protocolConfig.enabled)}
+                >
+                  {props.protocolConfig.enabled
+                    ? `Decode: ${PROTOCOL_LABELS[props.protocolConfig.protocol]}`
+                    : "Decode"}
                 </button>
               )}
-            </>
-          )}
 
-          {!isXy && !isFft && !(capture?.timing && capture.kind === "live-envelope") && (
-            <button
-              type="button"
-              className={props.protocolConfig.enabled ? "primary" : ""}
-              disabled={isLcd}
-              title={`Toggle Protocol Decoder (${PROTOCOL_LABELS[props.protocolConfig.protocol]}) — configure in right sidebar`}
-              onClick={() => props.onToggleProtocol(!props.protocolConfig.enabled)}
+              {!isUnitView(currentPlotView) && (
+                <button type="button" onClick={() => onActiveViewChangeRef.current(UNIT_VIEW)}>Reset Zoom</button>
+              )}
+            </div>
+            {densityNotes.length > 0 && (
+              <span className="status-mono viewport-density-note" role="status" title={densityNotes.join(" · ")}>
+                {densityNotes.join(" · ")}
+              </span>
+            )}
+            <ViewportPopover
+              label="Display"
+              trigger={<>Display <span aria-hidden="true">▾</span></>}
+              panelClassName="display-popover"
+              tour={previewFeaturesEnabled && plotMode === "yt" ? "density-view" : undefined}
             >
-              {props.protocolConfig.enabled
-                ? `Decode: ${PROTOCOL_LABELS[props.protocolConfig.protocol]}`
-                : "Decode"}
-            </button>
-          )}
+              {() => (
+                <>
+                  {isFft ? (
+                    <>
+                      <select
+                        aria-label="FFT window function"
+                        value={fftConfig.window}
+                        title="FFT window function"
+                        onChange={(e) =>
+                          props.onFftConfigChange({
+                            ...fftConfig,
+                            window: e.target.value as FftWindowKind,
+                          })
+                        }
+                      >
+                        {FFT_WINDOWS.map((w) => (
+                          <option key={w.kind} value={w.kind}>
+                            Win: {w.shortLabel}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        aria-label="FFT magnitude unit"
+                        value={fftConfig.unit}
+                        title="FFT vertical magnitude unit"
+                        onChange={(e) =>
+                          props.onFftConfigChange({
+                            ...fftConfig,
+                            unit: e.target.value as FftUnit,
+                          })
+                        }
+                      >
+                        <option value="dbv">dBV</option>
+                        <option value="dbm">dBm ({fftConfig.impedanceOhm}Ω)</option>
+                        <option value="vrms">Vrms</option>
+                      </select>
+                      <button
+                        type="button"
+                        className={fftConfig.freqScale === "log" ? "primary" : ""}
+                        title="Toggle Linear vs Logarithmic frequency axis"
+                        onClick={() =>
+                          props.onFftConfigChange({
+                            ...fftConfig,
+                            freqScale: fftConfig.freqScale === "log" ? "linear" : "log",
+                          })
+                        }
+                      >
+                        {fftConfig.freqScale === "log" ? "Log Hz" : "Lin Hz"}
+                      </button>
+                    </>
+                  ) : !envelopeOnly && (
+                    <>
+                      <select
+                        aria-label="Waveform view mode"
+                        value={waveformView}
+                        title={ytDensity ? "Density counts raw samples from one sweep and highlights the lowest and highest samples in each column" : undefined}
+                        onChange={(e) => props.onWaveformViewChange(e.target.value as WaveformView)}
+                      >
+                        {waveformViewChoices(plotMode, previewFeaturesEnabled).map(({ value, label }) => (
+                          <option key={value} value={value}>View: {label}</option>
+                        ))}
+                      </select>
+                      {ytDensity && (
+                        <fieldset className="display-density">
+                          <legend>Density</legend>
+                          <div className="display-option-row">
+                            <button
+                              type="button"
+                              className={densityAreas ? "primary" : ""}
+                              aria-pressed={densityAreas}
+                              title="Fill between nearby samples within each column’s measured range. Turn off to show dots."
+                              onClick={() => props.onDensityAreasChange(!densityAreas)}
+                            >
+                              Areas
+                            </button>
+                            <select
+                              aria-label="Density centre"
+                              value={densityCenter}
+                              title="Centre line for each column. Average is the arithmetic mean and can lie between occupied levels."
+                              onChange={(e) => props.onDensityCenterChange(normalizeDensityCenter(e.target.value))}
+                            >
+                              <option value="median">Centre: Median</option>
+                              <option value="average">Centre: Average</option>
+                              <option value="mode">Centre: Mode</option>
+                              <option value="off">Centre: Off</option>
+                            </select>
+                            <select
+                              aria-label="Density X resolution"
+                              value={densityXResolution}
+                              title="Density columns per horizontal division. Auto uses one column per logical pixel."
+                              onChange={(e) => {
+                                const value = e.currentTarget.value;
+                                props.onDensityXResolutionChange(normalizeDensityXResolution(value === "auto" ? value : Number(value)));
+                              }}
+                            >
+                              {DENSITY_X_RESOLUTIONS.map((resolution) => (
+                                <option key={resolution} value={resolution}>
+                                  X res: {resolution === "auto" ? "Auto" : `${resolution}/div`}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </fieldset>
+                      )}
+                    </>
+                  )}
+                  {showEnvelopeStyle && (
+                    <select
+                      aria-label="Gallery envelope display style"
+                      value={envelopeStyle}
+                      title="How min/max envelopes are drawn"
+                      onChange={(e) => props.onEnvelopeStyleChange(e.target.value as EnvelopeStyle)}
+                    >
+                      <option value="band">Envelope: Shaded Band</option>
+                      <option value="outline">Envelope: Min/Max Outline</option>
+                      <option value="mid">Envelope: Midpoint Line</option>
+                      <option value="bars">Envelope: Peak Bars</option>
+                    </select>
+                  )}
+                  {densityNotes.length > 0 && (
+                    <span className="status-mono display-note">{densityNotes.join(" · ")}</span>
+                  )}
 
-          {(!capture?.timing || (capture.kind !== "live-envelope" && capture.ch1 && capture.ch2)) && <button
-            type="button"
-            className={isXy ? "primary" : ""}
-            disabled={isLcd}
-            title="Toggle XY (Lissajous) Mode — plot CH1 vs CH2 for phase-shift inspection and I–V curves"
-            onClick={() => props.onPlotModeChange(isXy ? "yt" : "xy")}
-          >
-            XY
-          </button>}
+                  <div className="display-option-row">
+                    <label className="check-label" title="Show large customizable measurement readouts above the waveform">
+                      <input
+                        type="checkbox"
+                        checked={props.showBigReadouts}
+                        onChange={(e) => props.onToggleBigReadouts(e.target.checked)}
+                      />
+                      Big Readouts
+                    </label>
+                    {!isFft && (
+                      <>
+                        <select
+                          aria-label="Multi-frame phosphor persistence"
+                          value={persistenceMode}
+                          title="Overlay consecutive live sweeps or replay sweeps up to the selected history frame, with decay or infinite hold"
+                          onChange={(e) => props.onPersistenceModeChange(e.target.value as PersistenceMode)}
+                        >
+                          {PERSISTENCE_MODE_OPTIONS.map((opt) => (
+                            <option key={opt.mode} value={opt.mode}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                        {persistenceMode !== "off" && (
+                          <button
+                            type="button"
+                            disabled={isLcd || persistenceFrameCount === 0}
+                            title="Clear accumulated multi-frame persistence buffer"
+                            onClick={props.onClearPersistence}
+                          >
+                            Clear{persistenceFrameCount > 0 ? ` (${persistenceFrameCount})` : ""}
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
 
-          {(!capture?.timing || capture.kind !== "live-envelope") && <button
-            type="button"
-            className={isFft ? "primary" : ""}
-            disabled={isLcd}
-            title="Toggle FFT Spectrum Analyzer — Hann/Blackman/Flat-top windowed FFT in dBV/dBm with peaks & THD"
-            onClick={() => props.onPlotModeChange(isFft ? "yt" : "fft")}
-          >
-            FFT
-          </button>}
+                  {isXy && (
+                    <button
+                      type="button"
+                      title="Swap horizontal (X) and vertical (Y) channels"
+                      onClick={props.onToggleXySwapAxes}
+                    >
+                      X↔Y ({xySwapAxes ? "CH2/CH1" : "CH1/CH2"})
+                    </button>
+                  )}
 
-          {isXy && (
-            <button
-              type="button"
-              disabled={isLcd}
-              title="Swap horizontal (X) and vertical (Y) channels"
-              onClick={props.onToggleXySwapAxes}
-            >
-              X↔Y ({xySwapAxes ? "CH2/CH1" : "CH1/CH2"})
-            </button>
-          )}
+                  <label className="check-label">
+                    <input
+                      type="checkbox"
+                      checked={showScales}
+                      onChange={(e) => props.onToggleScales(e.target.checked)}
+                    />
+                    Scales
+                  </label>
 
-          <label className="check-label">
-            <input
-              type="checkbox"
-              checked={showScales}
-              disabled={isLcd}
-              onChange={(e) => props.onToggleScales(e.target.checked)}
-            />
-            Scales
-          </label>
+                  <select
+                    aria-label="Canvas label font size"
+                    value={fontScale}
+                    title="Scale axis labels, cursor tags, and badges drawn on the canvas"
+                    onChange={(e) => props.onCanvasFontScaleChange(Number(e.target.value))}
+                  >
+                    {CANVAS_FONT_SCALE_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        Font: {Math.round(opt * 100)}%
+                      </option>
+                    ))}
+                  </select>
 
-          <select
-            aria-label="Canvas label font size"
-            value={fontScale}
-            disabled={isLcd}
-            title="Scale axis labels, cursor tags, and badges drawn on the canvas"
-            onChange={(e) => props.onCanvasFontScaleChange(Number(e.target.value))}
-          >
-            {CANVAS_FONT_SCALE_OPTIONS.map((opt) => (
-              <option key={opt} value={opt}>
-                Font: {Math.round(opt * 100)}%
-              </option>
-            ))}
-          </select>
+                  {hasFullRange && capture?.visibleRange && (
+                    <label
+                      className="check-label"
+                      title={`Toggle between scope LCD window (${(capture.visibleRange.end - capture.visibleRange.start).toLocaleString()} pts) and full FPGA buffer (${totalPts.toLocaleString()} pts)`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={useVisibleSlice}
+                        onChange={(e) => props.onToggleVisibleSlice(e.target.checked)}
+                      />
+                      Screen Window
+                    </label>
+                  )}
 
-          <label
-            className={`check-label ${isLcd ? "disabled" : ""}`}
-            title="Show large customizable measurement readouts above the waveform"
-          >
-            <input
-              type="checkbox"
-              checked={props.showBigReadouts}
-              disabled={isLcd}
-              onChange={(e) => props.onToggleBigReadouts(e.target.checked)}
-            />
-            Readouts
-          </label>
-
-          {hasFullRange && !isLcd && capture?.visibleRange && (
-            <label
-              className="check-label"
-              title={`Toggle between scope LCD window (${(capture.visibleRange.end - capture.visibleRange.start).toLocaleString()} pts) and full FPGA buffer (${totalPts.toLocaleString()} pts)`}
-            >
-              <input
-                type="checkbox"
-                checked={useVisibleSlice}
-                onChange={(e) => props.onToggleVisibleSlice(e.target.checked)}
-              />
-              Screen Window
-            </label>
-          )}
-
-          {!isLcd && !isUnitView(currentPlotView) && (
-            <button onClick={() => onActiveViewChangeRef.current(UNIT_VIEW)}>Reset Zoom</button>
-          )}
-        </div>
+                  {!isFft && (
+                    <div className="ctrl-group" role="group" aria-label="Device cursors">
+                      <label className={`check-label ${!hasDeviceX ? "disabled" : ""}`}>
+                        <input
+                          type="checkbox"
+                          checked={showDeviceX}
+                          disabled={!hasDeviceX}
+                          onChange={(e) => props.onToggleDeviceX(e.target.checked)}
+                        />
+                        <span className="dev-dot">Dev X</span>
+                      </label>
+                      <label className={`check-label ${!hasDeviceY ? "disabled" : ""}`}>
+                        <input
+                          type="checkbox"
+                          checked={showDeviceY}
+                          disabled={!hasDeviceY}
+                          onChange={(e) => props.onToggleDeviceY(e.target.checked)}
+                        />
+                        <span className="dev-dot">Dev Y</span>
+                      </label>
+                    </div>
+                  )}
+                </>
+              )}
+            </ViewportPopover>
+          </>
         )}
-
-        <div
-          className="status-mono"
-          title="Wheel: zoom X · Alt+Wheel: zoom Y · Drag/Thumbwheel: pan · Double-click: reset zoom"
-        >
-          {statusText} · RX: {rxBytes.toLocaleString()} B
-        </div>
       </div>
     </div>
   );

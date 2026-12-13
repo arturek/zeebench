@@ -27,7 +27,7 @@ Toggle **Inspector** (`I`) to give the waveform the full width of the window. Ze
 
 ### Single-capture density (preview)
 
-Enable **More (⋯) → Preview features**, open **Tools → Demo Traces → Digital Phosphor → Load Demo**, then select **View → Density** in the Y-T toolbar. Each column groups samples from a short time interval in one capture. Brighter parts of the trace show where more samples landed. The centre line follows the median by default. It connects neighbouring columns where their bands overlap and breaks at gaps or separate signal levels.
+Enable **More (⋯) → Preview features**, open **Tools → Demo Traces → Digital Phosphor → Load Demo**, then select **Display → View → Density** in the Y-T toolbar. Each column groups samples from a short time interval in one capture. Brighter parts of the trace show where more samples landed. The centre line follows the median by default. It connects neighbouring columns where their bands overlap and breaks at gaps or separate signal levels.
 
 **X res** sets the number of columns per horizontal grid division. The default **64/div** gives 768 columns across the 12 divisions, about 78 samples per column for a full 60k capture. Choose **8, 16 or 32/div** to see broader trends, or **128 or 256/div** for finer timing. **Auto** restores one column per logical pixel.
 
