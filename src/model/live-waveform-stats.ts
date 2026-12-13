@@ -12,6 +12,13 @@ export interface LiveWaveformStatus {
   acquisition: "starting" | "capturing" | "intermittent" | "waiting";
 }
 
+export const LIVE_ACQUISITION_LABELS: Record<LiveWaveformStatus["acquisition"], string> = {
+  starting: "Requesting waveform",
+  capturing: "Acquiring",
+  intermittent: "Intermittent",
+  waiting: "Waiting for trigger",
+};
+
 export function createLiveWaveformStats(startedAt: number) {
   const recent: { time: number; outcome: LiveWaveformOutcome }[] = [];
   let modeStartedAt = startedAt;

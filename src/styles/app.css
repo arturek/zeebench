@@ -106,6 +106,67 @@ body,
   overflow: hidden;
 }
 
+.app-shell:fullscreen {
+  width: 100%;
+  height: 100%;
+}
+
+.focus-mode .viewport-col > :not(.canvas-stage) {
+  display: none;
+}
+
+.focus-mode .canvas-stage {
+  min-height: 0;
+}
+
+.focus-controls {
+  position: absolute;
+  inset: 6px 6px auto auto;
+  z-index: 6;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  max-width: calc(100% - 12px);
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+}
+
+.focus-controls button {
+  padding: 3px 7px;
+}
+
+.focus-controls button[aria-pressed="true"] {
+  background: var(--surface-alt);
+  border-color: var(--accent);
+}
+
+.focus-controls button.ch1-dot {
+  color: var(--ch1);
+}
+
+.focus-controls button.ch2-dot {
+  color: var(--ch2);
+}
+
+.focus-feedback {
+  position: absolute;
+  inset: calc(100% + 4px) 0 auto auto;
+  inline-size: max-content;
+  max-inline-size: 100%;
+  padding: 3px 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: var(--muted);
+}
+
 /* Shared toolbar controls */
 .ctrl-group {
   display: flex;
@@ -1221,6 +1282,7 @@ button.ghost:hover:not(:disabled) {
 
 /* Bottom gallery + action bar */
 .bottom-bar {
+  position: relative;
   background: var(--surface);
   border-top: 1px solid var(--border);
   display: flex;
@@ -1228,14 +1290,20 @@ button.ghost:hover:not(:disabled) {
   flex-shrink: 0;
 }
 
+.bottom-bar[hidden],
+.gallery-strip[hidden] {
+  display: none;
+}
+
 .gallery-strip {
+  order: -1;
   display: flex;
   align-items: center;
   gap: 6px;
   padding: 6px 10px;
   overflow-x: auto;
   border-bottom: 1px solid var(--border);
-  min-height: 44px;
+  min-height: 40px;
 }
 
 .gallery-empty {
@@ -1247,19 +1315,28 @@ button.ghost:hover:not(:disabled) {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 8px;
+  padding: 0 4px 0 0;
   border-radius: 6px;
   border: 1px solid var(--border);
   background: var(--bg);
   color: var(--text);
-  cursor: pointer;
   flex-shrink: 0;
-  font-size: 11px;
 }
 
 .thumb-chip.selected {
   border-color: var(--accent);
-  background: rgba(56, 139, 253, 0.16);
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg));
+}
+
+button.thumb-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border: 0;
+  background: transparent;
+  font-size: 11px;
+  white-space: nowrap;
 }
 
 .thumb-tag {
@@ -1323,23 +1400,47 @@ button.ghost:hover:not(:disabled) {
 
 .action-bar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 10px;
+  gap: 5px;
+  padding: 3px 8px;
+  overflow: auto;
+  scrollbar-width: thin;
+  white-space: nowrap;
+}
+
+.action-bar > button {
+  flex-shrink: 0;
+  padding: 3px 7px;
+}
+
+.export-popover:popover-open {
+  flex-direction: column;
+  align-items: stretch;
+  flex-wrap: nowrap;
 }
 
 .footer-status {
-  flex: 1 1 0;
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.footer-status > :first-child {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-  text-align: right;
+}
+
+.footer-status > :last-child {
+  flex: none;
 }
 
 .undo-toast {
+  position: absolute;
+  inset: auto 8px calc(100% + 6px) auto;
+  z-index: 12;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -1348,6 +1449,13 @@ button.ghost:hover:not(:disabled) {
   border: 1px solid var(--border-hi);
   background: var(--surface-alt);
   font-size: 12px;
+  max-width: calc(100% - 16px);
+}
+
+.undo-toast > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Diagnostic drawer */

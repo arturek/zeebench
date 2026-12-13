@@ -143,6 +143,10 @@ export const UI_TOUR_STEPS: readonly TourStep[] = [
         label: "Cursors & Files",
         text: "Drag pink X1/X2 and Y1/Y2 handles directly on the grid. Drop .zwcap, .bin, .txt, .zwshot, .zwdump, .zwflsh, or .fls files here to open them.",
       },
+      {
+        label: "Focus & Fullscreen",
+        text: "Click Focus in the top-right corner to expand the stage. Use Fullscreen to fill the screen. Exit Focus or press Escape to return to the workbench.",
+      },
     ],
     placement: "inside",
     padding: 0,
@@ -211,15 +215,15 @@ export const UI_TOUR_STEPS: readonly TourStep[] = [
     bullets: [
       {
         label: "Local Gallery",
-        text: "Captures persist in your browser (IndexedDB). Click chips to switch captures (each keeps its own zoom) or × to remove with Undo.",
+        text: "Open Gallery to switch between captures stored in your browser. Each capture keeps its own zoom. Use × to remove a capture and Undo to restore it.",
       },
       {
         label: "Export & Open",
-        text: "Open files, save single or multi-capture .zwcap archives (wm-tools compatible), Save/Copy PNG plots, or Export calibrated CSV.",
+        text: "Use Open File to import captures. Open Export for .zwcap archives, PNG saves or copies, and calibrated CSV.",
       },
       {
         label: "Diagnostic Log",
-        text: "Opens the USB/protocol event log and live RX byte counter when troubleshooting a connection.",
+        text: "Use Log to open the USB and protocol event log. The dock shows the current status and RX byte count.",
       },
     ],
     placement: "top",

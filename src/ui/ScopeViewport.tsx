@@ -84,6 +84,15 @@ import { ZoomMinimap } from "./ZoomMinimap.tsx";
 
 export interface ScopeViewportProps {
   inert: boolean;
+  focusMode: boolean;
+  focusShortcut: string;
+  onToggleFocusMode: () => void;
+  focusActions: ReactNode;
+  focusLiveStatus: ReactNode;
+  fullscreen: boolean;
+  fullscreenAvailable: boolean;
+  fullscreenError: string;
+  onToggleFullscreen: () => void;
   capture: CaptureItem | null;
   scale: ResolvedScale;
   plotMode: PlotMode;
@@ -1396,6 +1405,52 @@ export function ScopeViewport(props: ScopeViewportProps) {
             </div>
           </div>
         )}
+        <div className="focus-controls" role="group" aria-label="Focus controls">
+          {props.focusMode && (
+            <>
+              {props.focusActions}
+              {!isLcd && (
+                <>
+                  <button type="button" className="ch1-dot" aria-pressed={showCh1} onClick={() => props.onToggleCh1(!showCh1)}>CH1</button>
+                  <button type="button" className="ch2-dot" aria-pressed={showCh2} disabled={!capture?.ch2} onClick={() => props.onToggleCh2(!showCh2)}>CH2</button>
+                </>
+              )}
+              <button
+                type="button"
+                disabled={isLcd ? lcdZoom === "fit" && lcdPan.x === 0 && lcdPan.y === 0 : isUnitView(currentPlotView)}
+                onClick={() => {
+                  if (isLcd) {
+                    setLcdZoom("fit");
+                    setLcdPan({ x: 0, y: 0 });
+                  } else {
+                    onActiveViewChangeRef.current(UNIT_VIEW);
+                  }
+                }}
+              >
+                Reset Zoom
+              </button>
+              {props.fullscreenAvailable && (
+                <button type="button" aria-pressed={props.fullscreen} onClick={props.onToggleFullscreen}>
+                  {props.fullscreen ? "Exit Fullscreen" : "Fullscreen"}
+                </button>
+              )}
+            </>
+          )}
+          <button
+            type="button"
+            title={props.focusShortcut ? `Focus Mode (${props.focusShortcut})` : "Focus Mode"}
+            aria-pressed={props.focusMode}
+            onClick={props.onToggleFocusMode}
+          >
+            {props.focusMode ? "Exit Focus" : "Focus"}
+          </button>
+          {props.focusMode && (props.focusLiveStatus || props.fullscreenError) && (
+            <div className="focus-feedback">
+              {props.focusLiveStatus && <div role="status">{props.focusLiveStatus}</div>}
+              {props.fullscreenError && <div role="status">{props.fullscreenError}</div>}
+            </div>
+          )}
+        </div>
         {dragOver && (
           <div className="drop-overlay">
             Drop .zwcap / .bin / .txt / .zwshot / .zwdump / .zwenv / .zwflsh / .fls file

@@ -56,11 +56,13 @@ import {
 import { DEFAULT_PINNED_METRICS, type MetricKey } from "./model/metrics.ts";
 import {
   createLiveWaveformStats,
+  LIVE_ACQUISITION_LABELS,
   type LiveWaveformOutcome,
   type LiveWaveformStatus,
 } from "./model/live-waveform-stats.ts";
 import {
   eventToShortcut,
+  getEffectiveBinding,
   isEditableEventTarget,
   matchShortcutAction,
   normalizeShortcutsConfig,
@@ -243,6 +245,10 @@ function isFirmwareTab(tab: ToolsTab | null): boolean {
 const INSPECTOR_DRAWER_QUERY = "(max-width: 1100px)";
 
 export function App() {
+  const appShellRef = useRef<HTMLDivElement>(null);
+  const [focusMode, setFocusMode] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [fullscreenError, setFullscreenError] = useState("");
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [captures, setCaptures] = useState<CaptureItem[]>([]);
   const [capturesLoaded, setCapturesLoaded] = useState(false);
@@ -388,6 +394,48 @@ export function App() {
       : false,
   );
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const fullscreenAvailable = typeof document !== "undefined" && document.fullscreenEnabled;
+  const leaveFocusMode = useCallback(async () => {
+    try {
+      if (appShellRef.current && document.fullscreenElement === appShellRef.current) {
+        await document.exitFullscreen();
+      }
+    } catch {
+      setFullscreenError("Could not exit fullscreen.");
+    } finally {
+      setFocusMode(false);
+    }
+  }, []);
+  const toggleFocusMode = () => {
+    if (focusMode) {
+      void leaveFocusMode();
+    } else if (!dmmViewOpen) {
+      setDrawerOpen(false);
+      setFullscreenError("");
+      setFocusMode(true);
+    }
+  };
+  const toggleFullscreen = async () => {
+    const shell = appShellRef.current;
+    if (!shell || !fullscreenAvailable) return;
+    setFullscreenError("");
+    try {
+      if (document.fullscreenElement === shell) await document.exitFullscreen();
+      else await shell.requestFullscreen();
+    } catch {
+      setFullscreenError("Could not change fullscreen mode.");
+    }
+  };
+  useEffect(() => {
+    const syncFullscreen = () => {
+      setFullscreen(document.fullscreenElement === appShellRef.current);
+    };
+    document.addEventListener("fullscreenchange", syncFullscreen);
+    return () => document.removeEventListener("fullscreenchange", syncFullscreen);
+  }, []);
+  useEffect(() => {
+    if (focusMode && (dmmViewOpen || tourOpen)) void leaveFocusMode();
+  }, [dmmViewOpen, focusMode, leaveFocusMode, tourOpen]);
   const inspectorOpen = narrow ? drawerOpen : (settings.inspectorOpen ?? true);
   const closeDrawer = useCallback(() => {
     setDrawerOpen(false);
@@ -3486,10 +3534,23 @@ export function App() {
         handleCycleTheme();
         return;
       case "toggleLog":
-        toggleDiagnosticLog();
+        if (focusMode) {
+          void leaveFocusMode();
+          toggleDiagnosticLog(true);
+        } else toggleDiagnosticLog();
         return;
       case "toggleInspector":
-        if (!dmmViewOpen) toggleInspector();
+        if (!dmmViewOpen) {
+          if (focusMode) {
+            void leaveFocusMode().then(() => {
+              if (narrow) setDrawerOpen(true);
+              else setSettings((s) => ({ ...s, inspectorOpen: true }));
+            });
+          } else toggleInspector();
+        }
+        return;
+      case "toggleFocusMode":
+        toggleFocusMode();
         return;
       case "toggleDmm":
         if (!busy || dmmViewOpen) handleToggleDmm();
@@ -3673,31 +3734,28 @@ export function App() {
     flashingActive;
 
   useEffect(() => {
-    if (!modalOrTourOpen) return;
+    if (!modalOrTourOpen && !focusMode) return;
     document.querySelectorAll<HTMLElement>(".viewport-popover:popover-open").forEach((panel) => panel.hidePopover());
-  }, [modalOrTourOpen]);
+  }, [modalOrTourOpen, focusMode]);
 
   useEffect(() => {
-    if (!drawerOpen || modalOrTourOpen) return;
-    const dismiss = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
-      if (document.querySelector(".viewport-popover:popover-open")) return;
-      event.preventDefault();
-      closeDrawer();
-    };
-    window.addEventListener("keydown", dismiss);
-    return () => window.removeEventListener("keydown", dismiss);
-  }, [drawerOpen, modalOrTourOpen, closeDrawer]);
-
-  useEffect(() => {
-    if (!shortcutsConfig.enabled || modalOrTourOpen) return;
+    if (modalOrTourOpen) return;
 
     const onKeyDown = (e: KeyboardEvent): void => {
       if (e.defaultPrevented || e.isComposing) return;
-      if (e.key === "Escape" && document.querySelector(".viewport-popover:popover-open")) return;
-      if (isEditableEventTarget(e.target)) return;
+      if (e.key === "Escape") {
+        if (document.querySelector(".viewport-popover:popover-open")) return;
+        if (drawerOpen || focusMode) {
+          e.preventDefault();
+          if (drawerOpen) closeDrawer();
+          else void leaveFocusMode();
+          return;
+        }
+      }
+      if (!shortcutsConfig.enabled || isEditableEventTarget(e.target)) return;
       const binding = eventToShortcut(e);
       if (!binding) return;
+      if (binding === "Space" && e.target instanceof Element && e.target.closest(".focus-controls button, .bottom-bar button")) return;
       const action = matchShortcutAction(shortcutsConfig, binding);
       if (!action) return;
       e.preventDefault();
@@ -3707,11 +3765,22 @@ export function App() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [shortcutsConfig, modalOrTourOpen]);
+  }, [shortcutsConfig, modalOrTourOpen, drawerOpen, focusMode, closeDrawer, leaveFocusMode]);
+
+  const showFocusMode = focusMode && !dmmViewOpen;
+  const focusShortcut = shortcutsConfig.enabled ? getEffectiveBinding(shortcutsConfig, "toggleFocusMode") : "";
+  const canFocusCapture = openOscSession
+    ? openOscSession.capabilities.waveform && !busy
+    : connected && !busy && pollMode === null && !dmmStreaming;
+  const canFocusFreeze = !openOscSession && livePreview !== null && !livePreview.timing && reviewedWaveform === null;
+  const focusLiveMode = pollMode === "lcd" ? "lcd" : "fpga";
+  const canFocusLive = connected && !dmmStreaming && (!busy || pollMode === focusLiveMode) &&
+    (!openOscSession || openOscSession.capabilities.preview);
+  const focusLiveLabel = pollMode === "lcd" ? "Stop Live LCD" : pollMode === "fpga" ? "Stop Live" : "Live";
 
   return (
-    <div className="app-shell">
-      <ConnectionBar
+    <div ref={appShellRef} className={`app-shell ${showFocusMode ? "focus-mode" : ""}`}>
+      {!showFocusMode && <ConnectionBar
         openOscCapabilities={openOscSession?.capabilities ?? null}
         deviceFamily={activeDeviceFamily}
         transportMode={activeTransportMode}
@@ -3779,7 +3848,7 @@ export function App() {
           if (!flashingActive) setWhatsNewOpen(true);
         }}
         onOpenShortcuts={() => setShortcutsModalOpen(true)}
-      />
+      />}
 
       {dmmViewOpen ? (
         <main className="workspace dmm-workspace">
@@ -3814,7 +3883,39 @@ export function App() {
       ) : (
         <main className="workspace">
           <ScopeViewport
-            inert={drawerOpen}
+            inert={drawerOpen && !showFocusMode}
+            focusMode={showFocusMode}
+            focusShortcut={focusShortcut}
+            onToggleFocusMode={toggleFocusMode}
+            fullscreen={fullscreen}
+            fullscreenAvailable={fullscreenAvailable}
+            fullscreenError={fullscreenError}
+            onToggleFullscreen={() => void toggleFullscreen()}
+            focusLiveStatus={pollMode === "fpga" && liveWaveformStatus && (
+              <>
+                {LIVE_ACQUISITION_LABELS[liveWaveformStatus.acquisition]}
+                {liveWaveformStatus.fps !== null && ` · ${liveWaveformStatus.fps.toFixed(1)} FPS`}
+              </>
+            )}
+            focusActions={showFocusMode && (
+              <>
+                <button
+                  type="button"
+                  aria-pressed={pollMode !== null}
+                  disabled={!canFocusLive}
+                  onClick={() => void handleTogglePoll(focusLiveMode)}
+                >
+                  {focusLiveLabel}
+                </button>
+                <button
+                  type="button"
+                  disabled={!canFocusCapture && !canFocusFreeze}
+                  onClick={() => void (canFocusFreeze ? handleFreezeLive() : handleCaptureFpga())}
+                >
+                  {canFocusFreeze ? "Freeze" : "Capture"}
+                </button>
+              </>
+            )}
             openOscConnected={openOscSession !== null}
             waveformHistorySlot={
               waveformHistory.length > 0 && (
@@ -4043,11 +4144,11 @@ export function App() {
             onFilesDropped={(files) => void handleOpenFiles(files)}
           />
 
-          {drawerOpen && (
+          {drawerOpen && !showFocusMode && (
             <div className="inspector-backdrop" aria-hidden="true" onClick={closeDrawer} />
           )}
           <MeasurementPanel
-            open={inspectorOpen}
+            open={inspectorOpen && !showFocusMode}
             drawer={narrow}
             onClose={closeDrawer}
             capture={activeCapture}
@@ -4088,6 +4189,7 @@ export function App() {
       )}
 
       <GalleryStrip
+        hidden={showFocusMode}
         captures={captures}
         waveformCount={captures.filter((c) => c.kind !== "lcd-screenshot" && c.ch1 !== null).length}
         selectedId={activeCapture?.id ?? null}
@@ -4122,7 +4224,7 @@ export function App() {
         onToggleLog={() => toggleDiagnosticLog()}
       />
 
-      {logOpen && (
+      {logOpen && !showFocusMode && (
         <DiagnosticDrawer
           entries={logs}
           rxBytes={rxBytes}

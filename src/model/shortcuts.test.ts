@@ -23,6 +23,13 @@ describe("keyboard shortcuts model", () => {
     expect(getEffectiveBinding(config, "toggleInspector")).toBe("");
   });
 
+  it("adds the focus mode shortcut without taking over an existing custom binding", () => {
+    expect(matchShortcutAction(DEFAULT_SHORTCUTS_CONFIG, "Shift+F")?.id).toBe("toggleFocusMode");
+    const config = normalizeShortcutsConfig({ bindings: { toggleFft: "shift+f" } });
+    expect(matchShortcutAction(config, "Shift+F")?.id).toBe("toggleFft");
+    expect(getEffectiveBinding(config, "toggleFocusMode")).toBe("");
+  });
+
   it("defines unique, non-empty, canonical defaults for every action", () => {
     const seen = new Set<string>();
     for (const def of SHORTCUT_ACTIONS) {

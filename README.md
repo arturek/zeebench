@@ -25,6 +25,10 @@ Click the **Offline** or **Connected** badge for **Link Setup**. Use **Connect �
 
 Toggle **Inspector** (`I`) to give the waveform the full width of the window. ZeeBench remembers this setting on desktop. At 1100 px or narrower the inspector starts closed and opens over the plot. Press `Esc` or click outside the drawer to dismiss it.
 
+Open **Gallery** in the bottom dock to browse saved captures. Use **Open File…** to import captures, **Export** to save or copy the current view, and **Log** to see diagnostic events.
+
+Click **Focus** on the waveform or press `Shift+F` to expand the plot. The floating controls include **Fullscreen** when the browser supports it. **Exit Focus** returns to the workbench with your current zoom and cursor settings.
+
 ### Single-capture density (preview)
 
 Enable **More (⋯) → Preview features**, open **Tools → Demo Traces → Digital Phosphor → Load Demo**, then select **Display → View → Density** in the Y-T toolbar. Each column groups samples from a short time interval in one capture. Brighter parts of the trace show where more samples landed. The centre line follows the median by default. It connects neighbouring columns where their bands overlap and breaks at gaps or separate signal levels.

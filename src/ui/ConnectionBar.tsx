@@ -4,7 +4,7 @@ import {
   type KeyboardShortcutsConfig,
   type ShortcutActionId,
 } from "../model/shortcuts.ts";
-import type { LiveWaveformStatus } from "../model/live-waveform-stats.ts";
+import { LIVE_ACQUISITION_LABELS, type LiveWaveformStatus } from "../model/live-waveform-stats.ts";
 import {
   DEVICE_VARIANT_LABELS,
   type DeviceVariant,
@@ -22,13 +22,6 @@ import "../styles/connection-bar.css";
 
 export type PollMode = "lcd" | "fpga" | null;
 export type LiveActiveSubmode = "lcd" | "envelope" | "fpga" | null;
-
-const acquisitionLabels: Record<LiveWaveformStatus["acquisition"], string> = {
-  starting: "Requesting waveform",
-  capturing: "Acquiring",
-  intermittent: "Intermittent",
-  waiting: "Waiting for trigger",
-};
 
 export interface ConnectionBarProps {
   openOscCapabilities: ScopeSession["capabilities"] | null;
@@ -437,7 +430,7 @@ export function ConnectionBar(props: ConnectionBarProps) {
           >
             <span>
               LIVE {liveLabel}
-              {acquisition && <> · <span role="status"><strong>{acquisitionLabels[acquisition]}</strong></span></>}
+              {acquisition && <> · <span role="status"><strong>{LIVE_ACQUISITION_LABELS[acquisition]}</strong></span></>}
               {displayedLiveFps !== null ? ` · ${displayedLiveFps.toFixed(1)} FPS` : ""}
               {waveformPollRate != null && (
                 <span className="connection-poll-rate"> · {waveformPollRate.toFixed(1)} polls/s</span>

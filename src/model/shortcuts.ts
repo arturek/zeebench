@@ -43,6 +43,7 @@ export type ShortcutActionId =
   | "copyPng"
   | "toggleLog"
   | "toggleInspector"
+  | "toggleFocusMode"
   | "cycleTheme"
   | "openShortcuts";
 
@@ -329,6 +330,13 @@ export const SHORTCUT_ACTIONS: readonly ShortcutActionDef[] = [
     defaultBinding: "I",
   },
   {
+    id: "toggleFocusMode",
+    category: "view",
+    label: "Toggle Focus Mode",
+    description: "Expand the waveform stage and hide the workbench panels.",
+    defaultBinding: "Shift+F",
+  },
+  {
     id: "cycleTheme",
     category: "workbench",
     label: "Cycle Theme (Dark / Light / Auto)",
@@ -539,9 +547,12 @@ export function normalizeShortcutsConfig(raw: unknown): KeyboardShortcutsConfig 
     }
   }
 
-  // An older profile may already use I for another command.
-  if (bindings.toggleInspector === undefined && Object.values(bindings).includes("I")) {
-    bindings.toggleInspector = "";
+  // Preserve custom bindings that predate these actions.
+  for (const actionId of ["toggleInspector", "toggleFocusMode"] as const) {
+    const binding = ACTION_BY_ID.get(actionId)?.defaultBinding;
+    if (binding && bindings[actionId] === undefined && Object.values(bindings).includes(binding)) {
+      bindings[actionId] = "";
+    }
   }
   return { enabled, bindings };
 }
