@@ -4168,6 +4168,10 @@ export function App() {
             cursors={cursors}
             localCh1ShiftPx={activeLocalCh1ShiftPx}
             localCh2ShiftPx={activeLocalCh2ShiftPx}
+            showBigReadouts={settings.showBigReadouts ?? true}
+            onToggleBigReadouts={(showBigReadouts) =>
+              setSettings((s) => ({ ...s, showBigReadouts }))
+            }
             pinnedMetrics={settings.pinnedMetrics ?? DEFAULT_PINNED_METRICS}
             onTogglePinnedMetric={handleTogglePinnedMetric}
             onManualScaleChange={(manualScale) => setSettings((s) => ({ ...s, manualScale }))}

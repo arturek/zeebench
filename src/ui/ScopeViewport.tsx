@@ -30,15 +30,21 @@ import {
   type WaveformView,
 } from "../model/waveform-view.ts";
 import {
+  UNIT_AXIS,
   UNIT_VIEW,
   X_LIMITS,
   Y_LIMITS,
   axisSpan,
+  axisSpanToSlider,
   axisToData,
   axisToScreen,
+  isUnitAxis,
   isUnitView,
   panAxis,
+  setAxisSpanCentered,
+  sliderToAxisSpan,
   zoomAxisAt,
+  type AxisView,
   type PlotView,
 } from "../plot/decimate.ts";
 import {
@@ -205,6 +211,18 @@ function normalizeWheelPx(delta: number, deltaMode: number): number {
   return delta; // DOM_DELTA_PIXEL
 }
 
+function VertScaleIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <line x1="2" y1="1.5" x2="12" y2="1.5" />
+      <line x1="2" y1="12.5" x2="12" y2="12.5" />
+      <line x1="7" y1="3.5" x2="7" y2="10.5" />
+      <polyline points="4.5 5.5 7 3.2 9.5 5.5" />
+      <polyline points="4.5 8.5 7 10.8 9.5 8.5" />
+    </svg>
+  );
+}
+
 export function ScopeViewport(props: ScopeViewportProps) {
   const {
     capture,
@@ -276,6 +294,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
 
   const [size, setSize] = useState({ width: 800, height: 460, dpr: 1 });
   const [dragOver, setDragOver] = useState(false);
+  const [showVertScaleSlider, setShowVertScaleSlider] = useState(false);
   const [hoverCursorCss, setHoverCursorCss] = useState<string>("crosshair");
   const [hoveredCursor, setHoveredCursor] = useState<HoveredCursor | null>(null);
   const [hoveredRemoteHandle, setHoveredRemoteHandle] = useState<RemoteHandleKind | null>(null);
@@ -1177,6 +1196,20 @@ export function ScopeViewport(props: ScopeViewportProps) {
 
   const showPinnedBar = Boolean(props.showBigReadouts && capture && !isLcd);
 
+  const yLimits = isFft ? X_LIMITS : Y_LIMITS;
+  const yMinSpan = isFft ? 0.05 : 8 / 200;
+  const yMaxSpan = yLimits.hi - yLimits.lo;
+  const curYSpan = axisSpan(currentPlotView.y);
+  const vertZoomFactor = 1 / Math.max(1e-6, curYSpan);
+  const vertSliderValue = Math.round(axisSpanToSlider(curYSpan, yMinSpan, yMaxSpan) * 1000);
+  const vertZoomLabel = `${vertZoomFactor >= 10 ? vertZoomFactor.toFixed(0) : vertZoomFactor.toFixed(1)}×`;
+
+  const applyVertViewY = (nextY: AxisView): void => {
+    const nextView: PlotView = { ...viewRef.current, y: nextY };
+    viewRef.current = nextView;
+    onActiveViewChangeRef.current(nextView);
+  };
+
   return (
     <div className="viewport-col" inert={props.inert}>
       {showPinnedBar && capture ? (
@@ -1405,52 +1438,113 @@ export function ScopeViewport(props: ScopeViewportProps) {
             </div>
           </div>
         )}
-        <div className="focus-controls" role="group" aria-label="Focus controls">
-          {props.focusMode && (
-            <>
-              {props.focusActions}
-              {!isLcd && (
-                <>
-                  <button type="button" className="ch1-dot" aria-pressed={showCh1} onClick={() => props.onToggleCh1(!showCh1)}>CH1</button>
-                  <button type="button" className="ch2-dot" aria-pressed={showCh2} disabled={!capture?.ch2} onClick={() => props.onToggleCh2(!showCh2)}>CH2</button>
-                </>
-              )}
-              <button
-                type="button"
-                disabled={isLcd ? lcdZoom === "fit" && lcdPan.x === 0 && lcdPan.y === 0 : isUnitView(currentPlotView)}
-                onClick={() => {
-                  if (isLcd) {
-                    setLcdZoom("fit");
-                    setLcdPan({ x: 0, y: 0 });
-                  } else {
-                    onActiveViewChangeRef.current(UNIT_VIEW);
-                  }
-                }}
-              >
-                Reset Zoom
-              </button>
-              {props.fullscreenAvailable && (
-                <button type="button" aria-pressed={props.fullscreen} onClick={props.onToggleFullscreen}>
-                  {props.fullscreen ? "Exit Fullscreen" : "Fullscreen"}
-                </button>
-              )}
-            </>
-          )}
-          <button
-            type="button"
-            title={props.focusShortcut ? `Focus Mode (${props.focusShortcut})` : "Focus Mode"}
-            aria-pressed={props.focusMode}
-            onClick={props.onToggleFocusMode}
+        {!isLcd && !showEmptyWelcome && showVertScaleSlider && (
+          <div
+            className="vert-scale-overlay"
+            role="group"
+            aria-label="Vertical scale"
+            onPointerDown={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
           >
-            {props.focusMode ? "Exit Focus" : "Focus"}
-          </button>
-          {props.focusMode && (props.focusLiveStatus || props.fullscreenError) && (
-            <div className="focus-feedback">
-              {props.focusLiveStatus && <div role="status">{props.focusLiveStatus}</div>}
-              {props.fullscreenError && <div role="status">{props.fullscreenError}</div>}
-            </div>
-          )}
-        </div>
+            <button
+              type="button"
+              className="vert-scale-step"
+              aria-label="Zoom in vertical scale"
+              title="Zoom in vertical scale"
+              onClick={() => applyVertViewY(zoomAxisAt(viewRef.current.y, 0.5, 1 / 1.25, yMinSpan, yLimits))}
+            >
+              +
+            </button>
+            <input
+              type="range"
+              className="vert-scale-slider"
+              min={0}
+              max={1000}
+              step={1}
+              value={vertSliderValue}
+              aria-label="Vertical scale"
+              aria-valuetext={vertZoomLabel}
+              title="Drag to change vertical scale · Double-click to reset to 1×"
+              onChange={(e) => {
+                const span = sliderToAxisSpan(Number(e.target.value) / 1000, yMinSpan, yMaxSpan);
+                applyVertViewY(setAxisSpanCentered(viewRef.current.y, span, yMinSpan, yLimits));
+              }}
+              onDoubleClick={() => applyVertViewY(UNIT_AXIS)}
+            />
+            <button
+              type="button"
+              className="vert-scale-step"
+              aria-label="Zoom out vertical scale"
+              title="Zoom out vertical scale"
+              onClick={() => applyVertViewY(zoomAxisAt(viewRef.current.y, 0.5, 1.25, yMinSpan, yLimits))}
+            >
+              −
+            </button>
+            <button
+              type="button"
+              className="vert-scale-readout"
+              disabled={isUnitAxis(currentPlotView.y)}
+              title="Reset vertical scale to 1×"
+              onClick={() => applyVertViewY(UNIT_AXIS)}
+            >
+              {vertZoomLabel}
+            </button>
+          </div>
+        )}
+        {props.focusMode && (
+          <div className="focus-controls" role="group" aria-label="Focus controls">
+            {props.focusActions}
+            {!isLcd && (
+              <>
+                <button type="button" className="ch1-dot" aria-pressed={showCh1} onClick={() => props.onToggleCh1(!showCh1)}>CH1</button>
+                <button type="button" className="ch2-dot" aria-pressed={showCh2} disabled={!capture?.ch2} onClick={() => props.onToggleCh2(!showCh2)}>CH2</button>
+                <button
+                  type="button"
+                  className={`vert-scale-toggle ${showVertScaleSlider ? "primary" : ""}`}
+                  aria-label="Vertical scale slider"
+                  aria-pressed={showVertScaleSlider}
+                  title="Toggle vertical scale slider (zoom Y axis without Alt)"
+                  onClick={() => setShowVertScaleSlider((v) => !v)}
+                >
+                  <VertScaleIcon />
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              disabled={isLcd ? lcdZoom === "fit" && lcdPan.x === 0 && lcdPan.y === 0 : isUnitView(currentPlotView)}
+              onClick={() => {
+                if (isLcd) {
+                  setLcdZoom("fit");
+                  setLcdPan({ x: 0, y: 0 });
+                } else {
+                  onActiveViewChangeRef.current(UNIT_VIEW);
+                }
+              }}
+            >
+              Reset Zoom
+            </button>
+            {props.fullscreenAvailable && (
+              <button type="button" aria-pressed={props.fullscreen} onClick={props.onToggleFullscreen}>
+                {props.fullscreen ? "Exit Fullscreen" : "Fullscreen"}
+              </button>
+            )}
+            <button
+              type="button"
+              title={props.focusShortcut ? `Focus Mode (${props.focusShortcut})` : "Focus Mode"}
+              aria-pressed={props.focusMode}
+              onClick={props.onToggleFocusMode}
+            >
+              Exit Focus
+            </button>
+            {(props.focusLiveStatus || props.fullscreenError) && (
+              <div className="focus-feedback">
+                {props.focusLiveStatus && <div role="status">{props.focusLiveStatus}</div>}
+                {props.fullscreenError && <div role="status">{props.fullscreenError}</div>}
+              </div>
+            )}
+          </div>
+        )}
         {dragOver && (
           <div className="drop-overlay">
             Drop .zwcap / .bin / .txt / .zwshot / .zwdump / .zwenv / .zwflsh / .fls file
@@ -1460,6 +1554,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
 
       <div className="viewport-controls" data-tour="viewport-controls">
         {isLcd ? (
+          <>
           <div className="viewport-controls-row">
             <span className="status-mono">
               LCD {lcdWidth}×{lcdHeight} ({effLcdScale.toFixed(1)}×)
@@ -1492,6 +1587,15 @@ export function ScopeViewport(props: ScopeViewportProps) {
               <button onClick={() => setLcdPan({ x: 0, y: 0 })}>Center</button>
             )}
           </div>
+          <button
+            type="button"
+            title={props.focusShortcut ? `Focus Mode (${props.focusShortcut})` : "Focus Mode"}
+            aria-pressed={props.focusMode}
+            onClick={props.onToggleFocusMode}
+          >
+            Focus
+          </button>
+        </>
         ) : (
           <>
             <div className="viewport-controls-row" role="group" aria-label="Quick waveform controls">
@@ -1629,6 +1733,17 @@ export function ScopeViewport(props: ScopeViewportProps) {
                     : "Decode"}
                 </button>
               )}
+
+              <button
+                type="button"
+                className={`vert-scale-toggle ${showVertScaleSlider ? "primary" : ""}`}
+                aria-label="Vertical scale slider"
+                aria-pressed={showVertScaleSlider}
+                title="Toggle vertical scale slider (zoom Y axis without Alt)"
+                onClick={() => setShowVertScaleSlider((v) => !v)}
+              >
+                <VertScaleIcon />
+              </button>
 
               {!isUnitView(currentPlotView) && (
                 <button type="button" onClick={() => onActiveViewChangeRef.current(UNIT_VIEW)}>Reset Zoom</button>
@@ -1876,6 +1991,14 @@ export function ScopeViewport(props: ScopeViewportProps) {
                 </>
               )}
             </ViewportPopover>
+            <button
+              type="button"
+              title={props.focusShortcut ? `Focus Mode (${props.focusShortcut})` : "Focus Mode"}
+              aria-pressed={props.focusMode}
+              onClick={props.onToggleFocusMode}
+            >
+              Focus
+            </button>
           </>
         )}
       </div>

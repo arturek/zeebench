@@ -145,7 +145,7 @@ export const UI_TOUR_STEPS: readonly TourStep[] = [
       },
       {
         label: "Focus & Fullscreen",
-        text: "Click Focus in the top-right corner to expand the stage. Use Fullscreen to fill the screen. Exit Focus or press Escape to return to the workbench.",
+        text: "Click Focus in the viewport bar to expand the stage. Use Fullscreen to fill the screen. Exit Focus or press Escape to return to the workbench.",
       },
     ],
     placement: "inside",

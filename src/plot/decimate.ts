@@ -262,6 +262,47 @@ export function resizeAxisEdge(
   return { lo: view.lo, hi: clampedHi };
 }
 
+/**
+ * Map an axis span to a logarithmic slider position `t` in `[0, 1]`,
+ * where `0` = zoomed fully out (`maxSpan`) and `1` = zoomed fully in (`minSpan`).
+ */
+export function axisSpanToSlider(span: number, minSpan: number, maxSpan: number): number {
+  if (!(maxSpan > minSpan) || !(minSpan > 0) || !Number.isFinite(span)) return 0;
+  const clamped = Math.max(minSpan, Math.min(maxSpan, span));
+  return Math.max(0, Math.min(1, Math.log(maxSpan / clamped) / Math.log(maxSpan / minSpan)));
+}
+
+/**
+ * Inverse of `axisSpanToSlider`: map a slider position `t` in `[0, 1]` to an axis span.
+ */
+export function sliderToAxisSpan(t: number, minSpan: number, maxSpan: number): number {
+  if (!(maxSpan > minSpan) || !(minSpan > 0) || !Number.isFinite(t)) return maxSpan;
+  const clampedT = Math.max(0, Math.min(1, t));
+  return maxSpan * Math.pow(minSpan / maxSpan, clampedT);
+}
+
+/**
+ * Set an axis span while keeping its center fixed (clamped to `limits`),
+ * snapping cleanly to `UNIT_AXIS` when within `unitSnapTolerance` of `1.0`.
+ */
+export function setAxisSpanCentered(
+  view: AxisView,
+  nextSpan: number,
+  minSpan: number,
+  limits: AxisLimits,
+  unitSnapTolerance = 0.03,
+): AxisView {
+  const maxSpan = limits.hi - limits.lo;
+  const effMin = Math.max(MIN_SPAN_FLOOR, Math.min(maxSpan, minSpan));
+  const clampedSpan = Math.max(effMin, Math.min(maxSpan, nextSpan));
+  const unitAllowed = limits.lo <= 0 && limits.hi >= 1;
+  if (unitAllowed && Math.abs(clampedSpan - 1) <= unitSnapTolerance) {
+    return UNIT_AXIS;
+  }
+  const center = (view.lo + view.hi) / 2;
+  return clampWithin(center - clampedSpan / 2, clampedSpan, limits);
+}
+
 /** Convert a screen-coordinate ADC byte (0..255) to unit Y (0 = top grid, 1 = bottom grid). */
 export function screenByteToUnitY(screenByte: number): number {
   return (screenByte - SCREEN_TOP_ADC) / SCREEN_HEIGHT_PX;

@@ -110,6 +110,8 @@ export interface MeasurementPanelProps {
   cursors: CursorState;
   localCh1ShiftPx?: number;
   localCh2ShiftPx?: number;
+  showBigReadouts: boolean;
+  onToggleBigReadouts: (val: boolean) => void;
   pinnedMetrics: readonly MetricKey[];
   onTogglePinnedMetric: (key: MetricKey) => void;
   onManualScaleChange: (next: ManualScale) => void;
@@ -223,6 +225,8 @@ export function MeasurementPanel({
   cursors,
   localCh1ShiftPx = 0,
   localCh2ShiftPx = 0,
+  showBigReadouts,
+  onToggleBigReadouts,
   pinnedMetrics,
   onTogglePinnedMetric,
   onManualScaleChange,
@@ -243,6 +247,17 @@ export function MeasurementPanel({
   const anyMathEnabled = enabledMathCount > 0;
   const [mathOpen, setMathOpen] = useState<boolean>(() => anyMathEnabled);
   const [protocolOpen, setProtocolOpen] = useState<boolean>(() => protocolConfig.enabled);
+  const anyCursorEnabled = cursors.xEnabled || cursors.yEnabled;
+  const [cursorsOpen, setCursorsOpen] = useState<boolean>(() => anyCursorEnabled);
+  const [autoMeasOpen, setAutoMeasOpen] = useState<boolean>(true);
+
+  const prevCursorEnabledRef = useRef(anyCursorEnabled);
+  useEffect(() => {
+    if (anyCursorEnabled && !prevCursorEnabledRef.current) {
+      setCursorsOpen(true);
+    }
+    prevCursorEnabledRef.current = anyCursorEnabled;
+  }, [anyCursorEnabled]);
 
   const prevMathEnabledRef = useRef(anyMathEnabled);
   useEffect(() => {
@@ -1693,12 +1708,31 @@ export function MeasurementPanel({
       )}
 
       {/* Interactive Measurement Cursors */}
-      <section className="panel-section">
+      <section className={`panel-section ${cursorsOpen ? "" : "collapsed"}`}>
         <h3>
-          <span className="pink-dot">Measurement Cursors</span>
-          <span>Drag on plot</span>
+          <button
+            type="button"
+            className="panel-toggle-btn"
+            aria-expanded={cursorsOpen}
+            title={cursorsOpen ? "Collapse Measurement Cursors panel" : "Expand Measurement Cursors panel"}
+            onClick={() => setCursorsOpen((v) => !v)}
+          >
+            <span className="panel-chevron" aria-hidden="true">
+              {cursorsOpen ? "▾" : "▸"}
+            </span>
+            <span className="pink-dot">Measurement Cursors</span>
+            {!cursorsOpen && anyCursorEnabled && (
+              <span className="panel-collapsed-badge">
+                {[cursors.xEnabled ? "X" : null, cursors.yEnabled ? "Y" : null]
+                  .filter(Boolean)
+                  .join("+")}
+              </span>
+            )}
+          </button>
         </h3>
 
+        {cursorsOpen && (
+        <div className="cursor-controls">
         <label className="check-label">
           <input
             type="checkbox"
@@ -1711,13 +1745,13 @@ export function MeasurementPanel({
               ? "Cursor X (Frequency)"
               : "Cursor X (Time)"}
         </label>
-        <DualRangeSlider
-          lo={Math.min(cursors.x1, cursors.x2)}
-          hi={Math.max(cursors.x1, cursors.x2)}
-          disabled={!cursors.xEnabled}
-          onChange={(lo, hi) => onCursorsChange({ ...cursors, x1: lo, x2: hi })}
-        />
         {cursors.xEnabled && (
+          <>
+          <DualRangeSlider
+            lo={Math.min(cursors.x1, cursors.x2)}
+            hi={Math.max(cursors.x1, cursors.x2)}
+            onChange={(lo, hi) => onCursorsChange({ ...cursors, x1: lo, x2: hi })}
+          />
           <div className="readout-list" style={{ marginBottom: 8 }}>
             {isXy ? (
               <>
@@ -1828,6 +1862,7 @@ export function MeasurementPanel({
               </>
             )}
           </div>
+          </>
         )}
 
         <label className="check-label">
@@ -1842,13 +1877,13 @@ export function MeasurementPanel({
               ? `Cursor Y (${fftResult?.unitLabel ?? "dBV"})`
               : "Cursor Y (Voltage)"}
         </label>
-        <DualRangeSlider
-          lo={Math.min(cursors.y1, cursors.y2)}
-          hi={Math.max(cursors.y1, cursors.y2)}
-          disabled={!cursors.yEnabled}
-          onChange={(lo, hi) => onCursorsChange({ ...cursors, y1: lo, y2: hi })}
-        />
         {cursors.yEnabled && (
+          <>
+          <DualRangeSlider
+            lo={Math.min(cursors.y1, cursors.y2)}
+            hi={Math.max(cursors.y1, cursors.y2)}
+            onChange={(lo, hi) => onCursorsChange({ ...cursors, y1: lo, y2: hi })}
+          />
           <div className="readout-list">
             {isXy ? (
               <>
@@ -1926,6 +1961,9 @@ export function MeasurementPanel({
               </>
             )}
           </div>
+          </>
+        )}
+        </div>
         )}
       </section>
 
@@ -2074,11 +2112,34 @@ export function MeasurementPanel({
 
       {/* 14-row Auto-Measurements */}
       {(m1 || m2) && (
-        <section className="panel-section">
+        <section className={`panel-section ${autoMeasOpen ? "" : "collapsed"}`}>
           <h3>
-            <span>Auto-Measurements</span>
-            <span>Click to pin</span>
+            <button
+              type="button"
+              className="panel-toggle-btn"
+              aria-expanded={autoMeasOpen}
+              title={autoMeasOpen ? "Collapse Auto-Measurements panel" : "Expand Auto-Measurements panel"}
+              onClick={() => setAutoMeasOpen((v) => !v)}
+            >
+              <span className="panel-chevron" aria-hidden="true">
+                {autoMeasOpen ? "▾" : "▸"}
+              </span>
+              <span>Auto-Measurements</span>
+            </button>
+            <label
+              className="check-label"
+              style={{ textTransform: "none", letterSpacing: 0 }}
+              title="Show or hide big measurement readouts above the waveform"
+            >
+              <input
+                type="checkbox"
+                checked={showBigReadouts}
+                onChange={(e) => onToggleBigReadouts(e.target.checked)}
+              />
+              Readouts
+            </label>
           </h3>
+          {autoMeasOpen && (
           <table className="meas-table">
             <thead>
               <tr>
@@ -2111,6 +2172,7 @@ export function MeasurementPanel({
               })}
             </tbody>
           </table>
+          )}
         </section>
       )}
     </aside>

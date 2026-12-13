@@ -10,12 +10,16 @@ import {
   UNIT_AXIS,
   X_LIMITS,
   Y_LIMITS,
+  axisSpan,
+  axisSpanToSlider,
   columnSpans,
   columnSpansFloat,
   distinctValues,
   isUnitAxis,
   panAxis,
   resizeAxisEdge,
+  setAxisSpanCentered,
+  sliderToAxisSpan,
   smoothSamples,
   zoomAxisAt,
 } from "./decimate.ts";
@@ -111,5 +115,47 @@ describe("Plot decimation, zoom/pan, and scale isolation", () => {
     const fSpans = columnSpansFloat(fArr, 100);
     expect(fSpans.some((s) => s.max === 12.5)).toBe(true);
     expect(fSpans.some((s) => s.min === -9.25)).toBe(true);
+  });
+
+  it("maps vertical scale slider logarithmically and centers/snaps axis span", () => {
+    const yMinSpan = 8 / 200;
+    const yMaxSpan = Y_LIMITS.hi - Y_LIMITS.lo;
+    for (const t of [0, 0.5, 1]) {
+      const span = sliderToAxisSpan(t, yMinSpan, yMaxSpan);
+      expect(axisSpanToSlider(span, yMinSpan, yMaxSpan)).toBeCloseTo(t, 6);
+    }
+    expect(sliderToAxisSpan(0, yMinSpan, yMaxSpan)).toBeCloseTo(yMaxSpan, 6);
+    expect(sliderToAxisSpan(1, yMinSpan, yMaxSpan)).toBeCloseTo(yMinSpan, 6);
+    const tUnitY = axisSpanToSlider(1.0, yMinSpan, yMaxSpan);
+    expect(sliderToAxisSpan(tUnitY, yMinSpan, yMaxSpan)).toBeCloseTo(1.0, 6);
+
+    const xMinSpan = 0.05;
+    const xMaxSpan = X_LIMITS.hi - X_LIMITS.lo;
+    for (const t of [0, 0.5, 1]) {
+      const span = sliderToAxisSpan(t, xMinSpan, xMaxSpan);
+      expect(axisSpanToSlider(span, xMinSpan, xMaxSpan)).toBeCloseTo(t, 6);
+    }
+    expect(axisSpanToSlider(1.0, xMinSpan, xMaxSpan)).toBeCloseTo(0, 6);
+
+    // Preserves center while zooming in/out
+    const offCenter = { lo: 0.2, hi: 0.6 }; // center 0.4, span 0.4
+    const zoomedIn = setAxisSpanCentered(offCenter, 0.2, yMinSpan, Y_LIMITS);
+    expect((zoomedIn.lo + zoomedIn.hi) / 2).toBeCloseTo(0.4, 6);
+    expect(axisSpan(zoomedIn)).toBeCloseTo(0.2, 6);
+
+    // Clamps within Y_LIMITS when zooming out past bounds
+    const zoomedOutY = setAxisSpanCentered(offCenter, yMaxSpan * 2, yMinSpan, Y_LIMITS);
+    expect(zoomedOutY.lo).toBeCloseTo(Y_LIMITS.lo, 6);
+    expect(zoomedOutY.hi).toBeCloseTo(Y_LIMITS.hi, 6);
+
+    // Clamps within X_LIMITS when near edge
+    const nearEdge = { lo: 0.8, hi: 0.9 };
+    const widenedX = setAxisSpanCentered(nearEdge, 0.4, xMinSpan, X_LIMITS);
+    expect(widenedX.hi).toBeCloseTo(1.0, 6);
+    expect(widenedX.lo).toBeCloseTo(0.6, 6);
+
+    // Snaps cleanly to UNIT_AXIS within unitSnapTolerance
+    const snapped = setAxisSpanCentered(offCenter, 1.02, yMinSpan, Y_LIMITS);
+    expect(isUnitAxis(snapped)).toBe(true);
   });
 });

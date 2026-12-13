@@ -482,7 +482,8 @@ button.ghost:hover:not(:disabled) {
   padding: 3px 8px;
 }
 
-.viewport-controls button[aria-expanded="true"]:not(.primary):not(.color-swatch-btn) {
+.viewport-controls button[aria-expanded="true"]:not(.primary):not(.color-swatch-btn),
+.bottom-bar button[aria-expanded="true"]:not(.primary):not(.diag-toggle-unread) {
   border-color: var(--border-hi);
   background: var(--btn-hover);
 }
@@ -513,6 +514,59 @@ button.ghost:hover:not(:disabled) {
 
 .plot-mode-group button:is([aria-pressed="true"], :focus-visible) {
   position: relative;
+}
+
+.viewport-controls-row > button.vert-scale-toggle,
+.vert-scale-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 6px;
+}
+
+.vert-scale-overlay {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surface) 90%, transparent);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+}
+
+.vert-scale-step {
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.vert-scale-slider {
+  writing-mode: vertical-lr;
+  direction: rtl;
+  width: 22px;
+  height: clamp(110px, 38vh, 190px);
+  max-height: 190px;
+  margin: 2px 0;
+  accent-color: var(--accent);
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.vert-scale-readout {
+  min-width: 34px;
+  padding: 2px 3px;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
 }
 
 .viewport-popover {
@@ -797,6 +851,8 @@ button.ghost:hover:not(:disabled) {
   gap: 5px;
   flex: 1;
   min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
   padding: 0;
   border: none;
   background: transparent;
@@ -806,6 +862,15 @@ button.ghost:hover:not(:disabled) {
   letter-spacing: inherit;
   text-align: left;
   cursor: pointer;
+}
+
+.panel-toggle-btn > :not(.panel-chevron):not(.panel-collapsed-badge) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.panel-section h3 > :not(.panel-toggle-btn) {
+  flex-shrink: 0;
 }
 
 .panel-toggle-btn:hover {
@@ -831,6 +896,12 @@ button.ghost:hover:not(:disabled) {
   border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--card-bg);
+}
+
+.cursor-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .scale-grid {
