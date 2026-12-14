@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadSettings, saveSettings } from "../storage/db.ts";
-import { featureIds, forDevice, releases, withPreviewFeatures, type Release } from "./catalogue.ts";
+import { featureIds, forDevice, forDevices, releases, withPreviewFeatures, type Release } from "./catalogue.ts";
 
 const example: Release[] = [
   {
@@ -41,6 +41,8 @@ describe("bundled announcements", () => {
     expect(featureIds(general)).toEqual(["shared"]);
     expect(featureIds(forDevice(example, "zeeweii"))).toEqual(["shared", "scope"]);
     expect(featureIds(forDevice(example, "openosc"))).toEqual(["shared", "cdc"]);
+    expect(featureIds(forDevices(example, []))).toEqual(["shared"]);
+    expect(featureIds(forDevices(example, ["zeeweii", "openosc"]))).toEqual(["shared", "scope", "cdc"]);
     expect(featureIds(example)).toEqual(["shared", "scope", "cdc"]);
   });
 
@@ -105,5 +107,22 @@ describe("local announcement history", () => {
       previewFeaturesEnabled: false,
       seenFeatureIds: ["waveform-density"],
     });
+  });
+
+  it("tracks whatsNewDevices across fresh, legacy, and user-disabled profiles", () => {
+    storage(null);
+    expect(loadSettings().whatsNewDevices).toEqual([]);
+
+    storage(JSON.stringify({ hasConnectedOnce: true }));
+    expect(loadSettings().whatsNewDevices).toEqual(["zeeweii"]);
+
+    storage(JSON.stringify({ hasConnectedOnce: true, deviceFamily: "openosc" }));
+    expect(loadSettings().whatsNewDevices).toEqual(["openosc"]);
+
+    storage(JSON.stringify({ hasConnectedOnce: true, whatsNewDevices: [] }));
+    expect(loadSettings().whatsNewDevices).toEqual([]);
+
+    storage(JSON.stringify({ whatsNewDevices: ["zeeweii", "openosc", "zeeweii", "invalid"] }));
+    expect(loadSettings().whatsNewDevices).toEqual(["zeeweii", "openosc"]);
   });
 });

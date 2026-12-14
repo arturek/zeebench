@@ -201,7 +201,7 @@ import {
 } from "./ui/ToolsModal.tsx";
 import { UiTour } from "./ui/UiTour.tsx";
 import { WhatsNewModal } from "./ui/WhatsNewModal.tsx";
-import { featureIds, forDevice, releases, withPreviewFeatures } from "./releases/catalogue.ts";
+import { featureIds, forDevices, releases, withPreviewFeatures, type ReleaseDevice } from "./releases/catalogue.ts";
 
 function downloadBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
@@ -374,9 +374,21 @@ export function App() {
   const [tourOpen, setTourOpen] = useState(false);
   const [whatsNewOpen, setWhatsNewOpen] = useState(false);
   const previewFeaturesEnabled = settings.previewFeaturesEnabled ?? DEFAULT_SETTINGS.previewFeaturesEnabled;
-  const releaseFamily = connected ? (openOscSession ? "openosc" : "zeeweii") : activeDeviceFamily;
+  const enabledReleaseDevices = useMemo(
+    () => settings.whatsNewDevices ?? [],
+    [settings.whatsNewDevices],
+  );
   const availableReleases = useMemo(() => withPreviewFeatures(releases, previewFeaturesEnabled), [previewFeaturesEnabled]);
-  const relevantReleases = useMemo(() => forDevice(availableReleases, releaseFamily), [availableReleases, releaseFamily]);
+  const relevantReleases = useMemo(() => forDevices(availableReleases, enabledReleaseDevices), [availableReleases, enabledReleaseDevices]);
+  const toggleWhatsNewDevice = useCallback((device: ReleaseDevice) => {
+    setSettings((previous) => {
+      const current = previous.whatsNewDevices ?? [];
+      const next = current.includes(device)
+        ? current.filter((item) => item !== device)
+        : [...current, device];
+      return { ...previous, whatsNewDevices: next };
+    });
+  }, []);
   const seenFeatureIds = settings.seenFeatureIds ?? [];
   const hasNewFeatures = useMemo(
     () => featureIds(relevantReleases).some((id) => !seenFeatureIds.includes(id)),
@@ -1629,7 +1641,16 @@ export function App() {
       firmwareConnectionRef.current++;
       const link = attachScopeLink(transport);
       setConnected(true);
-      setSettings((s) => ({ ...s, transportMode: mode, hasConnectedOnce: true }));
+      setSettings((s) => {
+        const prev = s.whatsNewDevices ?? [];
+        const whatsNewDevices = prev.includes("zeeweii") ? prev : [...prev, "zeeweii" as const];
+        return {
+          ...s,
+          transportMode: mode,
+          hasConnectedOnce: true,
+          whatsNewDevices,
+        };
+      });
       setConnectionModalMode(null);
       setConnectionModalHint(null);
       setDeviceLabel(transport.deviceLabel);
@@ -1745,7 +1766,15 @@ export function App() {
         const label = `${session.identity.model} · OpenOSC ${session.identity.firmware}`;
         setConnected(true);
         setDmmViewOpen(false);
-        setSettings((s) => ({ ...s, hasConnectedOnce: true }));
+        setSettings((s) => {
+          const prev = s.whatsNewDevices ?? [];
+          const whatsNewDevices = prev.includes("openosc") ? prev : [...prev, "openosc" as const];
+          return {
+            ...s,
+            hasConnectedOnce: true,
+            whatsNewDevices,
+          };
+        });
         setDeviceLabel(label);
         setConnectionModalMode(null);
         setConnectionModalHint(null);
@@ -4544,10 +4573,11 @@ export function App() {
 
       {whatsNewOpen && (
         <WhatsNewModal
-          family={releaseFamily}
+          enabledDevices={enabledReleaseDevices}
           available={availableReleases}
           relevant={relevantReleases}
           seen={seenFeatureIds}
+          onToggleDevice={toggleWhatsNewDevice}
           onSeen={markFeaturesSeen}
           onClose={() => setWhatsNewOpen(false)}
         />

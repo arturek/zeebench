@@ -1,6 +1,9 @@
 import type { DeviceFamily } from "../transport/platform.ts";
 import type { TourStep } from "../ui/tour-steps.ts";
 
+export type ReleaseDevice = Exclude<DeviceFamily, "auto">;
+export const RELEASE_DEVICES: readonly ReleaseDevice[] = ["zeeweii", "openosc"];
+
 export interface Feature {
   /** Stable across wording and date changes. Never reuse an ID. */
   readonly id: string;
@@ -8,7 +11,7 @@ export interface Feature {
   readonly summary: string;
   readonly details?: readonly string[];
   readonly preview?: boolean;
-  readonly devices?: readonly Exclude<DeviceFamily, "auto">[];
+  readonly devices?: readonly ReleaseDevice[];
   readonly tour?: readonly TourStep[];
 }
 
@@ -19,6 +22,31 @@ export interface Release {
 
 // Newest first. This ships in the same offline bundle as the controls it describes.
 export const releases: readonly Release[] = [
+  {
+    date: "2026-12-14",
+    features: [
+      {
+        id: "gallery-fpga-waveforms",
+        title: "View and download saved FPGA waveforms (F1–F3)",
+        devices: ["zeeweii"],
+        summary: "Open Tools → Scope Gallery to preview, import, or download full 60k FPGA waveforms saved in ZeeTweak 5.1+ internal flash alongside standard Gallery screenshots.",
+        details: [
+          "Click Read Scope Gallery (USB) to read all 63 Gallery slots and saved FPGA captures (F1–F3). Use the experimental v5.1 firmware patch to also read FPGA slot 0 directly over USB.",
+          "You can also open F1–F3 in your scope’s on-device screenshot viewer while connected to stream the full capture automatically, or extract saved FPGA slots from a .zwflsh or 1 MB .bin dump.",
+          "Click Open or Import to inspect full-resolution traces in the workbench, or download raw .zwdump files and calibrated PNGs.",
+        ],
+        tour: [
+          {
+            id: "gallery-fpga",
+            targetId: "tools-controls",
+            placement: "bottom",
+            title: "Scope Gallery",
+            summary: "Open Tools → Scope Gallery to read saved FPGA waveforms (F1–F3) and Gallery screenshots from your scope or a flash backup.",
+          },
+        ],
+      },
+    ],
+  },
   {
     date: "2026-12-13",
     features: [
@@ -82,10 +110,14 @@ export function withPreviewFeatures(entries: readonly Release[], enabled = false
   })).filter((release) => release.features.length > 0);
 }
 
-export function forDevice(entries: readonly Release[], family: DeviceFamily): Release[] {
+export function forDevices(entries: readonly Release[], enabledDevices: readonly ReleaseDevice[]): Release[] {
   return entries.map(({ date, features }) => ({
     date,
     features: features.filter(({ devices }) =>
-      !devices || (family !== "auto" && devices.includes(family))),
+      !devices || devices.some((device) => enabledDevices.includes(device))),
   })).filter((release) => release.features.length > 0);
+}
+
+export function forDevice(entries: readonly Release[], family: DeviceFamily): Release[] {
+  return forDevices(entries, family === "auto" ? [] : [family]);
 }

@@ -37,7 +37,7 @@ import {
 } from "../model/shortcuts.ts";
 import { normalizeWaveformViewMode } from "../model/waveform-view.ts";
 import type { DeviceVariant } from "../parsers/screenshot.ts";
-import { featureIds, releases, withPreviewFeatures } from "../releases/catalogue.ts";
+import { featureIds, releases, withPreviewFeatures, type ReleaseDevice } from "../releases/catalogue.ts";
 import {
   normalizePersistenceMode,
   type PersistenceMode,
@@ -71,6 +71,7 @@ export type LiveWaveformMode = "fast" | "full";
 
 export interface AppSettings {
   deviceFamily: DeviceFamily;
+  whatsNewDevices: ReleaseDevice[];
   transportMode: TransportMode | null;
   hasConnectedOnce: boolean;
   windowsMhsNoticeDismissed: boolean;
@@ -111,6 +112,7 @@ export interface AppSettings {
 
 export const DEFAULT_SETTINGS: AppSettings = {
   deviceFamily: "auto",
+  whatsNewDevices: [],
   transportMode: null,
   hasConnectedOnce: false,
   windowsMhsNoticeDismissed: false,
@@ -155,6 +157,26 @@ function normalizeAckWindow(value: unknown): number {
   return Math.max(1, Math.min(4, Math.round(value)));
 }
 
+function normalizeWhatsNewDevices(
+  value: unknown,
+  hasConnectedOnce: boolean,
+  deviceFamily: DeviceFamily,
+): ReleaseDevice[] {
+  if (Array.isArray(value)) {
+    const out: ReleaseDevice[] = [];
+    for (const item of value) {
+      if ((item === "zeeweii" || item === "openosc") && !out.includes(item)) {
+        out.push(item);
+      }
+    }
+    return out;
+  }
+  if (value === undefined && hasConnectedOnce) {
+    return [deviceFamily === "openosc" ? "openosc" : "zeeweii"];
+  }
+  return [];
+}
+
 export function loadSettings(): AppSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
@@ -179,14 +201,21 @@ export function loadSettings(): AppSettings {
       mathChannels = DEFAULT_MATH_CHANNELS.map((c) => ({ ...c }));
     }
     const seen = new Set(Array.isArray(parsed.seenFeatureIds) ? parsed.seenFeatureIds : []);
+    const deviceFamily = normalizeDeviceFamily(parsed.deviceFamily);
+    const hasConnectedOnce = Boolean(parsed.hasConnectedOnce);
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
       // Profiles saved before What's New should see the first announcement.
       seenFeatureIds: catalogueFeatureIds.filter((id) => seen.has(id)),
-      deviceFamily: normalizeDeviceFamily(parsed.deviceFamily),
+      deviceFamily,
+      whatsNewDevices: normalizeWhatsNewDevices(
+        parsed.whatsNewDevices,
+        hasConnectedOnce,
+        deviceFamily,
+      ),
       transportMode: normalizeTransportMode(parsed.transportMode),
-      hasConnectedOnce: Boolean(parsed.hasConnectedOnce),
+      hasConnectedOnce,
       windowsMhsNoticeDismissed: Boolean(parsed.windowsMhsNoticeDismissed),
       ackWindow: normalizeAckWindow(parsed.ackWindow),
       liveWaveformMode: parsed.liveWaveformMode === "full" ? "full" : "fast",
