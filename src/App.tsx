@@ -4353,7 +4353,7 @@ export function App() {
           onInspectPatchBase={(file, release) => {
             setFlsFlashProgress(null);
             setFlsFlashError(null);
-            void firmware.inspectBase(file, release);
+            void firmware.inspectBase(file, release, firmwarePatchCatalog.releases);
           }}
           onClearFirmware={() => {
             firmware.clear();

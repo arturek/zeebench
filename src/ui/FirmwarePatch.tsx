@@ -34,8 +34,9 @@ interface FirmwarePatchProps {
 export function FirmwarePatch({ state, flashFailed, onInspect, onClear, onPrepare, onCancel }: FirmwarePatchProps) {
   const { releases } = firmwarePatchCatalog;
   const [releaseId, setReleaseId] = useState(releases[0]?.id ?? "");
-  const release = releases.find(({ id }) => id === releaseId);
   const match = "match" in state ? state.match : undefined;
+  const activeReleaseId = match?.release.id ?? releaseId;
+  const release = releases.find(({ id }) => id === activeReleaseId);
   const preparing = state.status === "preparing";
   const flashing = state.status === "flashing";
 
@@ -55,7 +56,7 @@ export function FirmwarePatch({ state, flashFailed, onInspect, onClear, onPrepar
     <div className="patch-preview">
       {releases.length > 1 && <label className="patch-row">
         Release
-        <select value={releaseId} disabled={flashing} onChange={(event) => {
+        <select value={activeReleaseId} disabled={flashing} onChange={(event) => {
           onClear();
           setReleaseId(event.currentTarget.value);
         }}>

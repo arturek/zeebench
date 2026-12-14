@@ -31,3 +31,21 @@ export type PatchApplication = Awaited<ReturnType<typeof inspectPatchApplication
 export function matchPatchBase(release: PatchRelease, app: PatchApplication): PatchBase | undefined {
   return release.bases.find((base) => base.baseAppBytes === app.stream.length && base.baseAppSha256 === app.sha256);
 }
+
+/** Find the matching base entry across releases, checking the preferred release first. */
+export function matchPatchRelease(
+  releases: readonly PatchRelease[],
+  app: PatchApplication,
+  preferred?: PatchRelease,
+): { release: PatchRelease; base: PatchBase } | undefined {
+  if (preferred) {
+    const base = matchPatchBase(preferred, app);
+    if (base) return { release: preferred, base };
+  }
+  for (const release of releases) {
+    if (release === preferred) continue;
+    const base = matchPatchBase(release, app);
+    if (base) return { release, base };
+  }
+  return undefined;
+}

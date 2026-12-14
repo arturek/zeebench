@@ -1,4 +1,4 @@
-import { inspectPatchApplication, matchPatchBase, type PatchApplication } from "./application.ts";
+import { inspectPatchApplication, matchPatchRelease, type PatchApplication } from "./application.ts";
 import { MAX_INPUT_BYTES, type PatchBase, type PatchRelease } from "./catalog.ts";
 import { downloadFirmwarePatch } from "./download.ts";
 import { verifyPatchedApplication } from "./zwp1.ts";
@@ -91,14 +91,16 @@ export class FirmwareWorkflow {
     }
   }
 
-  async inspectBase(file: File, release: PatchRelease) {
+  async inspectBase(file: File, release: PatchRelease, allReleases?: readonly PatchRelease[]) {
     if (this.isFlashing) return;
     const operation = this.start({ status: "inspecting" });
     try {
       if (file.size > MAX_INPUT_BYTES) throw new Error("Select an FLS file of at most 1 MiB");
       const app = await inspectPatchApplication(new Uint8Array(await file.arrayBuffer()), file.name);
-      const base = matchPatchBase(release, app);
-      this.finish(operation, base ? { status: "matched", match: { release, app, base } } : { status: "unsupported" });
+      const found = matchPatchRelease(allReleases ?? [release], app, release);
+      this.finish(operation, found
+        ? { status: "matched", match: { release: found.release, app, base: found.base } }
+        : { status: "unsupported" });
     } catch (error) {
       this.fail(operation, error);
     }

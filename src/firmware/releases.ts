@@ -5,6 +5,35 @@ export const firmwarePatchCatalog = validatePatchCatalog({
   patchOrigin: "https://zeebench-firmware.oritio.com",
   releases: [
     {
+      id: "dso3d12-v5.1-exp-1",
+      label: "DSO3D12 v5.1-exp-1",
+      notes: [
+        "- Includes ZeeTweak v5.1: save FPGA captures to internal flash, cursors & measurements in saved screenshots.",
+        "- Control the oscilloscope and signal generator over USB.",
+        "- Upload custom waveforms to the signal generator.",
+        "- View live waveform envelopes and Mini-DMM readings in ZeeBench.",
+        "- Transfer up to four packets at a time with compatible software.",
+      ].join("\n"),
+      model: "DSO3D12",
+      hardwareRevisions: ["III"],
+      sourceUrl: "https://github.com/arturek/ZeeTweak/tree/c29ad774b4de3487370288591ca8afbaa4a99ca4",
+      buildInstructionsUrl: "https://zeebench-firmware.oritio.com/releases/dso3d12-v5.1-exp-1/BUILD.html",
+      noticesUrl: "https://zeebench-firmware.oritio.com/releases/dso3d12-v5.1-exp-1/NOTICES.html",
+      appBytes: 473156,
+      appSha256: "be3a164da1ccbc7741a8440c22f4c70db82e38b32ed2f1abbdb64e797afe550e",
+      bases: [
+        {
+          label: "ZeeTweak v5.1",
+          downloadPageUrl: "https://github.com/taligentx/ZeeTweak/releases/download/v5.1/ZeeTweak_v5.1.zip",
+          baseAppBytes: 467604,
+          baseAppSha256: "70a8c06ff6da4abc56ff7fcb98c32b6f1a6d0c13cacdb02dac5636381ca0acbe",
+          patchPath: "/firmware-patches/dso3d12-v5.1-exp-1/f5ad0477b4e8d8bb7e64de3828b6360f0369a50d365cd911a4643d22474e89c0.zwpatch",
+          patchBytes: 15042,
+          patchSha256: "f5ad0477b4e8d8bb7e64de3828b6360f0369a50d365cd911a4643d22474e89c0",
+        },
+      ],
+    },
+    {
       id: "dso3d12-v5.0-exp-1",
       label: "DSO3D12 v5.0-exp-1",
       notes: [

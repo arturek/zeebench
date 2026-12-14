@@ -168,4 +168,27 @@ describe("authoritative firmware selection", () => {
     expect(flow.state).toMatchObject({ status: "error", message: "Transfer failed" });
     expect(sendToTransport).toHaveBeenCalledTimes(1);
   });
+
+  it("auto-detects a matching release across the catalog while preferring the selected release", async () => {
+    const { release: releaseB } = await syntheticRelease();
+    const otherSha = "0".repeat(64);
+    const releaseA = {
+      ...releaseB,
+      id: "dso3d12-other",
+      label: "Other release",
+      bases: [{ ...releaseB.bases[0]!, baseAppSha256: otherSha }],
+    };
+    const flow = new FirmwareWorkflow(() => undefined);
+
+    await flow.inspectBase(file(samples.base), releaseA, [releaseA, releaseB]);
+    expect(flow.state).toMatchObject({ status: "matched", match: { release: releaseB } });
+
+    const sharedA = { ...releaseB, id: "shared-a" };
+    const sharedB = { ...releaseB, id: "shared-b" };
+    await flow.inspectBase(file(samples.base), sharedA, [sharedB, sharedA]);
+    expect(flow.state).toMatchObject({ status: "matched", match: { release: sharedA } });
+
+    await flow.inspectBase(file(samples.target), releaseA, [releaseA, releaseB]);
+    expect(flow.state.status).toBe("unsupported");
+  });
 });
