@@ -12,6 +12,7 @@ import {
   ZWDUMP_MODE_DELTA,
   ZWDUMP_SETTINGS_LEN,
   ZWDUMP_STATE_LEN,
+  expectedZwDumpLength,
   isZwDump,
   parseZwDump,
 } from "./zwdump.ts";
@@ -172,5 +173,23 @@ describe("ZWDUMP FPGA waveform parser", () => {
     const settingsByteIdx = ZWDUMP_HEADER_LEN + ch1.length + 5;
     buf[settingsByteIdx] = (buf[settingsByteIdx] ?? 0) ^ 0xff;
     expect(() => parseZwDump(buf)).toThrow(/settings CRC32/i);
+  });
+
+  it("computes expectedZwDumpLength from header for RAW, block, and BUSY containers", () => {
+    const ch1 = Uint8Array.from([128, 130, 127, 250, 10, 12, 15, 14, 100, 101, 102, 103]);
+    const ch2 = Uint8Array.from([60, 61, 62, 200, 199, 198, 5, 6, 7, 8, 9, 10]);
+
+    const rawBuf = buildZwDump({ ch1, encoding: ZWDUMP_ENC_RAW });
+    expect(expectedZwDumpLength(rawBuf)).toBe(rawBuf.length);
+    expect(expectedZwDumpLength(rawBuf.subarray(0, ZWDUMP_HEADER_LEN))).toBe(rawBuf.length);
+
+    const blkBuf = buildZwDump({ ch1, ch2, encoding: ZWDUMP_ENC_BLOCKS });
+    expect(expectedZwDumpLength(blkBuf)).toBe(blkBuf.length);
+
+    const busyBuf = buildZwDump({ ch1, encoding: ZWDUMP_ENC_RAW, busy: true });
+    expect(expectedZwDumpLength(busyBuf)).toBe(ZWDUMP_HEADER_LEN + ZWDUMP_STATE_LEN);
+
+    expect(expectedZwDumpLength(rawBuf.subarray(0, 64))).toBeNull();
+    expect(expectedZwDumpLength(new Uint8Array(ZWDUMP_HEADER_LEN))).toBeNull();
   });
 });

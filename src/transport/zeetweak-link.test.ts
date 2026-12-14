@@ -1,6 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import { FS9922_BAUD_RATE, type DmmReading } from "../parsers/fs9922.ts";
 import {
+  ZWDUMP_ENC_RAW,
+  ZWDUMP_FLAG_FULL,
+  ZWDUMP_HEADER_LEN,
+  ZWDUMP_MEAS_LEN,
+  ZWDUMP_SETTINGS_LEN,
+  ZWDUMP_STATE_LEN,
+} from "../parsers/zwdump.ts";
+import {
   ZWENV_COLUMNS,
   ZWENV_FLAG_CH2,
   ZWENV_HEADER_LEN,
@@ -41,6 +49,9 @@ import {
   FRAME_LCD_SCREENSHOT,
   FRAME_LCD_SHOT_BEGIN,
   FRAME_OK,
+  FRAME_PERSIST,
+  FRAME_PERSIST_BEGIN,
+  FRAME_CONTAINER_FLASH,
   FRAME_SCOPE_CTRL,
   FRAME_SCOPE_STATE,
   FRAME_SET_BAUD,
@@ -80,6 +91,7 @@ import {
 import { calcCh340Divisor, type Ch340Divisor } from "./ch340-math.ts";
 import type { ByteTransport, UsbWriteResult } from "./ch340.ts";
 import {
+  FPGA_SLOT0_BASE,
   ScopeProtocolError,
   ZeeTweakLink,
   ackTimeoutMs,
@@ -1391,6 +1403,101 @@ describe("ZeeTweakLink", () => {
       1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
     ]);
     expect(ackPayloads[0]?.length).toBe(5);
+    link.dispose();
+  });
+
+  it("delivers passive ZWDUMP > 2200 B immediately without triggering DMM probe", async () => {
+    const ch1 = new Uint8Array(2400);
+    ch1.fill(128);
+    const settings = new Uint8Array(ZWDUMP_SETTINGS_LEN);
+    const meas1 = new Uint8Array(ZWDUMP_MEAS_LEN);
+    const meas2 = new Uint8Array(ZWDUMP_MEAS_LEN);
+    const total = ZWDUMP_HEADER_LEN + ch1.length + ZWDUMP_STATE_LEN;
+    const zwdump = new Uint8Array(total);
+    zwdump.set(new TextEncoder().encode("ZWDUMP\0\0"), 0);
+    const dv = new DataView(zwdump.buffer);
+    dv.setUint32(8, 5, true);
+    dv.setUint32(12, ZWDUMP_FLAG_FULL, true);
+    dv.setUint32(16, ch1.length, true);
+    dv.setUint32(20, 0, true);
+    dv.setUint32(24, 1, true);
+    dv.setUint32(28, 20_000_000, true);
+    dv.setUint32(32, 1_000_000, true);
+    dv.setUint32(40, crc32(ch1), true);
+    dv.setUint32(48, ch1.length, true);
+    dv.setUint32(52, 1024, true);
+    dv.setUint32(56, Math.ceil(total / 1024), true);
+    dv.setUint32(64, ZWDUMP_SETTINGS_LEN, true);
+    dv.setUint32(68, crc32(settings), true);
+    dv.setUint32(72, ZWDUMP_MEAS_LEN, true);
+    dv.setUint32(76, crc32(meas1), true);
+    dv.setUint32(80, ZWDUMP_MEAS_LEN, true);
+    dv.setUint32(84, crc32(meas2), true);
+    dv.setUint32(88, ZWDUMP_STATE_LEN, true);
+    dv.setUint32(92, ZWDUMP_ENC_RAW, true);
+    dv.setUint32(96, ch1.length, true);
+    dv.setUint32(100, 1000, true);
+    zwdump.set(ch1, ZWDUMP_HEADER_LEN);
+    const stOff = ZWDUMP_HEADER_LEN + ch1.length;
+    zwdump.set(settings, stOff);
+    zwdump.set(meas1, stOff + ZWDUMP_SETTINGS_LEN);
+    zwdump.set(meas2, stOff + ZWDUMP_SETTINGS_LEN + ZWDUMP_MEAS_LEN);
+
+    const transport = new MockTransport();
+
+    const passivePayloads: Uint8Array[] = [];
+    const onSuspectedDmmStream = vi.fn();
+    const link = new ZeeTweakLink(transport, {
+      pushIdleMs: 5000,
+      onPassiveData: (p) => passivePayloads.push(p),
+      onSuspectedDmmStream,
+    });
+
+    // Feed in 64-byte chunks (like USB bulk transfers)
+    for (let i = 0; i < zwdump.length; i += 64) {
+      transport.emitRx(zwdump.subarray(i, Math.min(zwdump.length, i + 64)));
+    }
+
+    expect(onSuspectedDmmStream).not.toHaveBeenCalled();
+    expect(passivePayloads.length).toBe(1);
+    expect(passivePayloads[0]!.length).toBe(zwdump.length);
+    link.dispose();
+  });
+
+  it("allows readPersistFlash on FPGA slot 0 (0x08087000..0x08095FFF) and rejects out-of-range windows", async () => {
+    const transport = new MockTransport();
+    const seenPersist: { addr: number; len: number }[] = [];
+    const payload = new Uint8Array([1, 2, 3, 4]);
+
+    transport.onHostFrame = (frame) => {
+      if (frame.type === FRAME_PERSIST) {
+        const dv = new DataView(frame.payload.buffer, frame.payload.byteOffset, frame.payload.byteLength);
+        seenPersist.push({ addr: dv.getUint32(0, true), len: dv.getUint32(4, true) });
+        const begin = new Uint8Array(10);
+        const bdv = new DataView(begin.buffer);
+        bdv.setUint8(0, FRAME_OK);
+        bdv.setUint16(1, frame.seq, true);
+        bdv.setUint8(3, FRAME_CONTAINER_FLASH);
+        bdv.setUint16(4, 1024, true);
+        bdv.setUint32(6, payload.length, true);
+        queueMicrotask(() => transport.emitRx(packFrame(FRAME_PERSIST_BEGIN, frame.seq, begin)));
+      } else if (frame.type === FRAME_DATA_ACK) {
+        const dv = new DataView(frame.payload.buffer, frame.payload.byteOffset, frame.payload.byteLength);
+        const nextExpected = dv.getUint16(2, true);
+        if (nextExpected === 0) {
+          queueMicrotask(() => transport.emitRx(packFrame(FRAME_DATA, 0, payload)));
+        }
+      }
+    };
+
+    const link = new ZeeTweakLink(transport);
+    const res = await link.readPersistFlash(FPGA_SLOT0_BASE, 0xf000);
+    expect(seenPersist).toEqual([{ addr: 0x08087000, len: 0xf000 }]);
+    expect(Array.from(res.data)).toEqual([1, 2, 3, 4]);
+
+    expect(() => link.readPersistFlash(0x08010000, 256)).toThrow(RangeError);
+    expect(() => link.readPersistFlash(0x08095000, 0x2000)).toThrow(RangeError);
+    expect(() => link.readPersistFlash(0x080ff000, 256)).toThrow(RangeError);
     link.dispose();
   });
 });

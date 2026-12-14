@@ -12,6 +12,7 @@ import {
   parseFs9922Packet,
   type DmmReading,
 } from "../parsers/fs9922.ts";
+import { ZWDUMP_HEADER_LEN, expectedZwDumpLength } from "../parsers/zwdump.ts";
 import { concatBytes } from "../protocol/bytes.ts";
 import {
   AUTO_BAUD_PROBE_ORDER,
@@ -113,6 +114,8 @@ import {
 import type { ByteTransport, UsbWriteResult } from "./ch340.ts";
 import { FpgaTransferTrace } from "./fpga-transfer-trace.ts";
 
+export const FPGA_SLOT0_BASE = 0x08087000;
+export const FPGA_SLOT0_LIMIT = 0x08096000;
 export const PERSIST_BASE = 0x08096000;
 export const PERSIST_LIMIT = 0x080ff000;
 export const PUSH_IDLE_MS = 500;
@@ -535,6 +538,18 @@ export class ZeeTweakLink {
     this.pushStartMs = 0;
   }
 
+  private peekPushBytes(maxBytes: number): Uint8Array {
+    const out = new Uint8Array(Math.min(maxBytes, this.pushBytes));
+    let offset = 0;
+    for (const chunk of this.pushChunks) {
+      if (offset >= out.length) break;
+      const take = Math.min(chunk.length, out.length - offset);
+      out.set(chunk.subarray(0, take), offset);
+      offset += take;
+    }
+    return out;
+  }
+
   private handleRxChunk(chunk: Uint8Array): void {
     this.onRxBytes?.(chunk.length);
     if (this.activeMode === "restoring-baud" || this.failedDmmBaudRestore) return;
@@ -568,19 +583,42 @@ export class ZeeTweakLink {
       if (this.pushTimer !== null) {
         clearTimeout(this.pushTimer);
       }
-      // If a continuous low-baud 2400 bps DMM stream arrives at high baud,
-      // chunks arrive faster than pushIdleMs (500 ms), so check periodically
-      // after >= 700 ms (or > 2200 B, past the 2048 B Gallery packet size).
-      const elapsed = performance.now() - this.pushStartMs;
-      if (
-        this.onSuspectedDmmStream &&
-        (elapsed >= 700 || this.pushBytes > 2200)
-      ) {
-        const snapshot = concatBytes(this.pushChunks);
-        if (looksLikeLowBaudDmmBurst(snapshot)) {
-          this.clearPushBuffer();
-          this.onSuspectedDmmStream();
-          return;
+      let isZwDumpPush = false;
+      if (this.pushBytes >= 8) {
+        const head8 = this.peekPushBytes(8);
+        isZwDumpPush =
+          head8[0] === 0x5a &&
+          head8[1] === 0x57 &&
+          head8[2] === 0x44 &&
+          head8[3] === 0x55 &&
+          head8[4] === 0x4d &&
+          head8[5] === 0x50 &&
+          head8[6] === 0 &&
+          head8[7] === 0;
+      }
+      if (isZwDumpPush) {
+        if (this.pushBytes >= ZWDUMP_HEADER_LEN) {
+          const expectedLen = expectedZwDumpLength(this.peekPushBytes(ZWDUMP_HEADER_LEN));
+          if (expectedLen !== null && this.pushBytes >= expectedLen) {
+            this.flushPushBuffer();
+            return;
+          }
+        }
+      } else {
+        // If a continuous low-baud 2400 bps DMM stream arrives at high baud,
+        // chunks arrive faster than pushIdleMs (500 ms), so check periodically
+        // after >= 700 ms (or > 2200 B, past the 2048 B Gallery packet size).
+        const elapsed = performance.now() - this.pushStartMs;
+        if (
+          this.onSuspectedDmmStream &&
+          (elapsed >= 700 || this.pushBytes > 2200)
+        ) {
+          const snapshot = concatBytes(this.pushChunks);
+          if (looksLikeLowBaudDmmBurst(snapshot)) {
+            this.clearPushBuffer();
+            this.onSuspectedDmmStream();
+            return;
+          }
         }
       }
       this.pushTimer = setTimeout(() => this.flushPushBuffer(), this.pushIdleMs);
@@ -1583,14 +1621,17 @@ export class ZeeTweakLink {
     length = PERSIST_LIMIT - addr,
     onProgress?: (received: number, total: number) => void,
   ): Promise<TransferResult> {
-    if (addr < PERSIST_BASE || addr >= PERSIST_LIMIT) {
+    const inPersist = addr >= PERSIST_BASE && addr < PERSIST_LIMIT;
+    const inFpga0 = addr >= FPGA_SLOT0_BASE && addr < FPGA_SLOT0_LIMIT;
+    if (!inPersist && !inFpga0) {
       throw new RangeError(
-        `Address 0x${addr.toString(16)} outside persistent window 0x${PERSIST_BASE.toString(16)}-0x${(PERSIST_LIMIT - 1).toString(16)}`,
+        `Address 0x${addr.toString(16)} outside persistent/FPGA0 windows 0x${FPGA_SLOT0_BASE.toString(16)}-0x${(PERSIST_LIMIT - 1).toString(16)}`,
       );
     }
-    if (length < 1 || addr + length > PERSIST_LIMIT) {
+    const windowLimit = inFpga0 ? FPGA_SLOT0_LIMIT : PERSIST_LIMIT;
+    if (length < 1 || addr + length > windowLimit) {
       throw new RangeError(
-        `Length ${length} from 0x${addr.toString(16)} exceeds persistent window`,
+        `Length ${length} from 0x${addr.toString(16)} exceeds window limit 0x${windowLimit.toString(16)}`,
       );
     }
     const payload = new Uint8Array(8);

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { CaptureItem } from "../model/capture.ts";
+import type { CaptureItem, WaveformChannel } from "../model/capture.ts";
 import {
   type FlashGalleryResult,
   type FlashGallerySlot,
@@ -86,6 +86,7 @@ export interface ToolsModalProps {
   onOpenGallerySlot: (slot: FlashGallerySlot) => void;
   onImportGallerySlots: (slots: readonly FlashGallerySlot[]) => void;
   onSaveGallerySlotPng: (slot: FlashGallerySlot) => void;
+  onSaveGallerySlotZwDump: (slot: FlashGallerySlot) => void;
   onSaveGallerySlotsPngZip: (slots: readonly FlashGallerySlot[]) => void;
   onSaveGallerySlotsZwCap: (slots: readonly FlashGallerySlot[]) => void;
   onStartFlashBackup: () => void;
@@ -267,10 +268,49 @@ function GallerySlotThumbnail({
       ctx.stroke();
     };
 
-    if (slot.packet.ch2Min && slot.packet.ch2Max) {
-      drawEnvelope(slot.packet.ch2Min, slot.packet.ch2Max, pal.ch2, pal.ch2Rgb);
+    const drawChannel = (
+      ch: WaveformChannel,
+      color: string,
+      rgb: readonly [number, number, number],
+    ): void => {
+      if (ch.kind === "envelope") {
+        drawEnvelope(ch.min, ch.max, color, rgb);
+        return;
+      }
+      const vr = slot.capture.visibleRange;
+      const samples =
+        vr && vr.end > vr.start && vr.end <= ch.samples.length
+          ? ch.samples.subarray(vr.start, vr.end)
+          : ch.samples;
+      if (samples.length === 0) return;
+      if (samples.length <= w) {
+        drawEnvelope(samples, samples, color, rgb);
+        return;
+      }
+      const minBins = new Uint8Array(w);
+      const maxBins = new Uint8Array(w);
+      for (let x = 0; x < w; x++) {
+        const s0 = Math.floor((x * samples.length) / w);
+        const s1 = Math.max(s0 + 1, Math.floor(((x + 1) * samples.length) / w));
+        let lo = 255;
+        let hi = 0;
+        for (let i = s0; i < s1 && i < samples.length; i++) {
+          const v = samples[i]!;
+          if (v < lo) lo = v;
+          if (v > hi) hi = v;
+        }
+        minBins[x] = lo;
+        maxBins[x] = hi;
+      }
+      drawEnvelope(minBins, maxBins, color, rgb);
+    };
+
+    if (slot.capture.ch2) {
+      drawChannel(slot.capture.ch2, pal.ch2, pal.ch2Rgb);
     }
-    drawEnvelope(slot.packet.ch1Min, slot.packet.ch1Max, pal.ch1, pal.ch1Rgb);
+    if (slot.capture.ch1) {
+      drawChannel(slot.capture.ch1, pal.ch1, pal.ch1Rgb);
+    }
   }, [slot, theme, ch1Color, ch2Color]);
 
   return <canvas ref={canvasRef} className="fg-thumb-canvas" />;
@@ -471,11 +511,13 @@ export function ToolsModal(props: ToolsModalProps) {
         {tab === "gallery" && (
           <div className="modal-body">
             <p className="hint-text">
-              Bulk-reads the scope&apos;s Gallery screenshot index &amp; 63 waveform slots (
-              <code>0x080BF000..0x080DF7FF</code>, 133,120 B) directly over USB via{" "}
-              <code>0x17 PERSIST</code> (~1–2 s at 1.5M baud), or extracts them offline from any{" "}
-              <code>.zwflsh</code> / <code>.bin</code> flash backup — so you can preview every saved
-              waveform and save PNGs or import them in one click.
+              Bulk-reads the scope&apos;s Gallery screenshot index, 63 waveform slots, and saved FPGA
+              waveform slots (<code>0x080BF000..0x080FDFFF</code> plus slot 0{" "}
+              <code>0x08087000</code> when supported by firmware) directly over USB via{" "}
+              <code>0x17 PERSIST</code> (~2–3 s at 1.5M baud), or extracts them offline from any{" "}
+              <code>.zwflsh</code> / <code>.bin</code> flash backup. Opening any saved{" "}
+              <strong>F1–F3</strong> FPGA waveform in the scope&apos;s screenshot viewer while
+              connected also streams the full 60k capture automatically.
             </p>
 
             <div className="ctrl-group" style={{ marginBottom: 10 }}>
@@ -533,8 +575,15 @@ export function ToolsModal(props: ToolsModalProps) {
               <div>
                 <div className="fg-toolbar">
                   <span className="status-mono">
-                    <strong>{props.galleryResult.slots.length}</strong> saved image(s) in{" "}
-                    {props.galleryResult.sourceLabel} (scanned {props.galleryResult.slotsScanned}{" "}
+                    <strong>{props.galleryResult.slots.length}</strong> saved waveform(s)
+                    {props.galleryResult.fpgaFullCount > 0
+                      ? ` (${props.galleryResult.fpgaFullCount} full FPGA)`
+                      : ""}{" "}
+                    in {props.galleryResult.sourceLabel} (scanned {props.galleryResult.slotsScanned}{" "}
+                    Gallery
+                    {props.galleryResult.fpgaSlotsScanned > 0
+                      ? ` + ${props.galleryResult.fpgaSlotsScanned} FPGA`
+                      : ""}{" "}
                     slots
                     {props.galleryResult.elapsedMs !== undefined
                       ? ` in ${(props.galleryResult.elapsedMs / 1000).toFixed(2)} s`
@@ -590,10 +639,32 @@ export function ToolsModal(props: ToolsModalProps) {
                       </button>
                     </div>
 
+                    {props.galleryResult.slots.some((s) => s.kind === "fpga" && !s.fpgaFullData) && (
+                      <div className="notice-banner" style={{ marginBottom: 10 }}>
+                        <span>
+                          <strong>Preview only:</strong> FPGA slot 0 (<code>0x08087000</code>) is
+                          not included in this firmware&apos;s <code>0x17 PERSIST</code> range or
+                          offline <code>.zwflsh</code> backup. Update to the latest ZeeTweak
+                          firmware, open it in the scope&apos;s screenshot viewer while connected to
+                          stream the full 60k waveform automatically, or extract from a full 1 MB{" "}
+                          <code>.bin</code> flash dump.
+                        </span>
+                      </div>
+                    )}
+
                     <div className="fg-grid">
                       {props.galleryResult.slots.map((slot) => {
                         const checked = selectedSlots.has(slot.slotIndex);
-                        const st = slot.packet.scopeState;
+                        const st = slot.capture.scopeState;
+                        const sampleCount = slot.dump?.rawCh1.length ?? 0;
+                        const fpgaBadge =
+                          slot.kind === "fpga"
+                            ? slot.fpgaFullData
+                              ? sampleCount >= 1000
+                                ? `FPGA ${Math.round(sampleCount / 1000)}k`
+                                : `FPGA ${sampleCount}`
+                              : "Preview"
+                            : null;
                         return (
                           <div
                             key={slot.slotIndex}
@@ -606,9 +677,23 @@ export function ToolsModal(props: ToolsModalProps) {
                                   checked={checked}
                                   onChange={() => toggleSlotSelection(slot.slotIndex)}
                                 />
-                                <strong>Slot #{String(slot.slotNumber).padStart(2, "0")}</strong>
+                                <strong>
+                                  {slot.kind === "fpga"
+                                    ? slot.fpgaLabel
+                                    : `Slot #${String(slot.slotNumber).padStart(2, "0")}`}
+                                </strong>
+                                {fpgaBadge && (
+                                  <span
+                                    className={`badge ${slot.fpgaFullData ? "ok" : "warn"}`}
+                                    style={{ marginLeft: 4 }}
+                                  >
+                                    {fpgaBadge}
+                                  </span>
+                                )}
                               </label>
-                              <span className="status-mono">{st.timebaseLabel}/div</span>
+                              <span className="status-mono">
+                                {st ? `${st.timebaseLabel}/div` : "—"}
+                              </span>
                             </div>
 
                             <div
@@ -636,9 +721,9 @@ export function ToolsModal(props: ToolsModalProps) {
 
                             <div className="fg-card-meta status-mono">
                               <span className="ch1-dot">
-                                CH1 {st.ch1 ? formatVolts(st.ch1.vdivV) : "—"}
+                                CH1 {st?.ch1 ? formatVolts(st.ch1.vdivV) : "—"}
                               </span>
-                              {st.ch2 && (
+                              {st?.ch2 && (
                                 <span className="ch2-dot">CH2 {formatVolts(st.ch2.vdivV)}</span>
                               )}
                             </div>
@@ -658,6 +743,16 @@ export function ToolsModal(props: ToolsModalProps) {
                               >
                                 Save PNG
                               </button>
+                              {slot.kind === "fpga" && slot.fpgaFullData && (
+                                <button
+                                  type="button"
+                                  disabled={props.galleryExporting}
+                                  onClick={() => props.onSaveGallerySlotZwDump(slot)}
+                                  title="Download raw ZWDUMP FPGA capture file"
+                                >
+                                  .zwdump
+                                </button>
+                              )}
                             </div>
                           </div>
                         );

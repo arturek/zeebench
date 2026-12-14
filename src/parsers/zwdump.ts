@@ -69,6 +69,21 @@ export function isZwDump(data: Uint8Array): boolean {
   );
 }
 
+/**
+ * Return the total expected byte length of a `ZWDUMP\0\0` container from its
+ * 128-byte header, or `null` if the header is incomplete or invalid.
+ */
+export function expectedZwDumpLength(data: Uint8Array): number | null {
+  if (data.length < ZWDUMP_HEADER_LEN || !isZwDump(data)) return null;
+  const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const flags = dv.getUint32(12, true);
+  const stateLen = dv.getUint32(88, true);
+  const encodedLen = dv.getUint32(96, true);
+  if (stateLen !== ZWDUMP_STATE_LEN) return null;
+  const effectiveEncodedLen = (flags & ZWDUMP_FLAG_BUSY) !== 0 ? 0 : encodedLen;
+  return ZWDUMP_HEADER_LEN + effectiveEncodedLen + stateLen;
+}
+
 export function decodeFpgaBlocks(
   data: Uint8Array,
   start: number,

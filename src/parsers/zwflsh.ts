@@ -24,6 +24,8 @@ export const PERSIST_REGIONS: readonly PersistRegionDef[] = [
   { addr: 0x08098400, length: 0x000400, label: "DMM calibration" },
   { addr: 0x080bf000, length: 0x001000, label: "screenshot index" },
   { addr: 0x080c0000, length: 0x01f800, label: "screenshots (63 x 0x800)" },
+  { addr: 0x080e0000, length: 0x00f000, label: "saved FPGA waveform slot 2" },
+  { addr: 0x080ef000, length: 0x00f000, label: "saved FPGA waveform slot 3" },
 ];
 
 export interface ZwFlashDump {

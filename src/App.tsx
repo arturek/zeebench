@@ -86,9 +86,12 @@ import { isFlsContainer } from "./parsers/fls.ts";
 import { firmwarePatchCatalog } from "./firmware/releases.ts";
 import { FirmwareWorkflow, type FirmwareConfirmation, type FirmwareState } from "./firmware/workflow.ts";
 import {
-  GALLERY_REGION_ADDR,
-  GALLERY_REGION_LEN,
+  FPGA_SLOT_ADDRS,
+  FPGA_SLOT_SIZE,
+  GALLERY_WITH_FPGA_REGION_ADDR,
+  GALLERY_WITH_FPGA_REGION_LEN,
   extractGallerySlotsFromBytes,
+  extractGallerySlotsFromFlashRegions,
   extractGallerySlotsFromZwFlash,
   gallerySlotFilename,
   type FlashGalleryResult,
@@ -166,6 +169,7 @@ import {
   type FlashProgress,
 } from "./transport/w806-flasher.ts";
 import {
+  ScopeProtocolError,
   ZeeTweakLink,
   type FramedDmmResult,
   type GenWaveStatus,
@@ -1448,6 +1452,20 @@ export function App() {
           setStatusText(`Received Gallery screenshot (${payload.length} B)`);
           appendLog(
             `Received 2048 B Gallery screenshot (${parsed.packet.device}, ${parsed.packet.scopeState.timebaseLabel}/div).`,
+            "ok",
+          );
+        } else if (parsed.kind === "zwdump") {
+          const item = captureFromZwDump(
+            parsed.dump,
+            payload,
+            `Saved FPGA ${parsed.dump.scopeState.timebaseLabel}/div`,
+          );
+          addCapture(item, true);
+          setStatusText(
+            `Received saved FPGA waveform (${parsed.dump.rawCh1.length.toLocaleString()} pts, ${payload.length.toLocaleString()} B)`,
+          );
+          appendLog(
+            `Received saved FPGA waveform (${parsed.dump.rawCh1.length.toLocaleString()} pts, ${parsed.dump.ch2Enabled ? "2-CH" : "1-CH"}, ${parsed.dump.scopeState.timebaseLabel}/div).`,
             "ok",
           );
         } else if (parsed.kind === "zwenv") {
@@ -2974,7 +2992,7 @@ export function App() {
     if (!link) return;
     setBusy(true);
     setGalleryError(null);
-    setGalleryProgress({ received: 0, total: GALLERY_REGION_LEN });
+    setGalleryProgress({ received: 0, total: GALLERY_WITH_FPGA_REGION_LEN });
     try {
       const info = await link.hello(2);
       applyScopeInfo(info);
@@ -2986,8 +3004,8 @@ export function App() {
       }
       let lastProgressUi = 0;
       const res = await link.readPersistFlash(
-        GALLERY_REGION_ADDR,
-        GALLERY_REGION_LEN,
+        GALLERY_WITH_FPGA_REGION_ADDR,
+        GALLERY_WITH_FPGA_REGION_LEN,
         (received, total) => {
           const now = performance.now();
           if (received >= total || now - lastProgressUi >= 80) {
@@ -2997,18 +3015,68 @@ export function App() {
         },
       );
       const dump = parseZwFlash(res.data);
-      const result = extractGallerySlotsFromZwFlash(
+      let result = extractGallerySlotsFromZwFlash(
         dump,
         "USB Scope Flash",
         settings.deviceVariant,
         res.elapsedMs,
       );
+      let totalFrames = res.frames;
+      let totalRetries = res.crcRetries;
+      let totalElapsedMs = res.elapsedMs;
+
+      const needsSlot0 = result.slots.some(
+        (s) => s.kind === "fpga" && s.fpgaSlot === 0 && !s.fpgaFullData,
+      );
+      if (needsSlot0) {
+        try {
+          let lastSlot0Ui = 0;
+          const res0 = await link.readPersistFlash(
+            FPGA_SLOT_ADDRS[0],
+            FPGA_SLOT_SIZE,
+            (received, total) => {
+              const now = performance.now();
+              if (received >= total || now - lastSlot0Ui >= 80) {
+                lastSlot0Ui = now;
+                setGalleryProgress({
+                  received: GALLERY_WITH_FPGA_REGION_LEN + received,
+                  total: GALLERY_WITH_FPGA_REGION_LEN + total,
+                });
+              }
+            },
+          );
+          const slot0Dump = parseZwFlash(res0.data);
+          totalFrames += res0.frames;
+          totalRetries += res0.crcRetries;
+          totalElapsedMs += res0.elapsedMs;
+          result = extractGallerySlotsFromFlashRegions(
+            [
+              { baseAddr: dump.addr, payload: dump.payload },
+              { baseAddr: slot0Dump.addr, payload: slot0Dump.payload },
+            ],
+            "USB Scope Flash",
+            settings.deviceVariant,
+            totalElapsedMs,
+          );
+        } catch (slot0Err) {
+          if (slot0Err instanceof ScopeProtocolError) {
+            appendLog(
+              "Firmware does not expose FPGA slot 0 (0x08087000) via 0x17 PERSIST; keeping F1 preview.",
+              "info",
+            );
+          } else {
+            throw slot0Err;
+          }
+        }
+      }
+
       setGalleryResult(result);
+      const fpgaSuffix = result.fpgaFullCount > 0 ? `, ${result.fpgaFullCount} full FPGA` : "";
       setStatusText(
-        `Scope Gallery: found ${result.slots.length} image(s) in ${(res.elapsedMs / 1000).toFixed(2)} s`,
+        `Scope Gallery: found ${result.slots.length} waveform(s)${fpgaSuffix} in ${(totalElapsedMs / 1000).toFixed(2)} s`,
       );
       appendLog(
-        `Bulk Scope Gallery read OK: ${result.slots.length} occupied slot(s) across ${result.slotsScanned} slots (${res.frames} frames, ${res.crcRetries} CRC retries, ${(res.elapsedMs / 1000).toFixed(2)} s).`,
+        `Bulk Scope Gallery read OK: ${result.slots.length} waveform(s) (${result.fpgaFullCount} full FPGA) across ${result.slotsScanned} Gallery + ${result.fpgaSlotsScanned} FPGA slots (${totalFrames} frames, ${totalRetries} CRC retries, ${(totalElapsedMs / 1000).toFixed(2)} s).`,
         "ok",
       );
     } catch (err) {
@@ -3084,7 +3152,7 @@ export function App() {
       showScales: true,
       showDeviceX: Boolean(slot.capture.scopeState?.cursorsXEnable),
       showDeviceY: Boolean(slot.capture.scopeState?.cursorsYEnable),
-      useVisibleSlice: false,
+      useVisibleSlice: Boolean(slot.capture.visibleRange),
       cursors: {
         xEnabled: false,
         yEnabled: false,
@@ -3152,6 +3220,13 @@ export function App() {
     const filename = `zeebench_gallery_${records.length}_${timestampSlug()}.zwcap`;
     downloadBlob(new Blob([new Uint8Array(bytes)], { type: "application/octet-stream" }), filename);
     appendLog(`Saved ${records.length} Gallery waveform(s) to ${filename}.`, "ok");
+  };
+
+  const handleSaveGallerySlotZwDump = (slot: FlashGallerySlot): void => {
+    if (slot.kind !== "fpga" || !slot.fpgaFullData) return;
+    const filename = gallerySlotFilename(slot, "zwdump");
+    downloadBlob(new Blob([new Uint8Array(slot.rawBytes)], { type: "application/octet-stream" }), filename);
+    appendLog(`Saved ${filename} (${slot.rawBytes.length.toLocaleString()} B).`, "ok");
   };
 
   const handleInspectFlsFile = async (file: File, bytes?: Uint8Array): Promise<void> => {
@@ -4394,6 +4469,7 @@ export function App() {
           onOpenGallerySlot={handleOpenGallerySlot}
           onImportGallerySlots={handleImportGallerySlots}
           onSaveGallerySlotPng={(slot) => void handleSaveGallerySlotPng(slot)}
+          onSaveGallerySlotZwDump={handleSaveGallerySlotZwDump}
           onSaveGallerySlotsPngZip={(slots) => void handleSaveGallerySlotsPngZip(slots)}
           onSaveGallerySlotsZwCap={handleSaveGallerySlotsZwCap}
           onStartFlashBackup={() => void handleStartFlashBackup()}

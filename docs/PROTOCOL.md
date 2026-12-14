@@ -77,12 +77,14 @@ When a USB bus hiccup still drops bytes mid-frame, `ZeeTweakLink` uses visibilit
 | `0x13 DMM_READ` | `0x93 DMM_DATA` (`16 B`) | `<BB14s(flags, modeIndex, fs9922Packet)` (`flags`: `0x01 VALID`, `0x02 ENABLED`, `0x04 FULLSCREEN`; gated on `CAP_DMM = 0x20`) |
 | `0x14 SET_GEN_WAVE` (`<BB + samples[0..N]`) | `0x94 GEN_WAVE_STATUS` (`8 B`) | Chunked 256-byte (0–255) signal generator waveform upload & output control (gated on `CAP_GEN_WAVE = 0x40`) |
 | `0x15 SCOPE_CTRL` (`<B op + args`) | `0x95 SCOPE_STATE` (`32 B`) | Direct oscilloscope & signal generator parameter setters + live state readback (gated on `CAP_CONTROL = 0x100`) |
-| `0x17 PERSIST` (`<II addr, len`) | `0x97 BEGIN` (`kind=3`) → `0xC0 DATA` / `0x40 DATA_ACK` | `ZWFLSH\0\0` container (`0x08096000..0x080FF000`) |
+| `0x17 PERSIST` (`<II addr, len`) | `0x97 BEGIN` (`kind=3`) → `0xC0 DATA` / `0x40 DATA_ACK` | `ZWFLSH\0\0` container (`0x08096000..0x080FF000`, plus FPGA slot 0 `0x08087000..0x08096000` on updated ZeeTweak) |
 | `0x40 DATA_ACK` | — | `<HHB(xid, nextExpected, status)` or `<HHBB(xid, nextExpected, status, window)` (optional 6th byte on `BEGIN` ACK negotiates Go-Back-N sliding window `1..4` when `CAP_WINDOW = 0x200` is advertised) |
 | `0x41 ABORT` | — | `<H(xid)` |
 | `0xFF ERROR` | — | `<BBH(code, reqType, detail)` |
 
 ### FPGA Capture Completion Diagnostics
+
+In Vite development builds, the closed **Diagnostic Log** button shows an unread count for FPGA transfer anomalies. Open the drawer to acknowledge them and use **Latest FPGA diagnostic** to jump to the most recent marked entry. **Copy** retains the original log text.
 
 After **Stop** or **Freeze** in Fast Live mode triggers a full `0x11` fetch, open **Diagnostic Log** and use **Copy** to collect the local log. The completion line identifies the transaction by `xid` and records the transfer size, negotiated window, final DATA sequence, payload size and CRC, and outgoing ACK. Times prefixed with `+` are relative to the start of the fetch. The ACK entry includes the host write duration and, when available, the USB OUT status and bytes written out of the requested byte count. Otherwise it shows the requested count alone. Even a full USB OUT write cannot confirm that the scope received or processed the ACK.
 
@@ -99,6 +101,7 @@ The latest completion is observed for up to four seconds. The passive observer i
 - Flags: `CH2=0x01`, `BUSY=0x02`, `FULL=0x04`.
 - Sample encoding: `encoding=0` RAW or `encoding=1` 1000-sample blocks (`mode=0` raw, `mode=1` 4-bit zigzag delta with `0xF` + 8-bit escape).
 - Followed by `340 B` settings + `2 × 100 B` measurements (DSO3D12 layout). All 5 sections verified with IEEE CRC-32.
+- In ZeeTweak 5.1+, opening a saved FPGA capture (`F1`–`F3`) in the on-device screenshot viewer streams the raw `ZWDUMP\0\0` container over UART when a host is connected.
 
 ### `ZWENV\0\0\0` (Fast Live Envelope, v1, 32 B header)
 - 32 B LE header: `"ZWENV\0\0\0"` (`0..7`), `version=1` (`8..11`), `flags` (`12..15`: `0x01 CH2`, `0x02 BUSY`, `0x04 ROLL`, `0x08 ZOOM`), `columns=300` (`16..19`), `state_len=540` (`20..23`), `tick_ms` (`24..27`), `payload_crc32` (`28..31`, IEEE CRC-32 over all bytes after the 32 B header).
@@ -112,6 +115,12 @@ The latest completion is observed for up to four seconds. The passive observer i
 - `0..300` CH1 min, `300..600` CH1 max, `600..900` CH2 min, `900..1200` CH2 max (inverted screen coordinates: `0` = top, `128` = 0 V center, `255` = bottom).
 - `1200..1740`: settings + CH1/CH2 measurements (`12×i64 LE + 2×i16 LE`).
 - Supports 3 offset maps: `DSO3D12` (v3.x), `DSO2512G v2`, `DSO2512G v1`.
+- **ZeeTweak 5.1+ FPGA Preview Tag (`ZWFP`, 20 B at `0x700`):** Gallery slots `60..62` hold preview records for the 3 saved FPGA waveforms (`magic="ZWFP"`, `version=1`, `fpgaSlot`, `sequence`, IEEE `crc32` over bytes `0..15`).
+
+### Saved FPGA Waveform Flash Slots (`ZWFCAP\0\0`, 3 × 60 KiB)
+- ZeeTweak 5.1 stores up to 3 full FPGA captures in internal flash (`0x08087000`, `0x080E0000`, `0x080EF000`; `0xF000` = `61,440 B` each):
+  - 64 B `ZWFCAP\0\0` header (`version=1`, `headerLen=64`, `sequence`, `captureLen`, `captureCrc32`, `slot`, `headerCrc32` over `0..31`, `commit=0x45564153` `"SAVE"`, `0xFF` padding `40..63`) followed by a standard `ZWDUMP\0\0` container.
+  - Slots 1 & 2 (`0x080E0000..0x080FDFFF`) lie inside the `0x08096000..0x080FEFFF` persistent window and are readable via `0x17 PERSIST`. Slot 0 (`0x08087000`) lies below `0x08096000` (present in 1 MB flash dumps, or streamed live as `ZWDUMP\0\0` when opened in the on-device screenshot viewer).
 
 ### Stock ASCII Debug Dump
 - `--------CH1--------` followed by decimal integers `0..=255` separated by `" \0"`, optionally followed by `--------CH2--------`.
@@ -157,8 +166,8 @@ The latest completion is observed for up to four seconds. The passive observer i
 |-------|--------|-------|
 | `0x08000000..0x08001FFF` | Flash header / reserved | Boot metadata |
 | `0x08002000..0x0800FFFF` | `secboot` (stage-2 bootloader) | Initializes flash & verifies app CRC before jumping to `0x08010400`. Bundled in `.fls` files for blank factory chips; **skipped** by `zeebench` to protect the bootloader. |
-| `0x08010000..0x08095FFF` | Application firmware (`app`) | Valid `.fls` app target region (`0xA0FFFF9F` header @ `0x08010000`, body @ `0x08010400`, both JAMCRC-32 verified). |
-| `0x08096000..0x080FEFFF` | Persistent window (`430,080 B`) | Factory UUID, settings, scope & DMM calibration, screenshot index, 63 Gallery screenshots. Backed up via `0x17 PERSIST` (`ZWFLSH`); **never overlapped** by validated app flashes. |
+| `0x08010000..0x08095FFF` | Application firmware (`app`) | Valid `.fls` app target region (`0xA0FFFF9F` header @ `0x08010000`, body @ `0x08010400`, both JAMCRC-32 verified). In ZeeTweak 5.1+, `0x08087000..0x08095FFF` holds saved FPGA waveform slot 0. |
+| `0x08096000..0x080FEFFF` | Persistent window (`430,080 B`) | Factory UUID, settings, scope & DMM calibration, screenshot index, 63 Gallery screenshots (`0x080C0000..0x080DF7FF`), and ZeeTweak 5.1+ saved FPGA waveform slots 1 & 2 (`0x080E0000..0x080FDFFF`). Backed up via `0x17 PERSIST` (`ZWFLSH`); **never overlapped** by validated app flashes. |
 | `0x080FF000..0x080FFFFF` | Bootloader tail (`4 KB`) | Protected reserved tail. |
 
 > **Soft-power note (DSO3D12):** Keep the scope's power button held down continuously while syncing with the W806 ROM bootloader and throughout the XMODEM-1K transfer. While in ROM bootloader mode, the app firmware is not driving the soft-power hold latch, so releasing the button early can cut power mid-flash.
