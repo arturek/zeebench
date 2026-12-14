@@ -107,6 +107,15 @@
       font-size: 0.95rem;
     }
 
+    .current-mode {
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: var(--accent-soft);
+      color: var(--text);
+      font-size: 12.5px;
+      font-weight: 650;
+    }
+
     .divider {
       width: 1px;
       height: 18px;
@@ -144,6 +153,19 @@
     .segmented button.active {
       background: var(--accent);
       color: #ffffff;
+    }
+
+    @media (max-width: 1240px) {
+      .guide-title { display: none; }
+    }
+    @media (max-width: 1080px) {
+      .top-controls { flex-basis: 100%; }
+    }
+    @media (max-width: 480px) {
+      .brand-left { gap: 6px; }
+      .brand-left .divider, .page-title { display: none; }
+      .topbar { padding: 8px; }
+      .segmented button { padding-inline: 5px; }
     }
 
     .btn {
@@ -1157,6 +1179,7 @@
       gap: 4px;
       align-items: center;
     }
+    .cheat-text.zt-only { color: var(--zt); }
     .cheat-text {
       font-size: 12.5px;
       color: var(--text);
@@ -1182,6 +1205,17 @@
     .badge-inline.stock { background: var(--ok-soft); color: var(--ok); border: 1px solid var(--ok); }
     .badge-inline.warn { background: var(--warn-soft); color: var(--warn); border: 1px solid var(--warn); }
 
+    .key-shortcuts {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      align-items: center;
+      gap: 6px 14px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .key-shortcuts .kbd { margin-right: 4px; }
+
     /* Footer note */
     .footer-note {
       max-width: 1440px;
@@ -1203,7 +1237,8 @@
     <div class="brand-left">
       <a class="brand" href="/">zee<span>bench</span></a>
       <div class="divider"></div>
-      <span class="page-title">DSO3D12 Interactive Button Guide</span>
+      <span class="page-title">DSO3D12<span class="guide-title"> Interactive Button Guide</span></span>
+      <span class="current-mode" id="currentModeLabel" role="status" style="visibility: hidden"></span>
     </div>
 
     <div class="top-controls">
@@ -1423,6 +1458,13 @@
           </div>
         </div>
       </div>
+      <div class="key-shortcuts">
+        <strong>Keys</strong>
+        <span><kbd class="kbd">1–8</kbd> switch mode</span>
+        <span><kbd class="kbd shift">S</kbd> toggle Shift↑</span>
+        <span><kbd class="kbd">/</kbd> search</span>
+        <span><kbd class="kbd">Esc</kbd> clear</span>
+      </div>
     </section>
 
     <!-- Right: Search + Selected Button Inspector + Active Mode Reference -->
@@ -1457,7 +1499,7 @@
   </main>
 
   <footer class="footer-note">
-    <span>Keys: <strong>1–8</strong> switch mode · <strong>S</strong> toggle Shift↑ · <strong>/</strong> search · <strong>Esc</strong> clear. Based on the official Zeeweii DSO3D12 manual &amp; ZeeTweak 5.x release notes.</span>
+    <span>Based on the official Zeeweii DSO3D12 manual &amp; ZeeTweak 5.x release notes.</span>
     <span><a href="/">Open zeebench WebUSB Workbench →</a></span>
   </footer>
 
@@ -1489,6 +1531,9 @@
     ch2_mv: { label: "ch2 mV",        silk: "Manual", group: "rocker" },
     ch2_v:  { label: "ch2 V",         silk: "Manual", group: "rocker" },
   };
+
+  const fpgaSave = "ZeeTweak 5.1+ · Long-press Save to store a full FPGA waveform (up to 60,000 samples) without USB. F1–F3 appear first in View. When all three slots are full, the oldest capture is replaced.";
+  const cursorStep = "ZeeTweak 5.1+ · Tap for one step or hold to accelerate.";
 
   const MODES = [
     {
@@ -1553,7 +1598,8 @@
         save: {
           primary: "Save a 2048-byte waveform screenshot to internal flash memory.",
           shift: "View: open the saved waveform Gallery to browse, zoom, or delete captures.",
-          tip: "Opening a saved screenshot in View also pushes its 2048 B data over USB to zeebench automatically.",
+          zt: fpgaSave,
+          tip: "Opening a standard screenshot in View sends its 2048 B over USB to zeebench.",
         },
         half: {
           primary: "Quick-center CH1 baseline, horizontal trigger position, and trigger level to 50%.",
@@ -1596,7 +1642,7 @@
         },
         power: {
           primary: "Long-press: power off.",
-          zt: "Short-press Power once opens the v3.0.7 / ZeeTweak Home Screen launcher.",
+          zt: "ZeeTweak 5.x and stock v3.0.7 open the Home Screen launcher with a short press of Power.",
         },
       },
       extras: [
@@ -1641,6 +1687,7 @@
         },
         save: {
           primary: "Save the frozen waveform screenshot to internal Gallery memory.",
+          zt: fpgaSave,
           shift: "View: open saved Gallery.",
         },
         ch1ch2: {
@@ -1676,18 +1723,22 @@
         },
         left: {
           primary: "Move Horizontal Cursor 1 (X1) left directly.",
+          zt: cursorStep,
           shift: "Press Shift↑ then ◀ to move Horizontal Cursor 2 (X2) left.",
         },
         right: {
           primary: "Move Horizontal Cursor 1 (X1) right directly.",
+          zt: cursorStep,
           shift: "Press Shift↑ then ▶ to move Horizontal Cursor 2 (X2) right.",
         },
         up: {
           primary: "Move Vertical Cursor 1 (Y1) up (when CurY is enabled).",
+          zt: cursorStep,
           shift: "Press Shift↑ then ▲ to move Vertical Cursor 2 (Y2) up.",
         },
         down: {
           primary: "Move Vertical Cursor 1 (Y1) down (when CurY is enabled).",
+          zt: cursorStep,
           shift: "Press Shift↑ then ▼ to move Vertical Cursor 2 (Y2) down.",
         },
         ch1ch2: {
@@ -1698,6 +1749,7 @@
         },
         save: {
           primary: "Save screenshot including current cursor positions.",
+          zt: fpgaSave,
           tip: "zeebench reads on-device cursors from captures as green Device Cursors, separate from zeebench's pink interactive cursors.",
         },
       },
@@ -1833,30 +1885,42 @@
       num: "7",
       name: "Gallery (View)",
       title: "Saved Waveform Gallery (Shift + Save)",
-      desc: "Browse saved 2048-byte waveform captures stored in internal flash. Opening a saved capture also sends it passively over USB to zeebench!",
+      desc: "Browse saved waveforms in internal flash. Open a capture to send it over USB.",
+      ztDesc: "In ZeeTweak 5.1+, F1–F3 come first and send the full FPGA waveform. Open a capture to edit measurements or cursors, then hold Save to keep a copy.",
       keys: {
         save: {
           primary: "Exit Image View and return to the oscilloscope screen.",
           shift: "View: enter the Saved Waveform Gallery from oscilloscope mode.",
+          zt: "ZeeTweak 5.1+ · Long-press Save in an open capture to save the edited measurements and cursors as a new standard screenshot. The original stays unchanged.",
         },
         auto: {
           primary: "OK: zoom in / open the currently selected waveform screenshot; press OK again to return to thumbnails.",
-          tip: "Opening a screenshot while connected over USB transmits the 2048 B capture to zeebench automatically.",
+          tip: "Standard screenshots send 2048 B over USB.",
+          zt: "ZeeTweak 5.1+ · Opening F1, F2 or F3 sends the full FPGA waveform over USB. In a measurement menu, use the arrows to highlight a label and OK to toggle it.",
         },
         x1x10: {
-          primary: "Delete the currently selected saved screenshot from memory.",
+          primary: "Delete the selected capture permanently.",
+          zt: "ZeeTweak 5.1+ · With a capture open, press X1X10 twice within 2 seconds to confirm deletion. This also applies to FPGA captures.",
         },
-        left: { primary: "Select previous saved screenshot." },
-        right: { primary: "Select next saved screenshot." },
-        up: { primary: "Move selection up in thumbnail grid." },
-        down: { primary: "Move selection down in thumbnail grid." },
+        left: { primary: "Select previous saved screenshot.", zt: "ZeeTweak 5.1+ · Editing CurX moves X1 left. Use Shift↑ for X2." },
+        right: { primary: "Select next saved screenshot.", zt: "ZeeTweak 5.1+ · Editing CurX moves X1 right. Use Shift↑ for X2." },
+        up: { primary: "Move selection up in thumbnail grid.", zt: "ZeeTweak 5.1+ · Editing CurY moves Y1 up. Use Shift↑ for Y2." },
+        down: { primary: "Move selection down in thumbnail grid.", zt: "ZeeTweak 5.1+ · Editing CurY moves Y1 down. Use Shift↑ for Y2." },
         shift: {
           primary: "Use Shift↑ + Save from Scope mode to open Gallery.",
+          zt: "ZeeTweak 5.1+ · While editing cursors, toggle Shift↑ to move cursor 2 instead of cursor 1. Tap an arrow for one step or hold to accelerate.",
         },
+        stop: { ztOnly: true, primary: "ZeeTweak 5.1+ · Open or close the CH1 measurement labels menu. Use arrows to navigate and OK to toggle labels." },
+        single: { ztOnly: true, primary: "ZeeTweak 5.1+ · Open or close the CH2 measurement labels menu. Use arrows to navigate and OK to toggle labels." },
+        tb_s: { ztOnly: true, shift: "ZeeTweak 5.1+ · CurX toggles time cursors. If already visible, toggle off and on to edit with ◀/▶." },
+        tb_ns: { ztOnly: true, shift: "ZeeTweak 5.1+ · CurY toggles voltage cursors. If already visible, toggle off and on to edit with ▲/▼." },
+        ch1ch2: { ztOnly: true, primary: "ZeeTweak 5.1+ · Switch the channel used for cursor readings between CH1 and CH2." },
+        acdc: { ztOnly: true, primary: "ZeeTweak 5.1+ · Return to the Gallery thumbnail grid." },
+        dmm: { ztOnly: true, primary: "ZeeTweak 5.1+ · Exit Gallery and return to the oscilloscope." },
       },
       extras: [
         { keys: ["Shift↑", "Save"], text: "Open Saved Waveform Gallery (View).", badge: "stock" },
-        { keys: ["X1X10"], text: "Delete highlighted screenshot (careful — no undo!).", badge: "warn" },
+        { keys: ["X1X10"], text: "Deletion cannot be undone. Check the selected capture first.", badge: "warn" },
       ],
     },
     {
@@ -1869,7 +1933,7 @@
         power: {
           primary: "Long-press (~2 s): power the DSO3D12 ON or OFF.",
           combo: "Flashing Bootloader Mode: turn scope OFF, plug in USB-C, then PRESS & HOLD Power continuously until firmware flashing completes.",
-          zt: "Short-press Power once (while running v3.0.7 / ZeeTweak) opens the Home Screen launcher.",
+          zt: "ZeeTweak 5.x and stock v3.0.7 open the Home Screen launcher with a short press of Power.",
           tip: "Never release Power mid-flash! After flashing finishes, release Power and power-cycle the scope once to re-enable normal USB serial.",
         },
       },
@@ -1892,6 +1956,7 @@
   // DOM refs
   const modeTabsEl = document.getElementById("modeTabs");
   const modeTitleEl = document.getElementById("modeTitle");
+  const currentModeLabelEl = document.getElementById("currentModeLabel");
   const modeDescEl = document.getElementById("modeDesc");
   const shiftToggleEl = document.getElementById("shiftToggle");
   const shiftStateLabelEl = document.getElementById("shiftStateLabel");
@@ -1946,7 +2011,8 @@
   }
 
   function keyEntryForMode(modeObj, keyId) {
-    return modeObj.keys[keyId] || null;
+    const entry = modeObj.keys[keyId];
+    return entry?.ztOnly && fwFilter === "stock" ? null : entry || null;
   }
 
   function matchesSearch(keyId, entry) {
@@ -1976,10 +2042,6 @@
     modeTabsEl.querySelectorAll(".mode-tab").forEach((btn) => {
       btn.addEventListener("click", () => {
         currentMode = btn.dataset.mode;
-        const m = getModeObj();
-        if (selectedKey && !m.keys[selectedKey]) {
-          selectedKey = null;
-        }
         renderAll();
       });
     });
@@ -2072,9 +2134,10 @@
             <rect x="216" y="32" width="90" height="58" rx="4" fill="#0c1420" stroke="#243245"/>
             <path d="M222 72 L236 46 L250 72 L264 46 L278 72 L298 46" fill="none" stroke="#e8e800" stroke-width="2"/>
           </g>
-          <text x="14" y="116" fill="#94a3b8" font-size="10.5">[OK] Zoom &amp; push 2048 B over USB</text>
-          <text x="14" y="136" fill="#f87171" font-size="10.5">[X1X10] Delete selected capture</text>
-          <text x="14" y="156" fill="#94a3b8" font-size="10.5">[Save] Exit gallery back to Scope</text>
+          <text x="14" y="116" fill="#94a3b8" font-size="10.5">[OK] Open &amp; send over USB</text>
+          <text x="14" y="136" fill="#f87171" font-size="10.5">[X1X10] Delete${showZt ? " · 5.1+ press twice in View" : " selected capture"}</text>
+          <text x="14" y="156" fill="#94a3b8" font-size="10.5">[Save] Exit${showZt ? " · 5.1+ hold to save edited copy" : " gallery back to Scope"}</text>
+          ${showZt ? '<text x="14" y="176" fill="#c4b5fd" font-size="10.5">5.1+ [Stop / Single] CH1 / CH2 measurements</text>' : ""}
         </svg>`;
     } else if (currentMode === "power") {
       svg = `
@@ -2122,7 +2185,7 @@
     let toastHtml = "";
     if (meta) {
       const actionText =
-        shiftOn && entry && entry.shift
+        entry?.shift && (shiftOn || (!entry.primary && !entry.combo))
           ? `<strong>Shift + ${meta.label}:</strong> ${entry.shift}`
           : entry && entry.primary
           ? `<strong>${meta.label}:</strong> ${entry.primary}`
@@ -2164,7 +2227,7 @@
       const hasPrimary = Boolean(entry && entry.primary);
       const hasShift = Boolean(entry && entry.shift);
       const hasCombo = Boolean(entry && entry.combo);
-      const hasZt = Boolean(entry && entry.zt && fwFilter !== "stock");
+      const hasZt = Boolean(entry && (entry.zt || entry.ztOnly) && fwFilter !== "stock");
       const isSearchHit = matchesSearch(k, entry);
 
       // Remove dynamic badges
@@ -2186,7 +2249,7 @@
         btn.classList.toggle("shift-on", shiftOn);
       }
 
-      const relevant = shiftOn ? (hasShift || k === "shift") : (hasPrimary || hasCombo || hasZt);
+      const relevant = shiftOn ? (hasShift || k === "shift") : (hasPrimary || hasCombo);
 
       btn.classList.toggle("is-active", !searchQuery && !shiftOn && relevant);
       btn.classList.toggle("is-shift-active", !searchQuery && shiftOn && hasShift);
@@ -2248,7 +2311,7 @@
     } else {
       if (entry.primary) {
         parts.push(`
-          <div class="layer-box ${!shiftOn ? "primary-hl" : ""}">
+          <div class="layer-box ${entry.ztOnly ? "zt-box" : !shiftOn ? "primary-hl" : ""}">
             <div class="layer-tag">Short Press (${meta.label})</div>
             <div class="layer-desc">${entry.primary}</div>
           </div>
@@ -2256,7 +2319,7 @@
       }
       if (entry.shift) {
         parts.push(`
-          <div class="layer-box ${shiftOn ? "shift-hl" : ""}">
+          <div class="layer-box ${entry.ztOnly ? "zt-box" : shiftOn ? "shift-hl" : ""}">
             <div class="layer-tag">Shift↑ + ${meta.label}${meta.silk ? ` (${meta.silk})` : ""}</div>
             <div class="layer-desc">${entry.shift}</div>
           </div>
@@ -2333,6 +2396,15 @@
     }
   });
 
+  function keyBadges(meta, entry, shifted = false) {
+    const shiftStyle = shifted || Boolean(entry.shift && !entry.primary && !entry.combo);
+    return {
+      badges: shiftStyle ? ["Shift↑", meta.label] : [meta.label],
+      shiftStyle,
+      ztOnly: entry.ztOnly,
+    };
+  }
+
   function renderCheatList() {
     const prevScroll = cheatListEl.scrollTop;
     const m = getModeObj();
@@ -2342,18 +2414,23 @@
       const q = searchQuery.toLowerCase();
       listHeadingEl.textContent = `Search Results Across All Modes`;
       MODES.forEach((modeObj) => {
-        Object.entries(modeObj.keys).forEach(([k, entry]) => {
+        Object.keys(modeObj.keys).forEach((k) => {
+          const entry = keyEntryForMode(modeObj, k);
+          if (!entry) return;
           if (matchesSearch(k, entry)) {
             const meta = KEYS[k];
-            const text =
-              (entry.primary || "") +
-              (entry.shift ? ` — Shift (${meta.silk || ""}): ${entry.shift}` : "") +
-              (entry.combo ? ` — ${entry.combo}` : "") +
-              (entry.zt && fwFilter !== "stock" ? ` — [ZeeTweak] ${entry.zt}` : "");
+            const text = [
+              entry.primary,
+              entry.shift && (entry.primary || entry.combo)
+                ? `Shift${meta.silk ? " (" + meta.silk + ")" : ""}: ${entry.shift}`
+                : entry.shift,
+              entry.combo,
+              fwFilter !== "stock" && entry.zt,
+            ].filter(Boolean).join(" — ");
             rows.push({
               modeId: modeObj.id,
               keyId: k,
-              badges: [meta.label],
+              ...keyBadges(meta, entry),
               subtitle: `Mode: ${modeObj.name}`,
               text,
             });
@@ -2365,28 +2442,29 @@
         ? `Shift↑ Functions — ${m.name}`
         : `Active Controls — ${m.name}`;
 
-      Object.entries(m.keys).forEach(([k, entry]) => {
+      Object.keys(m.keys).forEach((k) => {
+        const entry = keyEntryForMode(m, k);
+        if (!entry) return;
         const meta = KEYS[k];
         if (shiftOn) {
           if (entry.shift) {
             rows.push({
               modeId: m.id,
               keyId: k,
-              badges: ["Shift↑", meta.label],
-              shiftStyle: true,
+              ...keyBadges(meta, entry, true),
               text: entry.shift,
               subtitle: meta.silk ? `Silkscreen: ${meta.silk}` : "",
               zt: entry.zt && fwFilter !== "stock" ? entry.zt : null,
             });
           }
         } else {
-          if (entry.primary || entry.combo) {
+          if (entry.primary || entry.combo || entry.shift) {
             rows.push({
               modeId: m.id,
               keyId: k,
-              badges: [meta.label],
-              text: entry.primary || entry.combo,
-              subtitle: entry.shift ? `Shift↑ (${meta.silk || "2nd"}): ${entry.shift}` : (entry.primary && entry.combo ? entry.combo : ""),
+              ...keyBadges(meta, entry),
+              text: entry.primary || entry.combo || entry.shift,
+              subtitle: entry.primary && entry.shift ? `Shift↑ (${meta.silk || "2nd"}): ${entry.shift}` : (entry.primary && entry.combo ? entry.combo : ""),
               zt: entry.zt && fwFilter !== "stock" ? entry.zt : null,
             });
           }
@@ -2419,12 +2497,12 @@
         <div class="cheat-keys">
           ${r.badges.map((b, i) => `<span class="kbd ${r.shiftStyle && i === 0 ? "shift" : ""}">${b}</span>`).join("")}
         </div>
-        <div class="cheat-text">
+        <div class="cheat-text${r.ztOnly ? " zt-only" : ""}">
           ${r.text}
           ${r.extraBadge === "zt" ? `<span class="badge-inline zt">ZeeTweak 5.x</span>` : ""}
           ${r.extraBadge === "warn" ? `<span class="badge-inline warn">Caution</span>` : ""}
           ${r.subtitle ? `<small>${r.subtitle}</small>` : ""}
-          ${r.zt ? `<small style="color:var(--zt)">ZeeTweak 5.x: ${r.zt}</small>` : ""}
+          ${r.zt ? `<small style="color:var(--zt)">${r.zt}</small>` : ""}
         </div>
       </div>
     `).join("");
@@ -2461,8 +2539,10 @@
 
   function renderAll() {
     const m = getModeObj();
+    if (selectedKey && !keyEntryForMode(m, selectedKey)) selectedKey = null;
+    currentModeLabelEl.textContent = `Mode ${m.num} · ${m.name}${shiftOn ? " + Shift↑" : ""}`;
     modeTitleEl.textContent = m.title;
-    modeDescEl.textContent = m.desc;
+    modeDescEl.textContent = m.desc + (fwFilter !== "stock" && m.ztDesc ? " " + m.ztDesc : "");
     bezelFwLabelEl.textContent =
       fwFilter === "zeetweak"
         ? "ZeeTweak 5.x · 120MHz"
@@ -2564,16 +2644,24 @@
     } else if (e.key >= "1" && e.key <= String(MODES.length)) {
       const idx = Number(e.key) - 1;
       currentMode = MODES[idx].id;
-      const m = getModeObj();
-      if (selectedKey && !m.keys[selectedKey]) {
-        selectedKey = null;
-      }
       renderAll();
     }
   });
 
+  const topbar = document.querySelector(".topbar");
+  function updateModeVisibility() {
+    // Reserve the label's space so showing it never changes the scroll threshold.
+    const tabsHidden = modeTabsEl.getBoundingClientRect().bottom <= topbar.getBoundingClientRect().bottom;
+    currentModeLabelEl.style.visibility = tabsHidden ? "visible" : "hidden";
+  }
+  const modeLayoutObserver = new ResizeObserver(updateModeVisibility);
+  modeLayoutObserver.observe(topbar);
+  modeLayoutObserver.observe(modeTabsEl);
+  window.addEventListener("scroll", updateModeVisibility, { passive: true });
+
   initTheme();
   renderAll();
+  updateModeVisibility();
 })();
 </script>
 </body>
