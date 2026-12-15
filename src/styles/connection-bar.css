@@ -1,3 +1,10 @@
+.connection-bar .preview-badge {
+  background: var(--notice-bg);
+  color: var(--notice-text);
+  border-color: var(--warn);
+  font-weight: 700;
+}
+
 .connection-bar,
 .connection-bar-group,
 .connection-split {
@@ -240,6 +247,11 @@
 @media (max-width: 1099px) {
   .connection-bar:has(.badge.live) .brand {
     display: none;
+  }
+
+  .connection-bar:has(.badge.live) .preview-badge {
+    padding-inline: 3px;
+    font-family: inherit;
   }
 }
 

@@ -280,6 +280,7 @@ export function ConnectionBar(props: ConnectionBarProps) {
     <header className="top-bar connection-bar">
       <div className="connection-bar-group" data-tour="usb-bar">
         <span className="brand">zee<span>bench</span></span>
+        {import.meta.env.PREVIEW_BUILD && <span className="badge preview-badge">Preview</span>}
         <button
           type="button"
           className={`badge connection-status ${connected
