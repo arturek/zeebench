@@ -1,5 +1,4 @@
 import { APP_RUN_ADDR, patchPath, validatePatchCatalog } from "./catalog.ts";
-import { encodeZwp1 } from "../../scripts/encode-zwp1.ts";
 import { DSO_APP_HEADER_ADDR, FLS_MAGIC, sha256Hex } from "../parsers/fls.ts";
 import { jamCrc32 } from "../protocol/crc.ts";
 
@@ -23,7 +22,14 @@ export const samples = {
 };
 
 export async function syntheticRelease(target = samples.target) {
-  const { patch } = encodeZwp1(samples.base, target);
+  // A single literal operation keeps decoder tests independent of the release tooling.
+  const patch = new Uint8Array(13 + target.length);
+  patch.set([0x5a, 0x57, 0x50, 0x31]);
+  const header = new DataView(patch.buffer);
+  header.setUint32(4, target.length, true);
+  patch[8] = 2;
+  header.setUint32(9, target.length, true);
+  patch.set(target, 13);
   const hash = await sha256Hex(patch);
   const raw = {
     schemaVersion: 1,

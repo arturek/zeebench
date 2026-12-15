@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { APP_RUN_ADDR, MAX_APP_BYTES, MAX_INPUT_BYTES, patchPath, validatePatchCatalog } from "./catalog.ts";
 import { inspectPatchApplication, matchPatchBase } from "./application.ts";
 import { decodeZwp1, verifyPatchedApplication } from "./zwp1.ts";
-import { encodeZwp1 } from "../../scripts/encode-zwp1.ts";
 import { validateFlsFirmware } from "../parsers/fls.ts";
 import { samples, syntheticFls, syntheticRelease } from "./patch-fixtures.ts";
 
@@ -98,17 +97,6 @@ describe("ZWP1", () => {
     const base = Uint8Array.of(1, 2, 3, 4);
     const patch = zwp1(5, 1, 2, 0, 0, 0, 2, 0, 0, 0, 2, 1, 0, 0, 0, 99, 1, 1, 0, 0, 0, 2, 0, 0, 0);
     expect(decodeZwp1(base, patch, 5)).toEqual(Uint8Array.of(3, 4, 99, 2, 3));
-  });
-
-  it("generates deterministic exact round trips for growing and shrinking records", () => {
-    const moved = new Uint8Array([...samples.base.subarray(32), ...samples.base.subarray(0, 32)]);
-    for (const target of [samples.target, moved, samples.base.subarray(25, 115)]) {
-      const result = encodeZwp1(samples.base, target);
-      expect(result.patch).toEqual(encodeZwp1(samples.base, target).patch);
-      expect(result.copiedBytes).toBeGreaterThan(0);
-      expect(result.copiedBytes + result.literalBytes).toBe(target.length);
-      expect(decodeZwp1(samples.base, result.patch, target.length)).toEqual(target);
-    }
   });
 
   it.each([

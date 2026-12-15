@@ -61,7 +61,7 @@ Require the embedded output length to equal `appBytes` from the catalog, then al
 
 ## Building and publishing a patch
 
-On Windows, run `scripts/New-FirmwarePatchRelease.ps1` from the `zeebench-firmware` checkout to generate and stage a draft release. It uses Node.js 22.18 or newer and calls the generator in the sibling ZeeBench checkout.
+On Windows, run `scripts/New-FirmwarePatchRelease.ps1` from the `zeebench-firmware` checkout to generate and stage a draft release. It uses Node.js 22.18 or newer and runs the generator in that checkout. The generator imports the validator and decoder from the sibling ZeeBench checkout.
 
 ```powershell
 .\scripts\New-FirmwarePatchRelease.ps1 -BaseFirmware "C:\path\to\base.fls" `
@@ -75,16 +75,16 @@ The script stages only the verified `.zwpatch` in `public/firmware-patches/<id>/
 
 ### Generate a private patch without staging a release
 
-From the ZeeBench repository, run the generator with Node.js 22.18+ and an existing private directory outside the three repositories. The local round trip used Node.js 26.14.0.
+From the `zeebench-firmware` repository, run the generator with Node.js 22.18+ and an existing private directory outside the three repositories. The local round trip used Node.js 26.14.0.
 
 ```text
-npm run firmware:patch -- <base.fls> <target.fls> <release-id> <existing-private-directory>
+npm run firmware:patch -- <base.fls> <target.fls> <release-id> <existing-private-directory> [zeebench-checkout]
 ```
 
 The command creates a new release subdirectory with the digest-named patch and `candidate.json`. This fragment contains the verified byte metadata. Before adding it to the [bundled catalog](../src/firmware/releases.ts), fill in the publisher link, compatible hardware revisions, release and build metadata, and the authorized patch host. Review the reported largest literal spans as part of the distribution review.
 
 1. Build from a pinned firmware commit using locally acquired inputs. Record the base release, board revision, toolchain version, build options, and any post-build mods. Use the actual image tested on hardware as the release target.
-2. Use a clean-room MIT generator script in `scripts/` inside ZeeBench (importing `validateFlsFirmware` directly) to extract and validate the application record from each candidate base and the target. Feed only those streams into the generator. Index matching byte ranges, emit references to the base, and emit the remaining bytes as literals. Generate deterministic output for fixed inputs, writing the `.zwpatch` file and catalog metadata locally for the separate patch repository. Report copied bytes, literal bytes, raw patch size, and hashes. Review the literal payload for accidentally included large firmware or asset blocks. Respect the applicable terms for the code and data in the patch. Publish corresponding source and build scripts where required. [GPLv3 distribution terms](https://opensource.org/license/gpl-3.0)
+2. Use the MIT generator in `zeebench-firmware/scripts/` with the ZeeBench application validator to extract and validate the application record from each candidate base and the target. Feed only those streams into the generator. Index matching byte ranges, emit references to the base, and emit the remaining bytes as literals. Generate deterministic output for fixed inputs, writing the `.zwpatch` file and catalog metadata locally for the separate patch repository. Report copied bytes, literal bytes, raw patch size, and hashes. Review the literal payload for accidentally included large firmware or asset blocks. Respect the applicable terms for the code and data in the patch. Publish corresponding source and build scripts where required. [GPLv3 distribution terms](https://opensource.org/license/gpl-3.0)
 3. Decode every patch using the exact `ZWP1` decoder shipped in ZeeBench, compare the reconstructed record against the target byte for byte, and run the FLS checks. A mismatch fails release preparation.
 4. Publish the approved `.zwpatch` assets, changelog, and pinned source and notices to the separate patch repository and deploy it first; then commit and deploy the matching catalog entry in ZeeBench. Keep full base and target images out of Git, deployed site assets, public CI artifacts, and test fixtures. Use small synthetic FLS records and deltas for routine CI. Run the real-image round trip with local release inputs.
 
@@ -104,7 +104,7 @@ Keep the selected file, computed base hash, and reconstructed image out of netwo
 | Step | Deliverable and checks |
 |---|---|
 | 1. Patch core | Implement and unit-test catalog validation and binary decoding. Test moved ranges, literals, growth and shrinkage, malformed headers, invalid copy and output ranges, truncation, extra bytes, and exact hash matching. |
-| 2. Release tool | Implement a deterministic patch and catalog metadata generator in `scripts/` inside ZeeBench using local files. Run synthetic round trips in CI and real-image round trips locally. Test a valid base with bundled secboot, the same base as app-only, a wrong base, and invalid or out-of-range reconstructed records. |
+| 2. Release tool | Implement a deterministic patch and catalog metadata generator in `zeebench-firmware/scripts/` using local files. Run synthetic round trips in CI and real-image round trips locally. Test a valid base with bundled secboot, the same base as app-only, a wrong base, and invalid or out-of-range reconstructed records. |
 | 3. Firmware UI | Exercise successful preparation with no device, wrong, damaged, and oversized (`> 1 MiB`) `.fls` inputs, HTTP `404`, CORS/network errors, corrupt assets, and defensive HTML fallback rejection, a failed retry, a change of selection during preparation, confirmation resets, and disconnected and mismatched devices. Verify that direct `.fls` inspection and drag-and-drop still work and clear active patch state. |
 | 4. Hardware and deployment | On the supported DSO3D12 revision, verify installation, reboot into the build under test, the experimental feature, calibration and settings preservation, and recovery by reflashing a known-good base. Record browser, transport, board revision, base, and output. Verify the separate patch deployment serves `.zwpatch` files with CORS and immutable cache headers, returns `404` for missing paths, and inspect preparation network traffic. |
 
