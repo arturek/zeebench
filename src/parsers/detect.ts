@@ -15,6 +15,8 @@ import { isZwEnv, parseZwEnv, type ZwEnvCapture } from "./zwenv.ts";
 import { isZwFlash, parseZwFlash, type ZwFlashDump } from "./zwflsh.ts";
 import { isZwShot, parseZwShot, type ZwShotImage } from "./zwshot.ts";
 
+export const CAPTURE_FILE_ACCEPT = ".zbs,.sr,.zwcap,.bin,.txt,.zwshot,.zwdump,.zwenv,.zwflsh,.zflsh,.fls,.dat,.zwhist,.zip";
+
 export type DetectedPayload =
   | { kind: "zwcap"; records: ZwCapRecord[] }
   | { kind: "zwshot"; image: ZwShotImage }

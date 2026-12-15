@@ -15,6 +15,17 @@ describe("workbench settings", () => {
     return entries;
   }
 
+  it("defaults old or malformed profiles to zbs and remembers the chosen format", () => {
+    fakeLocalStorage({});
+    expect(loadSettings().defaultSaveFormat).toBe("zbs");
+    fakeLocalStorage({ defaultSaveFormat: "zip" });
+    expect(loadSettings().defaultSaveFormat).toBe("zbs");
+    for (const defaultSaveFormat of ["sr", "zwcap", "zbs"] as const) {
+      saveSettings({ ...DEFAULT_SETTINGS, defaultSaveFormat });
+      expect(loadSettings().defaultSaveFormat).toBe(defaultSaveFormat);
+    }
+  });
+
   it("defaults the desktop inspector to open and remembers an explicit collapse", () => {
     fakeLocalStorage({});
     expect(loadSettings().inspectorOpen).toBe(true);

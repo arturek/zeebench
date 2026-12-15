@@ -1,3 +1,4 @@
+import { CAPTURE_FILE_ACCEPT } from "../parsers/detect.ts";
 import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { DensityRenderer } from "../plot/density-renderer.ts";
@@ -1483,7 +1484,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
                   ref={emptyFileInputRef}
                   type="file"
                   multiple
-                  accept=".zwcap,.bin,.txt,.zwshot,.zwdump,.zwenv,.zwflsh,.zflsh,.fls,.dat"
+                  accept={CAPTURE_FILE_ACCEPT}
                   style={{ display: "none" }}
                   onChange={(e) => {
                     if (e.target.files && e.target.files.length > 0) {
@@ -1502,7 +1503,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
               </div>
 
               <div className="stage-welcome-foot">
-                Or drop <code>.zwcap</code> · <code>.bin</code> · <code>.txt</code> ·{" "}
+                Or drop <code>.zbs</code> · <code>.sr</code> · <code>.zwcap</code> · <code>.bin</code> · <code>.txt</code> ·{" "}
                 <code>.zwshot</code> · <code>.zwdump</code> · <code>.zwenv</code> ·{" "}
                 <code>.zwflsh</code> · <code>.fls</code> onto this grid
               </div>
@@ -1636,7 +1637,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
         )}
         {dragOver && (
           <div className="drop-overlay">
-            Drop .zwcap / .bin / .txt / .zwshot / .zwdump / .zwenv / .zwflsh / .fls file
+            Drop .zbs / .sr / .zwcap / .bin / .txt / .zwshot / .zwdump / .zwenv / .zwflsh / .fls file
           </div>
         )}
         </div>

@@ -258,7 +258,7 @@ export function ConnectionBar(props: ConnectionBarProps) {
     ? openOsc
       ? "OpenOSC · USB CDC (Experimental)"
       : "Passive push active (Gallery 2048 B & Stock ASCII auto-detected)"
-    : `Drop .zwcap / .bin / .txt files or connect via ${transportName}`;
+    : `Drop .zbs / .sr / .zwcap / .bin / .txt files or connect via ${transportName}`;
   const liveWaveformAvailable = !openOsc || openOsc.preview;
   const liveWaveformTitle = withShortcut(
     openOsc ? "Stream calibrated min/max previews" : supportsEnvelope && liveWaveformMode === "fast"

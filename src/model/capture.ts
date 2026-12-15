@@ -22,10 +22,12 @@ export type CaptureKind =
   | "fpga-dump"
   | "live-envelope"
   | "gallery-screenshot"
+  | "sigrok"
   | "ascii-dump"
   | "lcd-screenshot";
 
 export type WaveformChannel = {
+  label?: string;
   /** ADC-code calibration. Legacy captures contain screen-coordinate bytes. */
   calibration?: { voltsPerCode: number; zeroCode: number };
 } & (
@@ -56,6 +58,7 @@ export interface CaptureItem {
   deviceModel: string;
   deviceFirmware?: string;
   timing?: { startS: number; stepS: number };
+  savedScale?: ManualScale;
   rawBytes: Uint8Array;
   ch1: WaveformChannel | null;
   ch2: WaveformChannel | null;
@@ -201,6 +204,7 @@ export function resolveCaptureScale(
   capture: CaptureItem | null,
   manual: ManualScale,
 ): ResolvedScale {
+  manual = capture?.savedScale ?? manual;
   const s = capture?.scopeState ?? null;
   if (!s) {
     const c1 = capture?.ch1?.calibration;
@@ -213,7 +217,7 @@ export function resolveCaptureScale(
       vOffCh1: c1 ? (128 - c1.zeroCode) * c1.voltsPerCode : manual.vOffCh1,
       vOffCh2: c2 ? (128 - c2.zeroCode) * c2.voltsPerCode : manual.vOffCh2,
       tPerDivMs: spanS > 0 ? spanS * 1000 / HORIZONTAL_DIVS : manual.tPerDivMs,
-      fromMetadata: Boolean(c1 || c2 || capture?.timing),
+      fromMetadata: Boolean(c1 || c2 || capture?.timing || capture?.savedScale),
       probeCh1: null,
       probeCh2: null,
       couplingCh1: null,

@@ -98,6 +98,7 @@ import {
   type FlashGallerySlot,
 } from "./parsers/flash-gallery.ts";
 import { buildZipArchive, isZipArchive } from "./parsers/zip.ts";
+import { isSrOrZbsArchive, parseCaptureContainer, readContainerFile, serializeCaptureContainer } from "./parsers/sr-container.ts";
 import { serializeZwCap } from "./parsers/zwcap.ts";
 import { parseZwDump } from "./parsers/zwdump.ts";
 import { buildPersistManifest, parseZwFlash } from "./parsers/zwflsh.ts";
@@ -140,6 +141,7 @@ import {
   saveCaptureToDb,
   saveSettings,
   type AppSettings,
+  type SaveFormat,
   type LiveWaveformMode,
   type ThemeMode,
 } from "./storage/db.ts";
@@ -2605,6 +2607,7 @@ export function App() {
 
   const handleOpenFiles = async (files: FileList): Promise<void> => {
     let added = 0;
+    let importWarning: string | undefined;
     let loadedHistoryFrames = 0;
     const selectedFiles = Array.from(files);
     const explicitFirmware = selectedFiles.filter((file) => file.name.toLowerCase().endsWith(".fls")).at(-1);
@@ -2613,12 +2616,25 @@ export function App() {
       const filename = file.name.toLowerCase();
       if (filename.endsWith(".fls")) continue;
       const firmwareBeforeRead = firmware.state;
+      const containerFile = filename.endsWith(".sr") || filename.endsWith(".zbs");
       let historyFile = filename.endsWith(".zwhist") || filename.endsWith(".zip");
       try {
-        if (historyFile && file.size > MAX_HISTORY_FILE_BYTES) {
+        if (filename.endsWith(".zwhist") && file.size > MAX_HISTORY_FILE_BYTES) {
           throw new Error("Waveform history file is too large");
         }
-        const bytes = new Uint8Array(await file.arrayBuffer());
+        const bytes = containerFile || filename.endsWith(".zip")
+          ? await readContainerFile(file)
+          : new Uint8Array(await file.arrayBuffer());
+        if (containerFile || isSrOrZbsArchive(bytes)) {
+          const items = await parseCaptureContainer(bytes, file.name, (message) => {
+            importWarning = message;
+            appendLog(message, "warn");
+          });
+          for (const item of items) addCapture(item, false);
+          added += items.length;
+          appendLog(`Loaded ${file.name} into the gallery.`, "ok");
+          continue;
+        }
         historyFile ||= isZipArchive(bytes);
         if (historyFile) {
           const history = deserializeWaveformHistory(bytes);
@@ -2699,12 +2715,12 @@ export function App() {
         }
       } catch (err) {
         const message = `Failed to open ${file.name}: ${err instanceof Error ? err.message : String(err)}`;
-        if (historyFile) setStatusText(message);
+        if (historyFile || containerFile) setStatusText(message);
         appendLog(message, "err");
       }
     }
     if (loadedHistoryFrames > 0) setStatusText(`Loaded waveform history (${loadedHistoryFrames} frames)`);
-    else if (added > 0) setStatusText(`Imported ${added} capture(s)`);
+    else if (added > 0) setStatusText(importWarning ?? `Imported ${added} capture(s)`);
     await firmwareInspection;
   };
 
@@ -2723,12 +2739,25 @@ export function App() {
     setDeletedUndo(null);
   };
 
-  const handleSaveZwCap = (): void => {
-    if (activeCapture?.timing) return;
-    if (!activeCapture || activeCapture.kind === "lcd-screenshot") {
-      appendLog("Select a waveform capture to export to .zwcap (LCD images export as PNG).", "warn");
+  const handleSaveCapture = (format: SaveFormat): void => {
+    if (!activeCapture || activeCapture.kind === "lcd-screenshot") return;
+    if (format !== "zwcap") {
+      try {
+        const bytes = serializeCaptureContainer(activeCapture, {
+          format,
+          manualScale: settings.manualScale,
+          onWarning: (message) => appendLog(message, "warn"),
+        });
+        downloadBlob(new Blob([bytes], { type: "application/zip" }), `zeebench_${timestampSlug()}.${format}`);
+        appendLog(`Saved "${activeCapture.title}" to .${format}.`, "ok");
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        setStatusText(message);
+        appendLog(message, "err");
+      }
       return;
     }
+    if (activeCapture.timing) return;
     const records = capturesToZwCapRecords([activeCapture]);
     if (records.length === 0) return;
     const bytes = serializeZwCap(records);
@@ -4303,11 +4332,11 @@ export function App() {
         ch1Color={ch1Color}
         ch2Color={ch2Color}
         captures={captures}
-        waveformCount={captures.filter((c) => c.kind !== "lcd-screenshot" && c.ch1 !== null).length}
+        waveformCount={captures.filter((c) => c.kind !== "lcd-screenshot" && !c.timing && c.ch1 !== null).length}
         selectedId={activeCapture?.id ?? null}
         liveActive={livePreview !== null}
         canExportWaveform={Boolean(activeCapture && activeCapture.kind !== "lcd-screenshot")}
-        canExportZwCap={Boolean(activeCapture && !activeCapture.timing && activeCapture.kind !== "lcd-screenshot")}
+        canExportZwCap={Boolean(activeCapture && activeCapture.ch1 && !activeCapture.timing && activeCapture.kind !== "lcd-screenshot")}
         canExportAny={activeCapture !== null}
         rxBytes={rxBytes}
         statusText={
@@ -4330,7 +4359,9 @@ export function App() {
         onPrevCapture={() => stepSavedCapture(-1)}
         onNextCapture={() => stepSavedCapture(1)}
         onOpenFiles={(files) => void handleOpenFiles(files)}
-        onSaveZwCap={handleSaveZwCap}
+        defaultSaveFormat={settings.defaultSaveFormat ?? "zbs"}
+        onDefaultSaveFormatChange={(defaultSaveFormat) => setSettings((s) => ({ ...s, defaultSaveFormat }))}
+        onSaveCapture={handleSaveCapture}
         onSaveAllZwCap={handleSaveAllZwCap}
         onSavePng={() => void handleSavePng()}
         onCopyPng={() => void handleCopyPng()}

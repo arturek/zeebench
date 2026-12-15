@@ -141,7 +141,7 @@ export const UI_TOUR_STEPS: readonly TourStep[] = [
       },
       {
         label: "Cursors & Files",
-        text: "Drag pink X1/X2 and Y1/Y2 handles directly on the grid. Drop .zwcap, .bin, .txt, .zwshot, .zwdump, .zwflsh, or .fls files here to open them.",
+        text: "Drag pink X1/X2 and Y1/Y2 handles directly on the grid. Drop .zbs, .sr, .zwcap, .bin, .txt, .zwshot, .zwdump, .zwflsh, or .fls files here to open them.",
       },
       {
         label: "Focus & Fullscreen",
@@ -219,7 +219,7 @@ export const UI_TOUR_STEPS: readonly TourStep[] = [
       },
       {
         label: "Export & Open",
-        text: "Use Open File to import captures. Open Export for .zwcap archives, PNG saves or copies, and calibrated CSV.",
+        text: "Use Open File to import captures. Save uses your default format. Open Export to choose .zbs, .sr, or .zwcap, change the default, save or copy PNGs, or export CSV.",
       },
       {
         label: "Diagnostic Log",

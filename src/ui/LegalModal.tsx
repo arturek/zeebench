@@ -230,7 +230,7 @@ export function LegalModal(props: LegalModalProps) {
                 <ul className="legal-list">
                   <li>
                     <code>localStorage[&quot;zeebench:settings:v1&quot;]</code> — UI preferences
-                    (baud rate, theme, custom trace colors, Math/Protocol/FFT configuration, pinned
+                    (baud rate, default save format, theme, custom trace colors, Math/Protocol/FFT configuration, pinned
                     metrics, inspector visibility, the preview features setting, UI tour state, and IDs of announcements already seen).
                   </li>
                   <li>

@@ -69,7 +69,14 @@ const catalogueFeatureIds = featureIds(releases);
 export type ThemeMode = "dark" | "light" | "auto";
 export type LiveWaveformMode = "fast" | "full";
 
+export type SaveFormat = "zbs" | "sr" | "zwcap";
+
+export function normalizeSaveFormat(value: unknown): SaveFormat {
+  return value === "sr" || value === "zwcap" ? value : "zbs";
+}
+
 export interface AppSettings {
+  defaultSaveFormat: SaveFormat;
   deviceFamily: DeviceFamily;
   whatsNewDevices: ReleaseDevice[];
   transportMode: TransportMode | null;
@@ -111,6 +118,7 @@ export interface AppSettings {
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
+  defaultSaveFormat: "zbs",
   deviceFamily: "auto",
   whatsNewDevices: [],
   transportMode: null,
@@ -220,6 +228,7 @@ export function loadSettings(): AppSettings {
       ackWindow: normalizeAckWindow(parsed.ackWindow),
       liveWaveformMode: parsed.liveWaveformMode === "full" ? "full" : "fast",
       previewFeaturesEnabled: parsed.previewFeaturesEnabled === true,
+      defaultSaveFormat: normalizeSaveFormat(parsed.defaultSaveFormat),
       viewMode: normalizeWaveformViewMode(parsed.viewMode),
       ytDensity: parsed.ytDensity === true,
       densityAreas: typeof parsed.densityAreas === "boolean" ? parsed.densityAreas : DEFAULT_SETTINGS.densityAreas,

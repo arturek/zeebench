@@ -1815,6 +1815,12 @@ button.gallery-card-select:hover {
   flex-wrap: nowrap;
 }
 
+.export-popover label {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+
 .footer-status {
   display: flex;
   justify-content: flex-end;

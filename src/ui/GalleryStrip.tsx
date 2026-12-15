@@ -1,4 +1,6 @@
+import { CAPTURE_FILE_ACCEPT } from "../parsers/detect.ts";
 import { useEffect, useRef, useState } from "react";
+import { normalizeSaveFormat, type SaveFormat } from "../storage/db.ts";
 import { ViewportPopover } from "./ViewportPopover.tsx";
 import { GalleryWaveformPreview } from "./GalleryWaveformPreview.tsx";
 import { getSampleCount, type CaptureItem } from "../model/capture.ts";
@@ -26,7 +28,9 @@ export interface GalleryStripProps {
   onPrevCapture: () => void;
   onNextCapture: () => void;
   onOpenFiles: (files: FileList) => void;
-  onSaveZwCap: () => void;
+  defaultSaveFormat: SaveFormat;
+  onDefaultSaveFormatChange: (format: SaveFormat) => void;
+  onSaveCapture: (format: SaveFormat) => void;
   onSaveAllZwCap: () => void;
   onSavePng: () => void;
   onCopyPng: () => void;
@@ -55,6 +59,9 @@ function tagFor(cap: CaptureItem): { label: string; cls: string; detail: string 
   }
   if (cap.kind === "gallery-screenshot") {
     return { label: "GAL", cls: "gallery", detail: `${getSampleCount(cap)} px` };
+  }
+  if (cap.kind === "sigrok") {
+    return { label: "SR", cls: "ascii", detail: [cap.ch1?.label, cap.ch2?.label].filter(Boolean).join(" / ") };
   }
   if (cap.kind === "ascii-dump") {
     return { label: "ASC", cls: "ascii", detail: `${getSampleCount(cap).toLocaleString()} pts` };
@@ -202,7 +209,7 @@ export function GalleryStrip(props: GalleryStripProps) {
           ref={fileInputRef}
           type="file"
           multiple
-          accept=".zwcap,.bin,.txt,.zwshot,.zwdump,.zwenv,.zwflsh,.zflsh,.fls,.dat,.zwhist,.zip"
+          accept={CAPTURE_FILE_ACCEPT}
           hidden
           onChange={(e) => {
             if (e.target.files?.length) {
@@ -212,24 +219,47 @@ export function GalleryStrip(props: GalleryStripProps) {
           }}
         />
         <button type="button" onClick={() => fileInputRef.current?.click()}>Open File…</button>
+        <button
+          type="button"
+          disabled={!props.canExportWaveform || (props.defaultSaveFormat === "zwcap" && !props.canExportZwCap)}
+          title={props.defaultSaveFormat === "zwcap" && !props.canExportZwCap
+            ? "This capture cannot be saved as .zwcap. Choose another format under Export."
+            : "Save Capture"}
+          onClick={() => props.onSaveCapture(props.defaultSaveFormat)}
+        >
+          Save .{props.defaultSaveFormat}
+        </button>
         <ViewportPopover label="Export" trigger={<>Export <span aria-hidden="true">▾</span></>} panelClassName="export-popover">
           {(close) => (
             <>
-              <button
-                type="button"
-                disabled={!props.canExportZwCap}
-                onClick={() => { props.onSaveZwCap(); close(); }}
-                title="Save the currently selected waveform capture to .zwcap"
-              >
-                Save .zwcap
-              </button>
+              <label>
+                Default Save Format
+                <select
+                  value={props.defaultSaveFormat}
+                  onChange={(e) => props.onDefaultSaveFormatChange(normalizeSaveFormat(e.target.value))}
+                >
+                  <option value="zbs">Extensible (.zbs)</option>
+                  <option value="sr">sigrok (.sr)</option>
+                  <option value="zwcap">wm-tools (.zwcap)</option>
+                </select>
+              </label>
+              {(["zbs", "sr", "zwcap"] as const).map((format) => (
+                <button
+                  key={format}
+                  type="button"
+                  disabled={format === "zwcap" ? !props.canExportZwCap : !props.canExportWaveform}
+                  onClick={() => { props.onSaveCapture(format); close(); }}
+                >
+                  Export .{format}
+                </button>
+              ))}
               {props.waveformCount > 1 && (
                 <button
                   type="button"
                   onClick={() => { props.onSaveAllZwCap(); close(); }}
                   title={`Export all ${props.waveformCount} waveform captures into one .zwcap archive`}
                 >
-                  Save All ({props.waveformCount})
+                  Save All .zwcap ({props.waveformCount})
                 </button>
               )}
               <button type="button" disabled={!props.canExportAny} onClick={() => { props.onSavePng(); close(); }}>

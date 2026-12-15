@@ -172,3 +172,107 @@ export function readStoredZip(data: Uint8Array, maxEntries: number): Map<string,
   if (local !== directoryStart || directory !== end) throw new Error("Invalid ZIP archive length");
   return entries;
 }
+
+interface ZipLimits {
+  maxEntries?: number;
+  maxTotalBytes?: number;
+}
+
+interface ZipMember {
+  method: number;
+  crc: number;
+  size: number;
+  payload: Uint8Array;
+}
+
+/** Single-disk ZIP32. Sizes and CRC may be absent from local headers (bit 3). */
+function zipDirectory(data: Uint8Array, { maxEntries = 256, maxTotalBytes = 128 * 1024 * 1024 }: ZipLimits) {
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const u16 = (offset: number) => view.getUint16(offset, true);
+  const u32 = (offset: number) => view.getUint32(offset, true);
+  const earliest = Math.max(0, data.length - 22 - 65535);
+  let end = data.length - 22;
+  for (; end >= earliest; end--) {
+    if (u32(end) === 0x06054b50 && end + 22 + u16(end + 20) === data.length &&
+      u32(end + 16) + u32(end + 12) === end) break;
+  }
+  if (end < earliest) throw new Error("Invalid ZIP archive footer");
+  const count = u16(end + 10);
+  if (u32(end + 4) !== 0 || count !== u16(end + 8)) throw new Error("Unsupported multi-disk ZIP");
+  if (count > maxEntries) throw new Error("ZIP entry count exceeds limit");
+
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  const members = new Map<string, ZipMember>();
+  const start = u32(end + 16);
+  let pos = start;
+  let total = 0;
+  for (let i = 0; i < count; i++) {
+    if (pos + 46 > end || u32(pos) !== 0x02014b50 || u16(pos + 34) !== 0) {
+      throw new Error("Invalid ZIP directory entry");
+    }
+    const flags = u16(pos + 8);
+    const method = u16(pos + 10);
+    const compressed = u32(pos + 20);
+    const size = u32(pos + 24);
+    const nameSize = u16(pos + 28);
+    const local = u32(pos + 42);
+    const next = pos + 46 + nameSize + u16(pos + 30) + u16(pos + 32);
+    if (next > end || local + 30 > start || u32(local) !== 0x04034b50 ||
+      u16(local + 6) !== flags || u16(local + 8) !== method || u16(local + 26) !== nameSize) {
+      throw new Error("Invalid ZIP entry header");
+    }
+    const offset = local + 30 + nameSize + u16(local + 28);
+    if (offset + compressed > start || (method === 0 && compressed !== size)) {
+      throw new Error("Invalid ZIP entry size");
+    }
+    total += size;
+    if (total > maxTotalBytes) throw new Error("ZIP uncompressed size exceeds limit");
+    const name = decoder.decode(data.subarray(pos + 46, pos + 46 + nameSize));
+    if (!name || members.has(name) || name !== decoder.decode(data.subarray(local + 30, local + 30 + nameSize))) {
+      throw new Error("Invalid or duplicate ZIP entry name");
+    }
+    if ((flags & ~0x080e) !== 0) throw new Error("Encrypted or unsupported ZIP entry");
+    members.set(name, { method, crc: u32(pos + 16), size, payload: data.subarray(offset, offset + compressed) });
+    pos = next;
+  }
+  if (pos !== end) throw new Error("Invalid ZIP directory length");
+  return members;
+}
+
+/** Inspect ZIP32 names even when extraction will reject the entry count. */
+export function listZipEntryNames(data: Uint8Array): string[] {
+  return [...zipDirectory(data, { maxEntries: 0xffff, maxTotalBytes: Infinity }).keys()];
+}
+
+async function inflateMember({ payload, size }: ZipMember): Promise<Uint8Array> {
+  // Bound actual output too, even if the directory understates the expanded size.
+  const bytes = new Uint8Array(size);
+  const input = new Blob([new Uint8Array(payload)]).stream();
+  const reader = input.pipeThrough(new DecompressionStream("deflate-raw")).getReader();
+  let written = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (written + value.length > size) {
+      await reader.cancel();
+      throw new Error("ZIP entry exceeds declared size");
+    }
+    bytes.set(value, written);
+    written += value.length;
+  }
+  if (written !== size) throw new Error("ZIP entry shorter than declared size");
+  return bytes;
+}
+
+export async function readZipArchive(data: Uint8Array, opts: ZipLimits = {}): Promise<Map<string, Uint8Array>> {
+  const entries = new Map<string, Uint8Array>();
+  for (const [name, member] of zipDirectory(data, opts)) {
+    if (member.method !== 0 && member.method !== 8) {
+      throw new Error(`Unsupported ZIP compression method ${member.method}`);
+    }
+    const bytes = member.method === 0 ? member.payload : await inflateMember(member);
+    if (crc32(bytes) !== member.crc) throw new Error(`ZIP CRC mismatch for ${name}`);
+    entries.set(name, bytes);
+  }
+  return entries;
+}
