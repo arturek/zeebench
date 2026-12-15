@@ -77,6 +77,9 @@ export interface ConnectionBarProps {
   onOpenTools: (tab: "arb" | "gallery" | "flash" | "firmware" | "demos") => void;
   onStartTour: () => void;
   hasNewFeatures: boolean;
+  updateAvailable: boolean;
+  updateBlockedReason: string | null;
+  onUpdate: () => void;
   onOpenWhatsNew: () => void;
   onOpenShortcuts: () => void;
 }
@@ -527,10 +530,12 @@ export function ConnectionBar(props: ConnectionBarProps) {
       <div className="connection-more-wrap">
         <HeaderPopover
           {...popover("more")}
-          label={props.hasNewFeatures ? "More, unread updates" : "More"}
+          label={props.updateAvailable ? "More, app update available" : props.hasNewFeatures ? "More, unread updates" : "More"}
           trigger={
             <span className="connection-more whats-new-button" aria-hidden="true">
-              ⋯{props.hasNewFeatures && <span className="whats-new-dot" />}
+              ⋯{props.updateAvailable
+                ? <span className="whats-new-dot app-update-dot" />
+                : props.hasNewFeatures && <span className="whats-new-dot" />}
             </span>
           }
           tour="more-controls"
@@ -546,6 +551,18 @@ export function ConnectionBar(props: ConnectionBarProps) {
             What's New
             {props.hasNewFeatures && <span className="whats-new-dot" aria-hidden="true" />}
           </button>
+          {props.updateAvailable && (
+            <button
+              type="button"
+              className="whats-new-button app-update-action"
+              disabled={!!props.updateBlockedReason}
+              onClick={props.onUpdate}
+            >
+              Update and reload
+              <span className="whats-new-dot app-update-dot" aria-hidden="true" />
+              {props.updateBlockedReason && <small className="update-reason">{props.updateBlockedReason}</small>}
+            </button>
+          )}
           <button
             onClick={props.onOpenShortcuts}
             title={withShortcut("Configure keyboard shortcuts", "openShortcuts")}

@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useAppUpdate } from "./useAppUpdate.ts";
+import { UpdateWindowsDialog } from "./ui/UpdateWindowsDialog.tsx";
 import {
   createAddressableLedDemoCapture,
   createFftDemoCapture,
@@ -2605,7 +2607,17 @@ export function App() {
     appendLog(`Exported waveform history (${frames.length} frames).`, "ok");
   };
 
+  const [pendingImports, setPendingImports] = useState(0);
   const handleOpenFiles = async (files: FileList): Promise<void> => {
+    setPendingImports((count) => count + 1);
+    try {
+      await importFiles(files);
+    } finally {
+      setPendingImports((count) => count - 1);
+    }
+  };
+
+  const importFiles = async (files: FileList): Promise<void> => {
     let added = 0;
     let importWarning: string | undefined;
     let loadedHistoryFrames = 0;
@@ -3861,7 +3873,11 @@ export function App() {
   const shortcutDispatchRef = useRef(dispatchShortcutAction);
   shortcutDispatchRef.current = dispatchShortcutAction;
 
-  const modalOrTourOpen =
+  const criticalOperation = busy || flashingActive || genWaveBusy || remoteControlBusy ||
+    pollMode !== null || dmmStreaming || pendingImports > 0 ||
+    firmwareState.status === "inspecting" || firmwareState.status === "preparing";
+  const showFocusMode = focusMode && !dmmViewOpen;
+  const dialogOpen =
     connectionModalMode !== null ||
     toolsTab !== null ||
     legalTab !== null ||
@@ -3869,6 +3885,8 @@ export function App() {
     tourOpen ||
     shortcutsModalOpen ||
     flashingActive;
+  const update = useAppUpdate(connected, criticalOperation, dialogOpen || showFocusMode);
+  const modalOrTourOpen = dialogOpen || update.updating || update.windowCount > 0;
 
   useEffect(() => {
     if (!modalOrTourOpen && !focusMode) return;
@@ -3904,7 +3922,6 @@ export function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [shortcutsConfig, modalOrTourOpen, drawerOpen, focusMode, closeDrawer, leaveFocusMode]);
 
-  const showFocusMode = focusMode && !dmmViewOpen;
   const focusShortcut = shortcutsConfig.enabled ? getEffectiveBinding(shortcutsConfig, "toggleFocusMode") : "";
   const canFocusCapture = openOscSession
     ? openOscSession.capabilities.waveform && !busy
@@ -3916,8 +3933,24 @@ export function App() {
   const focusLiveLabel = pollMode === "lcd" ? "Stop Live LCD" : pollMode === "fpga" ? "Stop Live" : "Live";
 
   return (
-    <div ref={appShellRef} className={`app-shell ${showFocusMode ? "focus-mode" : ""}`}>
+    <>
+      {update.windowCount > 0 && (
+        <UpdateWindowsDialog count={update.windowCount} onConfirm={update.confirm} onCancel={update.cancel} />
+      )}
+      {(update.updating || update.showPrompt) && (
+        <aside className="app-update" role="status">
+          {update.updating ? "Updating ZeeBench…" : <>
+            <strong>{update.failed ? "Couldn’t apply the update. Try again." : "A new version of ZeeBench is ready."}</strong>
+            <button type="button" className="primary" onClick={update.apply}>Update and reload</button>
+            <button type="button" onClick={update.later}>Later</button>
+          </>}
+        </aside>
+      )}
+    <div ref={appShellRef} inert={update.updating} className={`app-shell ${showFocusMode ? "focus-mode" : ""}`}>
       {!showFocusMode && <ConnectionBar
+        updateAvailable={update.available}
+        updateBlockedReason={update.blockedReason}
+        onUpdate={update.apply}
         openOscCapabilities={openOscSession?.capabilities ?? null}
         deviceFamily={activeDeviceFamily}
         transportMode={activeTransportMode}
@@ -4631,5 +4664,6 @@ export function App() {
         onLoadDemoTrace={handleLoadPhosphorDemo}
       />
     </div>
+    </>
   );
 }

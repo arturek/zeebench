@@ -131,6 +131,74 @@
   white-space: normal;
 }
 
+.update-windows {
+  width: min(460px, calc(100vw - 24px));
+  padding: 18px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-hi);
+  border-radius: 8px;
+  box-shadow: var(--tour-card-shadow);
+  line-height: 1.5;
+}
+
+.update-windows::backdrop {
+  background: var(--tour-backdrop);
+}
+
+.update-windows h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.update-windows #update-warning {
+  color: var(--notice-text);
+  background: var(--notice-bg);
+  padding: 8px 10px;
+  border-radius: 5px;
+}
+
+.update-windows > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.app-update {
+  position: fixed;
+  top: 50px;
+  right: 10px;
+  z-index: 44;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: calc(100vw - 20px);
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border-hi);
+  border-left: 3px solid var(--ok);
+  border-radius: 7px;
+  box-shadow: var(--tour-card-shadow);
+  font-size: 13px;
+}
+
+.whats-new-dot.app-update-dot {
+  background: var(--ok);
+}
+
+.connection-popover-content > .app-update-action:disabled {
+  color: var(--muted);
+  opacity: 1;
+}
+
+.update-reason {
+  display: block;
+  max-width: 175px;
+  margin-top: 3px;
+  font-size: 11px;
+}
+
 .connection-more {
   font-weight: 700;
 }

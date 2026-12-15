@@ -89,7 +89,7 @@ Open [ZeeBench](https://zeebench.oritio.com/) while online. Choose **More (⋯) 
 
 After the first successful online load and service worker setup, you can reopen the workbench offline, even without installing it. Demo traces, local imports, saved captures, exports, the DSO3D12 key guide and the privacy page work offline. Downloading firmware patches and opening external links require a connection.
 
-Updates download in the background. Once an update is ready, close all ZeeBench tabs and windows after finishing any device operations, then reopen the app to use it.
+ZeeBench checks for updates on startup, when the window becomes visible again, and every hour while visible and online. Updates download in the background. On **More**, the green update dot takes priority over the blue What's New dot. Both entries keep their own indicators inside the menu. **More → Update and reload** shows the reason if any ZeeBench tab or installed app window in the same browser profile is connected or performing a critical operation. Disconnect all devices and let operations finish to enable the action. If an update arrived while blocked, the prompt appears once after five uninterrupted idle seconds. **Later** dismisses the prompt for that build in the current tab. If more than one window needs the update, choose **This window only** or reload all outdated windows. Reloading can discard unsaved work. Windows already up to date stay untouched. Closing all ZeeBench tabs and windows also lets a waiting update take effect.
 
 ### Saving and opening captures
 

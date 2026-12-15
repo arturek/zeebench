@@ -26,8 +26,26 @@ async function installShell() {
 }
 
 self.addEventListener("install", (event) => {
-  // Let the browser wait for open workbenches to close before switching builds.
+  // Wait for open workbenches to close unless a client requests activation.
   event.waitUntil(installShell());
+});
+
+async function requestActivation(source) {
+  // Never queue an activation behind a running operation. Require a fresh click.
+  try {
+    await self.navigator.locks.request("zeebench-operation", { ifAvailable: true }, (lock) => {
+      if (lock) return self.skipWaiting();
+      source?.postMessage({ type: "UPDATE_BLOCKED" });
+    });
+  } catch {
+    source?.postMessage({ type: "UPDATE_BLOCKED" });
+  }
+}
+
+self.addEventListener("message", (event) => {
+  if (event.data?.type === "SKIP_WAITING") {
+    event.waitUntil(requestActivation(event.source));
+  }
 });
 
 self.addEventListener("activate", (event) => {
