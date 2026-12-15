@@ -477,7 +477,7 @@ export function ArbWaveTab(props: ArbWaveTabProps) {
         Design a 256-sample (0–255) waveform by <strong>freehand drawing</strong>,{" "}
         <strong>math formula</strong>, <strong>replaying a captured scope trace</strong>, or{" "}
         <strong>dropping a .bin / .csv file</strong>, then upload live to the DSO3D12 signal
-        generator FPGA LUT via <code>0x14 SET_GEN_WAVE</code> (no reflashing). Hold{" "}
+        generator without reflashing the scope. Hold{" "}
         <code>Shift</code> + click on the canvas to draw straight lines.
       </p>
 
@@ -774,7 +774,7 @@ export function ArbWaveTab(props: ArbWaveTabProps) {
                   : ""
             }`}
           >
-            CAP_GEN_WAVE:{" "}
+            Live upload:{" "}
             {props.supportsGenWave === true
               ? "Supported"
               : props.supportsGenWave === false
@@ -811,7 +811,7 @@ export function ArbWaveTab(props: ArbWaveTabProps) {
               props.onUploadWave(samples, { enable: enableOnUpload, raw: rawDacValues })
             }
           >
-            {props.genWaveBusy ? "Uploading..." : "Upload to Scope (0x14)"}
+            {props.genWaveBusy ? "Uploading..." : "Upload to Scope"}
           </button>
           <button
             type="button"
@@ -882,8 +882,8 @@ export function ArbWaveTab(props: ArbWaveTabProps) {
         {props.connected && props.supportsGenWave === false && (
           <div className="notice-banner" style={{ marginTop: 8, marginBottom: 0 }}>
             <span>
-              Connected firmware does not advertise <code>CAP_GEN_WAVE (0x40)</code>. Update to
-              ZeeTweak with <code>0x14 SET_GEN_WAVE</code> for live upload, or use{" "}
+              The connected firmware does not support waveform uploads. Update to a compatible
+              version of ZeeTweak or use{" "}
               <strong>Transforms &amp; File → Export .bin (256 B)</strong> offline.
             </span>
           </div>

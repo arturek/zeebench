@@ -184,11 +184,12 @@ export function LegalModal(props: LegalModalProps) {
                   accounts, no ad networks, and no third-party tracking scripts.
                 </p>
                 <p className="legal-text">
-                  Prepare patched firmware requests the matching public patch from the host in the
-                  built-in release catalog, without credentials or a referrer. The host can see the
-                  requested patch path and standard HTTP metadata such as your IP address. The selected
-                  firmware, filename, computed base hash, and reconstructed image stay in browser
-                  memory and are excluded from analytics and persistent storage.
+                  When a firmware file matches a release in Apply experimental patch, ZeeBench automatically
+                  requests the public patch from the host in the built-in release catalog, without credentials or
+                  a referrer. This also happens when you switch to patch mode with a matching file selected.
+                  Direct inspection alone stays local. The host can see the requested patch path and standard
+                  HTTP metadata such as your IP address. The selected firmware, filename, computed base hash, and
+                  reconstructed image stay in browser memory and are excluded from analytics and persistent storage.
                 </p>
               </section>
 

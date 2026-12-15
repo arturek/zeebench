@@ -262,8 +262,8 @@ export function ConnectionBar(props: ConnectionBarProps) {
   const liveWaveformAvailable = !openOsc || openOsc.preview;
   const liveWaveformTitle = withShortcut(
     openOsc ? "Stream calibrated min/max previews" : supportsEnvelope && liveWaveformMode === "fast"
-      ? "Stream 300-column envelopes (0x12); waveform rate depends on acquisition and link speed. Automatically fetches a full 60k FPGA capture on Stop/Freeze."
-      : "Stream full 60k FPGA waveform captures (0x11)",
+      ? "Stream 300-column envelopes. The waveform rate depends on acquisition and link speed. Stop or freeze to fetch the full 60k capture."
+      : "Stream full 60k FPGA waveform captures",
     "toggleLiveWaveform",
   );
   const showFreeze = hasLivePreview && !dmmViewOpen;
@@ -395,11 +395,11 @@ export function ConnectionBar(props: ConnectionBarProps) {
                   <select
                     value={liveWaveformMode}
                     disabled={pollMode === "lcd" || dmmStreaming}
-                    title="Fast (0x12) requests 300-column envelopes and fetches full depth on Stop. 60k (0x11) requests full FPGA depth for each waveform."
+                    title="Fast streams 300-column envelopes and fetches the full waveform on Stop. 60k transfers each waveform at full depth."
                     onChange={(event) => props.onLiveWaveformModeChange(event.target.value as LiveWaveformMode)}
                   >
-                    <option value="fast">Fast (0x12)</option>
-                    <option value="full">60k (0x11)</option>
+                    <option value="fast">Fast</option>
+                    <option value="full">60k</option>
                   </select>
                 </label>
               )}
@@ -451,14 +451,14 @@ export function ConnectionBar(props: ConnectionBarProps) {
           {!openOsc && (
             <button
               onClick={() => props.onOpenTools("arb")}
-              title="Draw, synthesize by math formula, or replay a captured trace into the signal generator (0x14 SET_GEN_WAVE)"
+              title="Draw, synthesize by math formula, or replay a captured trace into the signal generator"
             >
               Arb Wave
             </button>
           )}
           <button
             onClick={() => props.onOpenTools("gallery")}
-            title="Read all saved Gallery waveforms from scope flash (0x17) or offline .zwflsh/.bin backups to preview and save images"
+            title="Read all saved Gallery waveforms from scope flash or offline .zwflsh/.bin backups to preview and save images"
           >
             Scope Gallery
           </button>
@@ -474,7 +474,7 @@ export function ConnectionBar(props: ConnectionBarProps) {
             aria-pressed={remoteControlVisible}
             onClick={props.onToggleRemoteControl}
             title={withShortcut(
-              "Show/hide Remote Oscilloscope & Signal Generator Control bar (0x15 / 0x95)",
+              "Show/hide Remote Oscilloscope & Signal Generator Control bar",
               "toggleRemoteBar",
             )}
           >
@@ -490,7 +490,7 @@ export function ConnectionBar(props: ConnectionBarProps) {
             title={withShortcut(
               miniDmmEnabledOnScope
                 ? "Toggle live Mini-DMM overlay strip (Mini-DMM active on scope)"
-                : "Show/hide live Mini-DMM overlay strip (polled via 0x13 without leaving scope mode)",
+                : "Show or hide live multimeter readings without leaving scope mode",
               "toggleMiniDmm",
             )}
           >
@@ -503,7 +503,7 @@ export function ConnectionBar(props: ConnectionBarProps) {
             disabled={busy && !dmmViewOpen}
             onClick={props.onToggleDmm}
             title={withShortcut(
-              "Switch between Scope and Digital Multimeter views (FS9922 @ 2400 baud or framed 0x13)",
+              "Switch between Scope and Digital Multimeter views",
               "toggleDmm",
             )}
           >

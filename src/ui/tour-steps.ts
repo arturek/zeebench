@@ -94,7 +94,7 @@ export const UI_TOUR_STEPS: readonly TourStep[] = [
     bullets: [
       {
         label: "Arb Wave",
-        text: "Draw waveforms, evaluate math formulas, or replay a captured trace live into the signal generator via 0x14 SET_GEN_WAVE.",
+        text: "Draw waveforms, evaluate math formulas, or replay a captured trace live into the signal generator.",
       },
       {
         label: "Scope Gallery",

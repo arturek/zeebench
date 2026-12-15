@@ -210,7 +210,11 @@ Optional `devices` lists the applicable families (`["zeeweii"]` or `["openosc"]`
 
 ## Experimental firmware patches
 
-Open **Tools → Firmware → Apply experimental patch** to find **DSO3D12 v5.0-exp-1** for hardware generation **III**. Select `ZeeTweak_v5.0.fls` from the official ZeeTweak v5.0 ZIP. ZeeBench checks the application record locally. **Prepare patched firmware** downloads and verifies the public delta, reconstructs the application in memory, and opens the firmware validation report. You can prepare a patch with the scope disconnected. [Publisher download](https://github.com/taligentx/ZeeTweak/releases/download/v5.0/ZeeTweak_v5.0.zip)
+In **Inspect & flash .fls** and **Apply experimental patch**, select or drop a local `.fls` file or the publisher’s `.zip` directly. ZeeBench opens a single firmware file automatically. If the ZIP contains several, choose one by its full path in the dropdown. Changing the selection resets validation and flash confirmation. Dropping a firmware ZIP on the main grid opens direct inspection.
+
+When **Inspect & flash .fls** recognizes a supported application by SHA-256, it shows the matching experimental release and hardware revision. Choose **Switch & prepare patch** to carry the selected file into the patch tab. The original image remains selected for direct flashing until you switch.
+
+You can also open **Tools → Firmware → Apply experimental patch** and select a publisher release directly. When a file matches in patch mode, ZeeBench automatically downloads and verifies the public delta, reconstructs the application in memory, and opens the firmware validation report. You can prepare a patch with the scope disconnected. Publisher downloads are available for [ZeeTweak v5.1](https://github.com/taligentx/ZeeTweak/releases/download/v5.1/ZeeTweak_v5.1.zip) and [ZeeTweak v5.0](https://github.com/taligentx/ZeeTweak/releases/download/v5.0/ZeeTweak_v5.0.zip).
 
 Before using the experimental flasher, back up persistent flash and confirm the exact hardware revision listed for the release. Hold the DSO3D12 power button continuously while entering the ROM bootloader and throughout transfer. After transfer, check that the scope boots into the expected firmware. To recover, select a known-good local `.fls` through **Inspect & flash .fls**, start the app-only flash, and re-enter the ROM bootloader as directed. The existing direct firmware path also accepts dropped `.fls` files.
 
@@ -218,7 +222,7 @@ See the [firmware format, private generator, and release procedure](docs/FIRMWAR
 
 ## Privacy
 
-- **Firmware patches:** Choosing **Prepare patched firmware** requests the matching public patch from the host listed in ZeeBench's catalog. The selected file, its name and computed hash, and the reconstructed image stay in memory on your device.
+- **Firmware patches:** Selecting a matching file in patch mode or switching to patch mode with a match automatically requests the public patch from the catalog host. Direct inspection alone stays local. The selected file, its name and computed hash, and the reconstructed image stay in memory on your device.
 - **100% client-side:** All WebUSB traffic, oscilloscope captures, DMM readings, and flash backups are processed locally in your browser and are never uploaded to any server.
 - **Browser-local storage only:** UI settings (`localStorage`) and saved captures (`IndexedDB`) remain on your device and can be cleared anytime from **Disclaimer / Privacy → Clear Local Browser Data**.
 - **Offline files:** The service worker keeps versioned app files in Cache Storage. Clearing settings and captures preserves offline access. Clearing the browser's site data also removes the offline files.

@@ -655,18 +655,18 @@ export function DmmView({
       <div className="dmm-toolbar">
         <div className="dmm-toolbar-left">
           <span className="dmm-title">
-            {isFramed ? "DIGITAL MULTIMETER · FRAMED 0x13" : "DIGITAL MULTIMETER · FS9922"}
+            {isFramed ? "DIGITAL MULTIMETER · ZEETWEAK" : "DIGITAL MULTIMETER · FS9922"}
           </span>
           <span className={`badge ${streaming && latest ? "live" : streaming ? "warn" : ""}`}>
             {probing
               ? "Probing 2400 baud…"
               : streaming && latest
                 ? isFramed
-                  ? `LIVE · 0x13 @ ${baudLabel}${sampleHz ? ` · ${sampleHz.toFixed(1)} Hz` : ""}`
+                  ? `LIVE · ${baudLabel} baud${sampleHz ? ` · ${sampleHz.toFixed(1)} Hz` : ""}`
                   : `LIVE · ${currentBaud} baud${sampleHz ? ` · ${sampleHz.toFixed(1)} Hz` : ""}`
                 : streaming
                   ? isFramed
-                    ? `POLLING 0x13 @ ${baudLabel}`
+                    ? `POLLING @ ${baudLabel} baud`
                     : `LISTENING @ ${currentBaud} baud`
                   : connected
                     ? "PAUSED · Scope mode"

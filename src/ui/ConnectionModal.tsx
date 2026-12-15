@@ -136,12 +136,12 @@ export function ConnectionModal(props: ConnectionModalProps) {
         </label>
 
         <label className="conn-field">
-          <span className="conn-field-label">Sliding-Window DATA_ACK</span>
+          <span className="conn-field-label">Transfer window</span>
           <select
-            aria-label="Sliding-window DATA_ACK size"
+            aria-label="Transfer window size"
             value={ackWindow}
             onChange={(e) => props.onAckWindowChange(Number(e.target.value))}
-            title="Sliding-window DATA_ACK size for ZeeTweak CAP_WINDOW firmware (1 disables pipelining and uses legacy stop-and-wait)"
+            title="Number of packets the scope can send before waiting for an acknowledgement. Choose 1 to disable pipelining."
           >
             <option value={4}>Win: 4 (Fast)</option>
             <option value={3}>Win: 3</option>

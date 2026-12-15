@@ -6,6 +6,7 @@ import {
 } from "../parsers/flash-gallery.ts";
 import { DSO_PERSIST_START } from "../parsers/fls.ts";
 import type { PatchRelease } from "../firmware/catalog.ts";
+import { firmwarePatchCatalog } from "../firmware/releases.ts";
 import type { FirmwareConfirmation, FirmwareState } from "../firmware/workflow.ts";
 import { HORIZONTAL_DIVS, VERTICAL_DIVS, formatVolts } from "../parsers/units.ts";
 import type { PersistManifest, ZwFlashDump } from "../parsers/zwflsh.ts";
@@ -60,6 +61,8 @@ export interface ToolsModalProps {
   galleryError: string | null;
   galleryExporting: boolean;
   firmwareState: FirmwareState;
+  firmwareFile?: { name: string; entries: string[]; selected: string };
+  onSelectFirmwareEntry: (name: string) => void;
   firmwareConnection: number;
   firmwareTransportBlock: string | null;
   firmwareBaudRestoreFailed: boolean;
@@ -69,7 +72,7 @@ export interface ToolsModalProps {
   onChangeFirmwareConnection: () => void;
   onInspectPatchBase: (file: File, release: PatchRelease) => void;
   onClearFirmware: () => void;
-  onPrepareFirmware: () => void;
+  onRetryPreparation: () => void;
   onCancelPreparation: () => void;
   flsFlashProgress: FlashProgress | null;
   flsFlashError: string | null;
@@ -320,6 +323,7 @@ export function ToolsModal(props: ToolsModalProps) {
   const { tab, onTabChange: setTab, firmwareState, firmwareConnection } = props;
   const flsReport = "report" in firmwareState ? firmwareState.report : undefined;
   const patchRelease = "match" in firmwareState ? firmwareState.match?.release : undefined;
+  const offer = firmwareState.status === "ready" ? firmwareState.availablePatch : undefined;
   const [demoIndex, setDemoIndex] = useState(0);
   const demo = DEMO_TRACES[demoIndex] ?? DEMO_TRACES[0];
   const [flashBaud, setFlashBaud] = useState<number>(1000000);
@@ -335,7 +339,7 @@ export function ToolsModal(props: ToolsModalProps) {
   if (!props.flashingActive && !props.openOscConnected) {
     if (firmwareState.status !== "ready") {
       flashBlockReason = tab === "patch"
-        ? "Prepare the patch before flashing."
+        ? "The patched firmware must pass verification before flashing."
         : "Select a firmware file that passes validation.";
     } else if (!props.connected) {
       flashBlockReason = "Connect your scope to continue.";
@@ -365,6 +369,42 @@ export function ToolsModal(props: ToolsModalProps) {
   const galleryFileRef = useRef<HTMLInputElement | null>(null);
   const flashFileRef = useRef<HTMLInputElement | null>(null);
   const flsFileRef = useRef<HTMLInputElement | null>(null);
+  const [releaseId, setReleaseId] = useState(firmwarePatchCatalog.releases[0]?.id);
+  const release = patchRelease ?? firmwarePatchCatalog.releases.find((item) => item.id === releaseId);
+  const firmwareFile = props.firmwareFile;
+  const inspectFile = (file: File) => {
+    if (props.flashingActive || props.suspended) return;
+    if (tab === "firmware") props.onInspectFlsFile(file);
+    if (tab === "patch" && release) props.onInspectPatchBase(file, release);
+  };
+  const firmwarePicker = (
+    <div className="firmware-picker">
+      <input hidden ref={flsFileRef} type="file" disabled={props.flashingActive}
+        accept={tab === "patch" ? ".fls,.zip" : ".fls,.bin,.zip"}
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = "";
+          if (file) inspectFile(file);
+        }} />
+      <div className="patch-row">
+        <button type="button" className={tab === "firmware" ? "primary" : undefined}
+          disabled={props.flashingActive} onClick={() => flsFileRef.current?.click()}>
+          {tab === "patch" ? "Select base firmware…" : "Select & validate firmware…"}
+        </button>
+        <span>or drop a .fls or .zip file here</span>
+      </div>
+      {firmwareFile && <div>
+        {firmwareFile.name}
+        {firmwareFile.entries.length > 1 ? (
+          <select aria-label="Firmware file in ZIP" value={firmwareFile.selected} disabled={props.flashingActive}
+            onChange={(event) => props.onSelectFirmwareEntry(event.currentTarget.value)}>
+            <option value="" disabled>Choose a .fls file…</option>
+            {firmwareFile.entries.map((name) => <option key={name} value={name}>{name}</option>)}
+          </select>
+        ) : firmwareFile.selected && <> → {firmwareFile.selected}</>}
+      </div>}
+    </div>
+  );
 
   // Auto-select all found Gallery slots whenever a new gallery read/file arrives
   useEffect(() => {
@@ -433,8 +473,9 @@ export function ToolsModal(props: ToolsModalProps) {
         event.preventDefault();
         if (props.flashingActive || props.suspended) return;
         const files = Array.from(event.dataTransfer.files);
-        const file = files.filter(({ name }) => /\.(fls|bin)$/i.test(name)).at(-1);
-        if (file) props.onInspectFlsFile(file);
+        const supported = tab === "patch" ? /\.(fls|zip)$/i : /\.(fls|bin|zip)$/i;
+        const file = files.filter(({ name }) => supported.test(name)).at(-1);
+        if (file) inspectFile(file);
       }}
       onClick={(e) => {
         if (e.target === e.currentTarget && !props.flashingActive) props.onClose();
@@ -448,7 +489,7 @@ export function ToolsModal(props: ToolsModalProps) {
               disabled={props.flashingActive}
               onClick={() => setTab("arb")}
             >
-              Arb Wave (0x14)
+              Arb Wave
             </button>
             <button
               className={tab === "gallery" ? "primary" : ""}
@@ -462,7 +503,7 @@ export function ToolsModal(props: ToolsModalProps) {
               disabled={props.flashingActive}
               onClick={() => setTab("flash")}
             >
-              Flash Backup (0x17)
+              Flash Backup
             </button>
             <button
               className={tab === "firmware" || tab === "patch" ? "primary" : ""}
@@ -511,10 +552,8 @@ export function ToolsModal(props: ToolsModalProps) {
         {tab === "gallery" && (
           <div className="modal-body">
             <p className="hint-text">
-              Bulk-reads the scope&apos;s Gallery screenshot index, 63 waveform slots, and saved FPGA
-              waveform slots (<code>0x080BF000..0x080FDFFF</code> plus slot 0{" "}
-              <code>0x08087000</code> when supported by firmware) directly over USB via{" "}
-              <code>0x17 PERSIST</code> (~2–3 s at 1.5M baud), or extracts them offline from any{" "}
+              Read the Gallery screenshot index, 63 waveform slots and saved FPGA waveforms
+              over USB (~2–3 s at 1.5M baud), or extract them offline from a{" "}
               <code>.zwflsh</code> / <code>.bin</code> flash backup. Opening any saved{" "}
               <strong>F1–F3</strong> FPGA waveform in the scope&apos;s screenshot viewer while
               connected also streams the full 60k capture automatically.
@@ -546,7 +585,7 @@ export function ToolsModal(props: ToolsModalProps) {
 
               {props.supportsFlashBackup !== null && (
                 <span className={`badge ${props.supportsFlashBackup ? "ok" : "warn"}`}>
-                  CAP_FLASH: {props.supportsFlashBackup ? "Supported" : "Unavailable"}
+                  Flash access: {props.supportsFlashBackup ? "Supported" : "Unavailable"}
                 </span>
               )}
             </div>
@@ -642,9 +681,8 @@ export function ToolsModal(props: ToolsModalProps) {
                     {props.galleryResult.slots.some((s) => s.kind === "fpga" && !s.fpgaFullData) && (
                       <div className="notice-banner" style={{ marginBottom: 10 }}>
                         <span>
-                          <strong>Preview only:</strong> FPGA slot 0 (<code>0x08087000</code>) is
-                          not included in this firmware&apos;s <code>0x17 PERSIST</code> range or
-                          offline <code>.zwflsh</code> backup. Update to the latest ZeeTweak
+                          <strong>Preview only:</strong> The full F1 waveform is missing from the
+                          scope&apos;s flash read or the <code>.zwflsh</code> backup. Update to the latest ZeeTweak
                           firmware, open it in the scope&apos;s screenshot viewer while connected to
                           stream the full 60k waveform automatically, or extract from a full 1 MB{" "}
                           <code>.bin</code> flash dump.
@@ -782,10 +820,9 @@ export function ToolsModal(props: ToolsModalProps) {
         {tab === "flash" && (
           <div className="modal-body">
             <p className="hint-text">
-              Reads the scope&apos;s persistent flash window (<code>0x08096000..0x080FF000</code>,
-              430,080 B) containing factory UUID, settings, scope &amp; DMM calibration, and all 63
-              saved Gallery screenshots. Requires <strong>ZeeTweak 5.x</strong> firmware with{" "}
-              <code>CAP_FLASH (0x80)</code>.
+              Back up the scope&apos;s factory UUID, settings, scope and multimeter calibration,
+              and all 63 saved Gallery screenshots. Requires <strong>ZeeTweak 5.x</strong> firmware
+              with flash backup support.
               {props.connected && !props.openOscConnected && props.currentBaud < 1_000_000 && (
                 <>
                   {" "}
@@ -821,7 +858,7 @@ export function ToolsModal(props: ToolsModalProps) {
 
               {props.supportsFlashBackup !== null && (
                 <span className={`badge ${props.supportsFlashBackup ? "ok" : "warn"}`}>
-                  CAP_FLASH: {props.supportsFlashBackup ? "Supported" : "Unavailable"}
+                  Flash access: {props.supportsFlashBackup ? "Supported" : "Unavailable"}
                 </span>
               )}
             </div>
@@ -960,18 +997,18 @@ export function ToolsModal(props: ToolsModalProps) {
               <FirmwarePatch
                 state={firmwareState}
                 flashFailed={props.flsFlashError !== null}
-                onInspect={props.onInspectPatchBase}
+                release={release}
+                onReleaseChange={setReleaseId}
+                picker={firmwarePicker}
                 onClear={props.onClearFirmware}
-                onPrepare={props.onPrepareFirmware}
+                onRetry={props.onRetryPreparation}
                 onCancel={props.onCancelPreparation}
               />
             )}
             {(tab === "firmware" || flsReport || props.flsFlashError) && <>
             <div className="notice-banner" style={{ marginBlock: 10 }}>
               <span>
-                <strong>EXPERIMENTAL:</strong> The WebUSB W806 XMODEM-1K flasher has{" "}
-                <strong>not yet been tested live on hardware</strong>. Always take a{" "}
-                <strong>Flash Backup (0x17)</strong> first. The <strong>.fls validator</strong>{" "}
+                Always take a <strong>Flash Backup</strong> first. The <strong>.fls validator</strong>{" "}
                 below runs 100% offline and never touches USB until you explicitly confirm and start
                 flashing.
               </span>
@@ -988,25 +1025,7 @@ export function ToolsModal(props: ToolsModalProps) {
             </div>
 
             {tab === "firmware" && <div className="ctrl-group" style={{ marginBottom: 10 }}>
-              <input
-                ref={flsFileRef}
-                type="file"
-                accept=".fls,.bin"
-                disabled={props.flashingActive}
-                style={{ display: "none" }}
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) props.onInspectFlsFile(file);
-                  e.target.value = "";
-                }}
-              />
-              <button
-                className="primary"
-                disabled={props.flashingActive}
-                onClick={() => flsFileRef.current?.click()}
-              >
-                Select &amp; Validate .fls File…
-              </button>
+              {firmwarePicker}
               {flsReport && (
                 <span className={`badge ${flsReport.safeToFlash ? "ok" : "err"}`}>
                   {flsReport.safeToFlash ? "VALID & SAFE TO FLASH" : "REFUSED / UNSAFE"}
@@ -1016,6 +1035,16 @@ export function ToolsModal(props: ToolsModalProps) {
             {tab === "firmware" && firmwareState.status === "inspecting" && <p role="status">Validating firmware…</p>}
             {tab === "firmware" && firmwareState.status === "error" && !flsReport && !props.flsFlashError &&
               <p role="alert">{firmwareState.message}</p>}
+
+            {tab === "firmware" && offer && (
+              <div className="patch-row firmware-offer">
+                <div>
+                  <strong>Experimental patch available</strong>
+                  <div>{offer.base.label} → {offer.release.label} (hardware {offer.release.hardwareRevisions.join(", ")})</div>
+                </div>
+                <button type="button" onClick={() => setTab("patch")}>Switch &amp; prepare patch</button>
+              </div>
+            )}
 
             {flsReport ? (
               <div className="panel-section firmware-report" style={{ marginBottom: 10 }}>
@@ -1115,7 +1144,7 @@ export function ToolsModal(props: ToolsModalProps) {
               </div>
             ) : (
               <div className="empty-box" style={{ marginBottom: 10 }}>
-                Select a WinnerMicro W806 <code>.fls</code> file (or drop it onto the main window)
+                Select a WinnerMicro W806 <code>.fls</code> file or a ZIP containing one
                 to inspect its header/body JAMCRC-32 checksums, sector map, and verify it does not
                 overlap bootloader or persistent calibration (<code>0x08096000</code>).
               </div>

@@ -131,10 +131,6 @@ ul.patch-notes {
   color: var(--info);
 }
 
-.patch-preview input[type="file"] {
-  max-width: 100%;
-}
-
 .firmware-report {
   overflow-wrap: anywhere;
 }
@@ -223,4 +219,37 @@ ul.patch-notes {
 
 .patch-scope {
   flex-shrink: 0;
+}
+
+.firmware-offer {
+  justify-content: space-between;
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--surface-alt);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.firmware-picker {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  margin: 8px 0;
+  padding: 12px;
+  border: 1px dashed var(--border-hi);
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.firmware-picker > div + div,
+.firmware-picker select {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin-top: 8px;
 }

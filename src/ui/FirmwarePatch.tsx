@@ -1,4 +1,4 @@
-import { useState } from "react";
+import type { ReactNode } from "react";
 import type { PatchRelease } from "../firmware/catalog.ts";
 import { firmwarePatchCatalog } from "../firmware/releases.ts";
 import type { FirmwareState } from "../firmware/workflow.ts";
@@ -25,18 +25,17 @@ function LiveDisplay() {
 interface FirmwarePatchProps {
   state: FirmwareState;
   flashFailed: boolean;
-  onInspect: (file: File, release: PatchRelease) => void;
+  release: PatchRelease | undefined;
+  onReleaseChange: (id: string) => void;
+  picker: ReactNode;
   onClear: () => void;
-  onPrepare: () => void;
+  onRetry: () => void;
   onCancel: () => void;
 }
 
-export function FirmwarePatch({ state, flashFailed, onInspect, onClear, onPrepare, onCancel }: FirmwarePatchProps) {
+export function FirmwarePatch({ state, flashFailed, release, onReleaseChange, picker, onClear, onRetry, onCancel }: FirmwarePatchProps) {
   const { releases } = firmwarePatchCatalog;
-  const [releaseId, setReleaseId] = useState(releases[0]?.id ?? "");
   const match = "match" in state ? state.match : undefined;
-  const activeReleaseId = match?.release.id ?? releaseId;
-  const release = releases.find(({ id }) => id === activeReleaseId);
   const preparing = state.status === "preparing";
   const flashing = state.status === "flashing";
 
@@ -56,9 +55,9 @@ export function FirmwarePatch({ state, flashFailed, onInspect, onClear, onPrepar
     <div className="patch-preview">
       {releases.length > 1 && <label className="patch-row">
         Release
-        <select value={activeReleaseId} disabled={flashing} onChange={(event) => {
+        <select value={release.id} disabled={flashing} onChange={(event) => {
           onClear();
-          setReleaseId(event.currentTarget.value);
+          onReleaseChange(event.currentTarget.value);
         }}>
           {releases.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
         </select>
@@ -87,7 +86,7 @@ export function FirmwarePatch({ state, flashFailed, onInspect, onClear, onPrepar
       </section>
       <section>
         <h3>1. Base firmware</h3>
-        <p>Select a local copy of one of these publisher releases. ZeeBench matches the application by SHA-256.</p>
+        <p>Select a local firmware file. If its SHA-256 matches a supported application, ZeeBench automatically downloads and verifies the patch.</p>
         <ul className="patch-bases">
           {release.bases.map((base) => (
             <li key={base.baseAppSha256}>
@@ -95,23 +94,7 @@ export function FirmwarePatch({ state, flashFailed, onInspect, onClear, onPrepar
             </li>
           ))}
         </ul>
-        <div className="patch-row">
-          <label>
-            Local base file{" "}
-            <input type="file" accept=".fls" disabled={flashing} onChange={(event) => {
-              const file = event.currentTarget.files?.[0];
-              event.currentTarget.value = "";
-              if (file) onInspect(file, release);
-            }} />
-          </label>
-          {preparing ? (
-            <button type="button" onClick={onCancel}>Cancel preparation</button>
-          ) : (
-            <button type="button" className="primary" disabled={!match || flashing} onClick={onPrepare}>
-              {state.status === "error" && match ? "Retry preparation" : "Prepare patched firmware"}
-            </button>
-          )}
-        </div>
+        {picker}
         {state.status === "inspecting" && <div role="status">Checking the local firmware…</div>}
         {state.status === "unsupported" && (
           <div className="patch-fail" role="status">Unsupported version. Choose an exact publisher release from the list above.</div>
@@ -123,18 +106,23 @@ export function FirmwarePatch({ state, flashFailed, onInspect, onClear, onPrepar
         )}
         {match && <div className="patch-pass" role="status">Application matches {match.base.label}.</div>}
       </section>
-      <section className="patch-output">
+      {match && <section className="patch-output">
         <h3>2. Review patched firmware</h3>
-        {preparing && <p role="status">Downloading and verifying the firmware patch…</p>}
-        {(state.status === "ready" || flashing) && match && (
-          <div className="patch-row" role="status">
+        <div className="patch-row">
+          {preparing && <>
+            <span role="status">Downloading and verifying the firmware patch…</span>
+            <button type="button" onClick={onCancel}>Cancel preparation</button>
+          </>}
+          {(state.status === "cancelled" || state.status === "error") && <>
+            {state.status === "cancelled" && <span role="status">Preparation cancelled.</span>}
+            <button type="button" onClick={onRetry}>Retry preparation</button>
+          </>}
+          {(state.status === "ready" || flashing) && <>
             <code>{match.base.label} → {release.label}</code>
-            <strong className="patch-pass">Patch and output hashes verified</strong>
-          </div>
-        )}
-        {state.status !== "ready" && !flashing && !preparing &&
-          <p>Prepare the patch to see the validation report and flashing controls.</p>}
-      </section>
+            <strong className="patch-pass" role="status">Patch and output hashes verified</strong>
+          </>}
+        </div>
+      </section>}
     </div>
   );
 }

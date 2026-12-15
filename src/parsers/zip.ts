@@ -264,15 +264,26 @@ async function inflateMember({ payload, size }: ZipMember): Promise<Uint8Array> 
   return bytes;
 }
 
-export async function readZipArchive(data: Uint8Array, opts: ZipLimits = {}): Promise<Map<string, Uint8Array>> {
-  const entries = new Map<string, Uint8Array>();
-  for (const [name, member] of zipDirectory(data, opts)) {
+/** Index once and inflate only requested entries, checking sizes before allocation. */
+export function openZipArchive(data: Uint8Array, opts: ZipLimits = {}) {
+  const members = zipDirectory(data, opts);
+  async function read(name: string, maxBytes = Infinity) {
+    const member = members.get(name);
+    if (!member) throw new Error("Missing ZIP entry");
+    if (member.size > maxBytes) throw new Error("ZIP entry exceeds size limit");
     if (member.method !== 0 && member.method !== 8) {
       throw new Error(`Unsupported ZIP compression method ${member.method}`);
     }
     const bytes = member.method === 0 ? member.payload : await inflateMember(member);
     if (crc32(bytes) !== member.crc) throw new Error(`ZIP CRC mismatch for ${name}`);
-    entries.set(name, bytes);
+    return bytes;
   }
+  return { names: [...members.keys()], read };
+}
+
+export async function readZipArchive(data: Uint8Array, opts: ZipLimits = {}): Promise<Map<string, Uint8Array>> {
+  const archive = openZipArchive(data, opts);
+  const entries = new Map<string, Uint8Array>();
+  for (const name of archive.names) entries.set(name, await archive.read(name));
   return entries;
 }

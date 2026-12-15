@@ -1,6 +1,6 @@
 import {
   DSO_APP_HEADER_ADDR, DSO_PERSIST_START, FLS_TYPE_APP, FLS_TYPE_SECBOOT,
-  sha256Hex, validateFlsFirmware,
+  sha256Hex, validateFlsFirmware, type FlsValidationReport,
 } from "../parsers/fls.ts";
 import { APP_RUN_ADDR, MAX_APP_BYTES, MAX_INPUT_BYTES, type PatchBase, type PatchRelease } from "./catalog.ts";
 
@@ -8,7 +8,13 @@ export async function inspectPatchApplication(bytes: Uint8Array, name: string, s
   if (bytes.length > (standalone ? MAX_APP_BYTES : MAX_INPUT_BYTES)) {
     throw new Error("Firmware exceeds the size limit");
   }
-  const report = await validateFlsFirmware(bytes, name);
+  return patchApplicationFromReport(await validateFlsFirmware(bytes, name), standalone);
+}
+
+export async function patchApplicationFromReport(report: FlsValidationReport, standalone = false) {
+  if (report.fileSize > (standalone ? MAX_APP_BYTES : MAX_INPUT_BYTES)) {
+    throw new Error("Firmware exceeds the size limit");
+  }
   const app = report.appRecord;
   if (!report.safeToFlash || !app) throw new Error(report.errors.join("; "));
   if (report.records.filter((record) => record.imageType === FLS_TYPE_APP).length !== 1) {

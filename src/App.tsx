@@ -84,7 +84,7 @@ import {
 } from "./parsers/fs9922.ts";
 import { isFlsContainer } from "./parsers/fls.ts";
 import { firmwarePatchCatalog } from "./firmware/releases.ts";
-import { FirmwareWorkflow, type FirmwareConfirmation, type FirmwareState } from "./firmware/workflow.ts";
+import { FirmwareWorkflow, isFirmwareEntry, type FirmwareConfirmation, type FirmwareState } from "./firmware/workflow.ts";
 import {
   FPGA_SLOT_ADDRS,
   FPGA_SLOT_SIZE,
@@ -97,7 +97,7 @@ import {
   type FlashGalleryResult,
   type FlashGallerySlot,
 } from "./parsers/flash-gallery.ts";
-import { buildZipArchive, isZipArchive } from "./parsers/zip.ts";
+import { buildZipArchive, isZipArchive, listZipEntryNames } from "./parsers/zip.ts";
 import { isSrOrZbsArchive, parseCaptureContainer, readContainerFile, serializeCaptureContainer } from "./parsers/sr-container.ts";
 import { serializeZwCap } from "./parsers/zwcap.ts";
 import { parseZwDump } from "./parsers/zwdump.ts";
@@ -583,7 +583,7 @@ export function App() {
   const [galleryError, setGalleryError] = useState<string | null>(null);
   const [galleryExporting, setGalleryExporting] = useState(false);
   const [firmwareState, setFirmwareState] = useState<FirmwareState>({ status: "idle" });
-  const [firmware] = useState(() => new FirmwareWorkflow(setFirmwareState));
+  const [firmware] = useState(() => new FirmwareWorkflow(setFirmwareState, firmwarePatchCatalog));
   const [firmwareTransportBlock, setFirmwareTransportBlock] = useState<string | null>(null);
   const getFirmwareTransportBlock = useCallback((): string | null => {
     if (busyRef.current) return "Wait for the current scope operation to finish.";
@@ -616,7 +616,7 @@ export function App() {
   const setToolsTab = (next: ToolsTab | null) => {
     if (firmware.isFlashing || toolsTabRef.current === next) return;
     toolsTabRef.current = next;
-    firmware.clear();
+    if (next !== "patch" || !firmware.useAvailablePatch()) firmware.clear();
     setFlsFlashProgress(null);
     setFlsFlashError(null);
     setToolsTabState(next);
@@ -2635,6 +2635,10 @@ export function App() {
           appendLog(`Loaded ${file.name} into the gallery.`, "ok");
           continue;
         }
+        if (filename.endsWith(".zip") && listZipEntryNames(bytes).some(isFirmwareEntry)) {
+          if (!explicitFirmware && firmware.state === firmwareBeforeRead) await handleInspectFlsFile(file, bytes);
+          continue;
+        }
         historyFile ||= isZipArchive(bytes);
         if (historyFile) {
           const history = deserializeWaveformHistory(bytes);
@@ -2981,7 +2985,7 @@ export function App() {
       applyScopeInfo(info);
       if (!info.supportsFlashBackup) {
         const msg = `Firmware does not advertise CAP_FLASH (caps=0x${info.caps.toString(16)}).`;
-        setFlashError(msg);
+        setFlashError("The connected firmware does not support flash backups.");
         appendLog(msg, "warn");
         return;
       }
@@ -3056,7 +3060,7 @@ export function App() {
       applyScopeInfo(info);
       if (!info.supportsFlashBackup) {
         const msg = `Firmware does not advertise CAP_FLASH (caps=0x${info.caps.toString(16)}).`;
-        setGalleryError(msg);
+        setGalleryError("The connected firmware does not support reading the Gallery over USB.");
         appendLog(msg, "warn");
         return;
       }
@@ -3297,8 +3301,8 @@ export function App() {
     if ("report" in result) {
       const report = result.report;
       const status = report.safeToFlash ? "SAFE TO FLASH" : `REFUSED (${report.errors.join("; ")})`;
-      appendLog(`Validated ${file.name}: ${report.records.length} record(s), ${status}`, report.safeToFlash ? "ok" : "warn");
-    } else {
+      appendLog(`Validated ${report.fileName}: ${report.records.length} record(s), ${status}`, report.safeToFlash ? "ok" : "warn");
+    } else if (result.status === "error") {
       appendLog(`Failed reading ${file.name}: ${result.message}`, "err");
     }
   };
@@ -4475,6 +4479,12 @@ export function App() {
           galleryError={galleryError}
           galleryExporting={galleryExporting}
           firmwareState={firmwareState}
+          firmwareFile={firmware.fileSelection}
+          onSelectFirmwareEntry={(name) => {
+            setFlsFlashProgress(null);
+            setFlsFlashError(null);
+            void firmware.selectEntry(name);
+          }}
           firmwareConnection={firmwareConnectionRef.current}
           firmwareTransportBlock={firmwareTransportBlock}
           firmwareBaudRestoreFailed={!!linkRef.current?.dmmBaudRestoreError}
@@ -4488,18 +4498,17 @@ export function App() {
           onInspectPatchBase={(file, release) => {
             setFlsFlashProgress(null);
             setFlsFlashError(null);
-            void firmware.inspectBase(file, release, firmwarePatchCatalog.releases);
+            void firmware.inspectBase(file, release);
           }}
           onClearFirmware={() => {
             firmware.clear();
             setFlsFlashProgress(null);
             setFlsFlashError(null);
           }}
-          onPrepareFirmware={() => {
-            if (!firmwarePatchCatalog.patchOrigin) return;
+          onRetryPreparation={() => {
             setFlsFlashProgress(null);
             setFlsFlashError(null);
-            void firmware.prepare(firmwarePatchCatalog.patchOrigin);
+            void firmware.retryPreparation();
           }}
           onCancelPreparation={() => firmware.cancelPreparation()}
           flsFlashProgress={flsFlashProgress}

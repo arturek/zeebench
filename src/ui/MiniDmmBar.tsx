@@ -219,7 +219,7 @@ export function MiniDmmBar({
         <div className="mini-dmm-primary">
           <span
             className={`badge ${statusBadgeClass}`}
-            title="Live FS9922 multimeter reading polled over framed 0x13 without leaving high-speed scope mode"
+            title="Live multimeter readings without leaving high-speed scope mode"
           >
             {statusBadgeText}
           </span>
@@ -304,7 +304,7 @@ export function MiniDmmBar({
           <button
             type="button"
             onClick={onOpenFullView}
-            title="Open full Multimeter view with live trend chart while keeping 0x13 high-speed link"
+            title="Open full Multimeter view with live trend chart while keeping the high-speed connection"
           >
             Trend ↗
           </button>

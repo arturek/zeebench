@@ -202,7 +202,7 @@ export function ScopeControlBar({
             ? "STOPPED"
             : state.runState === 2
               ? "SINGLE WAIT"
-              : "REMOTE · 0x15";
+              : "REMOTE · RUNNING";
 
   return (
     <div className="scope-ctrl-bar" aria-label="Remote oscilloscope control">
@@ -210,7 +210,7 @@ export function ScopeControlBar({
         <div className="scope-ctrl-group">
           <span
             className={`badge ${statusBadgeClass}`}
-            title="Live bidirectional oscilloscope control over ZeeTweak 0x15 / 0x95"
+            title="Live bidirectional oscilloscope control over ZeeTweak"
           >
             {statusBadgeText}
           </span>
@@ -347,7 +347,7 @@ export function ScopeControlBar({
             className="ghost scope-ctrl-step"
             disabled={busy}
             onClick={onRefresh}
-            title="Refresh live scope state (0x15 QUERY)"
+            title="Refresh live scope state"
             aria-label="Refresh scope state"
           >
             ↻
@@ -597,7 +597,7 @@ export function ScopeControlBar({
               ))}
             </select>
             {state.siggen.customActive && (
-              <span className="badge live" title="Custom arbitrary LUT loaded via 0x14">
+              <span className="badge live" title="Custom waveform loaded">
                 ARB LUT
               </span>
             )}

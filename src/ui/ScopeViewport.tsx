@@ -1505,7 +1505,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
               <div className="stage-welcome-foot">
                 Or drop <code>.zbs</code> · <code>.sr</code> · <code>.zwcap</code> · <code>.bin</code> · <code>.txt</code> ·{" "}
                 <code>.zwshot</code> · <code>.zwdump</code> · <code>.zwenv</code> ·{" "}
-                <code>.zwflsh</code> · <code>.fls</code> onto this grid
+                <code>.zwflsh</code> · <code>.fls</code> · <code>.zip</code> onto this grid
               </div>
               <div className="stage-welcome-legal">
                 Provided &ldquo;as is&rdquo; — use at your own risk · Runs locally in your browser ·{" "}
@@ -1637,7 +1637,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
         )}
         {dragOver && (
           <div className="drop-overlay">
-            Drop .zbs / .sr / .zwcap / .bin / .txt / .zwshot / .zwdump / .zwenv / .zwflsh / .fls file
+            Drop .zbs / .sr / .zwcap / .bin / .txt / .zwshot / .zwdump / .zwenv / .zwflsh / .fls / .zip file
           </div>
         )}
         </div>
