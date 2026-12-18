@@ -22,7 +22,14 @@ import {
 } from "../dsp/protocol-decode.ts";
 import type { PlotMode, XyData } from "../dsp/xy.ts";
 import type { TransportMode } from "../transport/platform.ts";
-import { captureZeroOffsetPx, getSampleCount, type CaptureItem, type ResolvedScale } from "../model/capture.ts";
+import {
+  captureTriggerUnitX,
+  captureZeroOffsetPx,
+  getSampleCount,
+  type CaptureItem,
+  type ResolvedScale,
+  type TimeZeroMode,
+} from "../model/capture.ts";
 import type { MetricKey } from "../model/metrics.ts";
 import {
   hasOnlyWaveformEnvelopes,
@@ -137,6 +144,7 @@ export interface ScopeViewportProps {
   showDeviceX: boolean;
   showDeviceY: boolean;
   useVisibleSlice: boolean;
+  timeZeroMode: TimeZeroMode;
   theme: "dark" | "light";
   ch1Color: string | null;
   ch2Color: string | null;
@@ -199,6 +207,7 @@ export interface ScopeViewportProps {
   onToggleBigReadouts: (val: boolean) => void;
   onTogglePinnedMetric: (key: MetricKey) => void;
   onToggleVisibleSlice: (val: boolean) => void;
+  onTimeZeroModeChange: (mode: TimeZeroMode) => void;
   onFilesDropped: (files: FileList) => void;
 }
 
@@ -262,6 +271,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
     showDeviceX,
     showDeviceY,
     useVisibleSlice,
+    timeZeroMode,
     cursors,
   } = props;
 
@@ -763,6 +773,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
         showDeviceX,
         showDeviceY,
         useVisibleSlice,
+        timeZeroMode,
         cursors,
         hoveredCursor,
         remoteOverlay,
@@ -811,6 +822,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
     showDeviceX,
     showDeviceY,
     useVisibleSlice,
+    timeZeroMode,
     cursors,
     hoveredCursor,
     hoveredRemoteHandle,
@@ -1312,21 +1324,33 @@ export function ScopeViewport(props: ScopeViewportProps) {
         </div>
       )}
 
-      {capture && !isLcd && !isXy && !isFft && !isUnitView(view) && (
-        <ZoomMinimap
-          capture={capture}
-          view={view}
-          showCh1={showCh1}
-          showCh2={showCh2}
-          useVisibleSlice={useVisibleSlice}
-          cursors={cursors}
-          theme={props.theme}
-          ch1Color={props.ch1Color}
-          ch2Color={props.ch2Color}
-          mathTraces={props.mathTraces}
-          onViewChange={props.onViewChange}
-        />
-      )}
+      {capture && !isLcd && !isXy && !isFft && !isUnitView(view) && (() => {
+        const pal = getScopePalette(props.theme, props.ch1Color, props.ch2Color);
+        const trigUnitX = captureTriggerUnitX(capture, scale, useVisibleSlice);
+        const trigSrc = remoteState
+          ? remoteOverlay.trigSource
+          : capture.scopeState?.triggerSource === "CH2"
+            ? 1
+            : 0;
+        const trigColor = trigSrc === 1 ? pal.ch2 : pal.ch1;
+        return (
+          <ZoomMinimap
+            capture={capture}
+            view={view}
+            showCh1={showCh1}
+            showCh2={showCh2}
+            useVisibleSlice={useVisibleSlice}
+            cursors={cursors}
+            theme={props.theme}
+            ch1Color={props.ch1Color}
+            ch2Color={props.ch2Color}
+            mathTraces={props.mathTraces}
+            triggerUnitX={trigUnitX}
+            triggerColor={trigColor}
+            onViewChange={props.onViewChange}
+          />
+        );
+      })()}
 
       <div className="canvas-stage-row">
         {showRemoteRails && remoteState && (() => {
@@ -2102,6 +2126,18 @@ export function ScopeViewport(props: ScopeViewportProps) {
                       </option>
                     ))}
                   </select>
+
+                  {!isXy && !isFft && !isLcd && (
+                    <select
+                      aria-label="Time zero reference"
+                      value={timeZeroMode}
+                      title="Set t=0 reference to the trigger point or the start of the trace"
+                      onChange={(e) => props.onTimeZeroModeChange(e.target.value === "start" ? "start" : "trigger")}
+                    >
+                      <option value="trigger">t=0: Trigger</option>
+                      <option value="start">t=0: Start</option>
+                    </select>
+                  )}
 
                   {hasFullRange && capture?.visibleRange && (
                     <label

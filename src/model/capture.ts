@@ -50,6 +50,12 @@ export interface LcdImageData {
   mode: "raw" | "rle";
 }
 
+export type TimeZeroMode = "trigger" | "start";
+
+export function normalizeTimeZeroMode(value: unknown): TimeZeroMode {
+  return value === "start" ? "start" : "trigger";
+}
+
 export interface CaptureItem {
   id: string;
   kind: CaptureKind;
@@ -64,6 +70,10 @@ export interface CaptureItem {
   ch2: WaveformChannel | null;
   /** Optional visible screen slice inside a full-record FPGA dump. */
   visibleRange: { start: number; end: number } | null;
+  /** Exact trigger sample index inside the full capture buffer (e.g. ZWDUMP v5). */
+  triggerSample?: number | null;
+  /** True when captured in Roll mode (no fixed trigger point). */
+  rollMode?: boolean;
   scopeState: ScopeState | null;
   lcd: LcdImageData | null;
 }
@@ -193,8 +203,62 @@ export function captureTimeSpanS(capture: CaptureItem | null, scale: Pick<Resolv
     : (scale.tPerDivMs / 1000) * HORIZONTAL_DIVS;
 }
 
-export function captureTimeAtUnitX(capture: CaptureItem | null, scale: Pick<ResolvedScale, "tPerDivMs">, unitX: number): number {
-  return (capture?.timing?.startS ?? 0) + unitX * captureTimeSpanS(capture, scale);
+export function captureTimeAtUnitX(
+  capture: CaptureItem | null,
+  scale: Pick<ResolvedScale, "tPerDivMs">,
+  unitX: number,
+  timeZeroUnitX?: number | null,
+): number {
+  const spanS = captureTimeSpanS(capture, scale);
+  if (timeZeroUnitX != null && Number.isFinite(timeZeroUnitX)) {
+    const t = (unitX - timeZeroUnitX) * spanS;
+    return Math.abs(t) <= spanS * 1e-12 ? 0 : t;
+  }
+  return (capture?.timing?.startS ?? 0) + unitX * spanS;
+}
+
+/**
+ * Compute the trigger position in unit horizontal coordinates [0..1] (may fall
+ * outside [0..1] when trigger is outside the visible window or screen), or null
+ * when the capture has no trigger timing metadata (e.g. Roll mode or ASCII dump).
+ */
+export function captureTriggerUnitX(
+  capture: CaptureItem | null,
+  scale: Pick<ResolvedScale, "tPerDivMs">,
+  useVisibleSlice: boolean,
+): number | null {
+  if (!capture || capture.kind === "lcd-screenshot" || capture.rollMode) {
+    return null;
+  }
+  if (capture.triggerSample != null && Number.isFinite(capture.triggerSample)) {
+    if (useVisibleSlice && capture.visibleRange) {
+      const len = capture.visibleRange.end - capture.visibleRange.start;
+      return len > 1 ? (capture.triggerSample - capture.visibleRange.start) / (len - 1) : 0.5;
+    }
+    const totalLen = getSampleCount(capture);
+    return totalLen > 1 ? capture.triggerSample / (totalLen - 1) : 0.5;
+  }
+  if (capture.scopeState != null) {
+    const spanS = captureTimeSpanS(capture, scale);
+    if (spanS <= 0 || !Number.isFinite(spanS)) return null;
+    return 0.5 + capture.scopeState.triggerDelayS / spanS;
+  }
+  if (capture.timing != null && capture.timing.startS < 0) {
+    const spanS = captureTimeSpanS(capture, scale);
+    if (spanS <= 0 || !Number.isFinite(spanS)) return null;
+    return -capture.timing.startS / spanS;
+  }
+  return null;
+}
+
+export function resolveTimeZeroUnitX(
+  capture: CaptureItem | null,
+  scale: Pick<ResolvedScale, "tPerDivMs">,
+  useVisibleSlice: boolean,
+  mode: TimeZeroMode,
+): number | null {
+  if (mode === "start") return 0;
+  return captureTriggerUnitX(capture, scale, useVisibleSlice);
 }
 
 /**
@@ -352,6 +416,7 @@ export function captureFromZwDump(
     ch1: { kind: "raw", samples: dump.screenCh1 },
     ch2: dump.screenCh2 ? { kind: "raw", samples: dump.screenCh2 } : null,
     visibleRange,
+    triggerSample: dump.triggerSample,
     scopeState: dump.scopeState,
     lcd: null,
   };
@@ -376,6 +441,7 @@ export function captureFromZwEnv(
         ? { kind: "envelope", min: env.ch2Min, max: env.ch2Max }
         : null,
     visibleRange: null,
+    rollMode: env.roll,
     scopeState: env.scopeState,
     lcd: null,
   };
@@ -516,6 +582,7 @@ export function exportCaptureCsv(
   capture: CaptureItem,
   scale: ResolvedScale,
   mathTraces: readonly { csvColumn: string; samples: Float32Array }[] = [],
+  timeZeroUnitX?: number | null,
 ): string {
   const n = getSampleCount(capture);
   if (!n) return "";
@@ -530,10 +597,16 @@ export function exportCaptureCsv(
     return ch.kind === "raw" ? [name + "_V"] : [name + "_min_V", name + "_max_V"];
   });
   const lines = [["index", "time_s", ...headers, ...math.map((m) => m.csvColumn)].join(",")];
-  const dt = capture.timing?.stepS ?? (n > 1 ? captureTimeSpanS(capture, scale) / (n - 1) : 0);
-  const startS = capture.timing?.startS ?? 0;
+  const spanS = captureTimeSpanS(capture, scale);
+  const dt = capture.timing?.stepS ?? (n > 1 ? spanS / (n - 1) : 0);
+  const startS =
+    timeZeroUnitX != null && Number.isFinite(timeZeroUnitX)
+      ? -timeZeroUnitX * spanS
+      : (capture.timing?.startS ?? 0);
   for (let i = 0; i < n; i++) {
-    const row = [String(i), (startS + i * dt).toExponential(6)];
+    const rawT = startS + i * dt;
+    const t = Math.abs(rawT) <= 1e-18 ? 0 : rawT;
+    const row = [String(i), t.toExponential(6)];
     for (const { ch, div, offset } of channels) {
       if (!ch) continue;
       if (ch.kind === "raw") {

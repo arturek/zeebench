@@ -31,6 +31,8 @@ export interface ZoomMinimapProps {
   ch1Color?: string | null;
   ch2Color?: string | null;
   mathTraces?: readonly ComputedMathTrace[];
+  triggerUnitX?: number | null;
+  triggerColor?: string;
   onViewChange: (next: PlotView) => void;
 }
 
@@ -202,6 +204,8 @@ export function ZoomMinimap({
   ch1Color,
   ch2Color,
   mathTraces = [],
+  triggerUnitX = null,
+  triggerColor,
   onViewChange,
 }: ZoomMinimapProps) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -350,6 +354,31 @@ export function ZoomMinimap({
     };
     drawEdgeHandle(vx0, activeEdge === "resize-left");
     drawEdgeHandle(vx1, activeEdge === "resize-right");
+
+    // Trigger time position tick & top caret (drawn above dim overlay so it stays visible)
+    if (triggerUnitX !== null && Number.isFinite(triggerUnitX) && triggerUnitX >= 0 && triggerUnitX <= 1) {
+      const tx = Math.max(1, Math.min(width - 1, triggerUnitX * width));
+      const tLineX = Math.round(tx) + 0.5;
+      const tCol = triggerColor ?? pal.ch1;
+      ctx.save();
+      ctx.strokeStyle = tCol;
+      ctx.globalAlpha = 0.85;
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.moveTo(tLineX, 0);
+      ctx.lineTo(tLineX, height);
+      ctx.stroke();
+
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = tCol;
+      ctx.beginPath();
+      ctx.moveTo(tx - 4, 0);
+      ctx.lineTo(tx + 4, 0);
+      ctx.lineTo(tx, 5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
   }, [
     width,
     height,
@@ -363,6 +392,8 @@ export function ZoomMinimap({
     ch1Color,
     ch2Color,
     mathTraces,
+    triggerUnitX,
+    triggerColor,
     hoverZone,
     activeDragMode,
   ]);

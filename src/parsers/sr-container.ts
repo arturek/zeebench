@@ -34,6 +34,8 @@ export interface ZeebenchContainerManifest {
   deviceFirmware?: string;
   timing?: CaptureItem["timing"];
   visibleRange: Range | null;
+  triggerSample?: number | null;
+  rollMode?: boolean;
   scopeState: ScopeState | null;
   channels: ChannelInfo[];
   layout?: "stacked" | "overlaid";
@@ -137,7 +139,10 @@ export function serializeCaptureContainer(
       schemaVersion: 1, kind: "capture", srCompatible: true, captureKind: capture.kind,
       title: capture.title, createdAt: capture.createdAt, deviceModel: capture.deviceModel,
       deviceFirmware: capture.deviceFirmware, timing: capture.timing, timePerDivMs: scale.tPerDivMs,
-      visibleRange: visible, scopeState: capture.scopeState, channels,
+      visibleRange: visible,
+      ...(capture.triggerSample != null ? { triggerSample: capture.triggerSample } : {}),
+      ...(capture.rollMode ? { rollMode: true } : {}),
+      scopeState: capture.scopeState, channels,
     };
     if (capture.kind !== "sigrok" && capture.rawBytes.length) entries.push({ name: "native/source", data: capture.rawBytes });
     entries.push({ name: manifestName, data: encoder.encode(JSON.stringify(manifest)) });
@@ -219,6 +224,8 @@ function parseManifest(bytes: Uint8Array): ZeebenchContainerManifest {
     (manifest.deviceFirmware !== undefined && typeof manifest.deviceFirmware !== "string") ||
     (timing !== undefined && (!timing || !Number.isFinite(timing.startS) || !Number.isFinite(timing.stepS) || timing.stepS <= 0)) ||
     (timePerDivMs !== undefined && (!Number.isFinite(timePerDivMs) || timePerDivMs <= 0)) ||
+    (manifest.triggerSample !== undefined && manifest.triggerSample !== null && (!Number.isInteger(manifest.triggerSample) || manifest.triggerSample < 0)) ||
+    (manifest.rollMode !== undefined && typeof manifest.rollMode !== "boolean") ||
     (captureKind !== undefined && !["sigrok", "fpga-dump", "gallery-screenshot", "live-envelope", "ascii-dump"].includes(captureKind)) ||
     !Array.isArray(channels) || channels.length < 1 || channels.length > 2) throw new Error("Invalid zeebench metadata");
   checkScope(manifest.scopeState);
@@ -303,7 +310,10 @@ export async function parseCaptureContainer(
     deviceFirmware: manifest?.deviceFirmware,
     timing: native ? native.timing : manifest?.timing ?? { startS: 0, stepS: metadata.stepS },
     rawBytes: (manifest && files.get("native/source")?.slice()) ?? new Uint8Array(),
-    ch1: null, ch2: null, scopeState: manifest?.scopeState ?? null, visibleRange: manifest?.visibleRange ?? null, lcd: null,
+    ch1: null, ch2: null, scopeState: manifest?.scopeState ?? null, visibleRange: manifest?.visibleRange ?? null,
+    triggerSample: manifest?.triggerSample ?? null,
+    rollMode: manifest?.rollMode,
+    lcd: null,
   };
   for (const [i, info] of channels.entries()) {
     const index = info.srAnalogIndex ?? i + 1;

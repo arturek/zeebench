@@ -45,6 +45,7 @@ import {
   getSampleCount,
   makeId as makeFreshCaptureId,
   resolveCaptureScale,
+  resolveTimeZeroUnitX,
   type CaptureItem,
 } from "./model/capture.ts";
 import {
@@ -2869,6 +2870,7 @@ export function App() {
       showDeviceX,
       showDeviceY,
       useVisibleSlice: settings.useVisibleSlice,
+      timeZeroMode: settings.timeZeroMode ?? "trigger",
       cursors,
       theme: effectiveTheme,
       ch1Color,
@@ -2933,7 +2935,13 @@ export function App() {
   const handleExportCsv = (): void => {
     if (!activeCapture || activeCapture.kind === "lcd-screenshot") return;
     const fullMath = computeMathTraces(activeCapture, resolvedScale, mathChannels, false);
-    const csv = exportCaptureCsv(activeCapture, resolvedScale, fullMath);
+    const timeZeroUnitX = resolveTimeZeroUnitX(
+      activeCapture,
+      resolvedScale,
+      false,
+      settings.timeZeroMode ?? "trigger",
+    );
+    const csv = exportCaptureCsv(activeCapture, resolvedScale, fullMath, timeZeroUnitX);
     if (!csv) return;
     downloadBlob(new Blob([csv], { type: "text/csv;charset=utf-8" }), `zeebench_${timestampSlug()}.csv`);
     appendLog(
@@ -3271,6 +3279,7 @@ export function App() {
       showDeviceX: Boolean(slot.capture.scopeState?.cursorsXEnable),
       showDeviceY: Boolean(slot.capture.scopeState?.cursorsYEnable),
       useVisibleSlice: Boolean(slot.capture.visibleRange),
+      timeZeroMode: settings.timeZeroMode ?? "trigger",
       cursors: {
         xEnabled: false,
         yEnabled: false,
@@ -4288,6 +4297,7 @@ export function App() {
             showDeviceX={showDeviceX}
             showDeviceY={showDeviceY}
             useVisibleSlice={settings.useVisibleSlice}
+            timeZeroMode={settings.timeZeroMode ?? "trigger"}
             theme={effectiveTheme}
             ch1Color={ch1Color}
             ch2Color={ch2Color}
@@ -4357,6 +4367,9 @@ export function App() {
             onToggleVisibleSlice={(useVisibleSlice) =>
               setSettings((s) => ({ ...s, useVisibleSlice }))
             }
+            onTimeZeroModeChange={(timeZeroMode) =>
+              setSettings((s) => ({ ...s, timeZeroMode }))
+            }
             onFilesDropped={(files) => void handleOpenFiles(files)}
           />
 
@@ -4376,6 +4389,7 @@ export function App() {
             fftConfig={fftConfig}
             fftResult={fftResult}
             useVisibleSlice={settings.useVisibleSlice}
+            timeZeroMode={settings.timeZeroMode ?? "trigger"}
             theme={effectiveTheme}
             mathChannels={mathChannels}
             mathTraces={mathTraces}

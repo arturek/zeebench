@@ -123,3 +123,52 @@ describe("canvas font scaling and plot margins", () => {
     expect(axisToScreen(downTwoDivs.y, 0.5)).toBeCloseTo(gridPxToUnitY(-50), 6);
   });
 });
+
+describe("trigger time indicator and timeZeroMode", () => {
+  it("draws top-edge T marker and t=0 at trigger by default, and off-screen arrow when zoomed away", () => {
+    const capture = captureFromAscii({ ch1: new Uint8Array(101).fill(127), ch2: null }, Uint8Array.of());
+    capture.triggerSample = 50;
+    capture.timing = { startS: 0, stepS: 0.0001 }; // 10 ms total span
+    const scale = resolveCaptureScale(capture, DEFAULT_MANUAL_SCALE);
+
+    const drawLabels = (view: typeof UNIT_VIEW, timeZeroMode: "trigger" | "start") => {
+      const labels: string[] = [];
+      const ctx = new Proxy({
+        fillText: (text: string) => labels.push(text),
+        measureText: (text: string) => ({ width: text.length * 6 }),
+      }, {
+        get(target, key) { return Reflect.get(target, key) ?? (() => {}); },
+      }) as unknown as CanvasRenderingContext2D;
+      renderScopeCanvas(ctx, 800, 600, {
+        capture,
+        scale,
+        view,
+        viewMode: "line",
+        showCh1: true,
+        showCh2: false,
+        showScales: true,
+        showDeviceX: false,
+        showDeviceY: false,
+        useVisibleSlice: false,
+        timeZeroMode,
+        cursors: { xEnabled: false, yEnabled: false, x1: 0, x2: 1, y1: 0.25, y2: 0.75 },
+      });
+      return labels;
+    };
+
+    const trigLabels = drawLabels(UNIT_VIEW, "trigger");
+    expect(trigLabels).toContain("T");
+    expect(trigLabels).toContain("0.00s");
+    expect(trigLabels).toContain("-5.00ms");
+
+    const startLabels = drawLabels(UNIT_VIEW, "start");
+    expect(startLabels).toContain("T");
+    expect(startLabels).not.toContain("-5.00ms");
+
+    const offLeftLabels = drawLabels({ x: { lo: 0.6, hi: 0.9 }, y: { lo: 0, hi: 1 } }, "trigger");
+    expect(offLeftLabels).toContain("◀ T");
+
+    const offRightLabels = drawLabels({ x: { lo: 0.1, hi: 0.4 }, y: { lo: 0, hi: 1 } }, "trigger");
+    expect(offRightLabels).toContain("T ▶");
+  });
+});

@@ -66,10 +66,12 @@ import {
   captureTimeSpanS,
   computeChannelStats,
   getSampleCount,
+  resolveTimeZeroUnitX,
   sampleChannelAtUnitX,
   type CaptureItem,
   type ManualScale,
   type ResolvedScale,
+  type TimeZeroMode,
 } from "../model/capture.ts";
 import {
   ALL_METRICS,
@@ -102,6 +104,7 @@ export interface MeasurementPanelProps {
   fftConfig: FftConfig;
   fftResult: FftResult | null;
   useVisibleSlice: boolean;
+  timeZeroMode?: TimeZeroMode;
   theme: "dark" | "light";
   mathChannels: readonly MathChannelConfig[];
   mathTraces: readonly ComputedMathTrace[];
@@ -217,6 +220,7 @@ export function MeasurementPanel({
   fftConfig,
   fftResult,
   useVisibleSlice,
+  timeZeroMode = "trigger",
   theme,
   mathChannels,
   mathTraces,
@@ -285,8 +289,9 @@ export function MeasurementPanel({
 
   const readonly = scale.fromMetadata;
   const totalTimeS = captureTimeSpanS(capture, scale);
-  const t1S = captureTimeAtUnitX(capture, scale, cursors.x1);
-  const t2S = captureTimeAtUnitX(capture, scale, cursors.x2);
+  const timeZeroUnitX = resolveTimeZeroUnitX(capture, scale, useVisibleSlice, timeZeroMode);
+  const t1S = captureTimeAtUnitX(capture, scale, cursors.x1, timeZeroUnitX);
+  const t2S = captureTimeAtUnitX(capture, scale, cursors.x2, timeZeroUnitX);
   const dtS = Math.abs(t2S - t1S);
   const cursorFreqHz = dtS > 0 ? 1 / dtS : Number.NaN;
 

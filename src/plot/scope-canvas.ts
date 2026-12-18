@@ -37,12 +37,15 @@ import {
 import {
   captureTimeAtUnitX,
   captureTimeSpanS,
+  captureTriggerUnitX,
   captureZeroOffsetPx,
   getSampleCount,
+  resolveTimeZeroUnitX,
   sampleChannelAtUnitX,
   toScreenChannel,
   type CaptureItem,
   type ResolvedScale,
+  type TimeZeroMode,
   type WaveformChannel,
 } from "../model/capture.ts";
 import {
@@ -184,6 +187,7 @@ export interface ScopeRenderOptions {
   showDeviceX: boolean;
   showDeviceY: boolean;
   useVisibleSlice: boolean;
+  timeZeroMode?: TimeZeroMode;
   cursors: CursorState;
   hoveredCursor?: HoveredCursor | null;
   remoteOverlay?: RemoteCanvasOverlay | null;
@@ -1256,6 +1260,38 @@ export function renderScopeCanvas(
 
   // Green read-only device cursors (from scopeState)
   const st = capture?.scopeState ?? null;
+  const trigSrcNum: 0 | 1 = ro
+    ? ro.trigSource
+    : st?.triggerSource === "CH2"
+      ? 1
+      : 0;
+  const trigColor = trigSrcNum === 1 ? pal.ch2 : pal.ch1;
+  const trigUnitX = captureTriggerUnitX(capture, scale, opts.useVisibleSlice);
+  const timeZeroUnitX = resolveTimeZeroUnitX(
+    capture,
+    scale,
+    opts.useVisibleSlice,
+    opts.timeZeroMode ?? "trigger",
+  );
+  const trigScreenX = trigUnitX !== null ? axisToScreen(view.x, trigUnitX) : null;
+
+  if (trigScreenX !== null && trigScreenX >= 0 && trigScreenX <= 1) {
+    const tx = Math.round(rect.left + trigScreenX * rect.width) + 0.5;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(rect.left, rect.top, rect.width, rect.height);
+    ctx.clip();
+    ctx.strokeStyle = trigColor;
+    ctx.lineWidth = 1;
+    ctx.globalAlpha = 0.28;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(tx, rect.top);
+    ctx.lineTo(tx, rect.bottom);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   if (st) {
     ctx.strokeStyle = pal.deviceCursor;
     ctx.fillStyle = pal.deviceCursor;
@@ -1323,7 +1359,7 @@ export function renderScopeCanvas(
 
       // Top grab handle pill
       ctx.font = monoFont(10, fs, 600);
-      const tag = `${label} ${formatTime(captureTimeAtUnitX(capture, scale, unitX))}`;
+      const tag = `${label} ${formatTime(captureTimeAtUnitX(capture, scale, unitX, timeZeroUnitX))}`;
       const pillH = Math.round(15 * fs);
       const tw = ctx.measureText(tag).width + Math.round(8 * fs);
       const hx = Math.max(rect.left + 2, Math.min(rect.right - tw - 2, px - tw / 2));
@@ -1437,11 +1473,6 @@ export function renderScopeCanvas(
     ro?.ch1OffsetPx ?? (capture?.ch1 ? (st?.ch1?.zeroVoltPixels ?? captureZeroOffsetPx(capture.ch1) ?? 0) + ch1ShiftPx : null);
   const ch2OffPx =
     ro?.ch2OffsetPx ?? (capture?.ch2 ? (st?.ch2?.zeroVoltPixels ?? captureZeroOffsetPx(capture.ch2) ?? 0) + ch2ShiftPx : null);
-  const trigSrcNum: 0 | 1 = ro
-    ? ro.trigSource
-    : st?.triggerSource === "CH2"
-      ? 1
-      : 0;
   const trigPx = (() => {
     if (ro?.trigLevelPx !== null && ro?.trigLevelPx !== undefined) {
       return ro.trigLevelPx;
@@ -1599,7 +1630,6 @@ export function renderScopeCanvas(
     const sy = axisToScreen(view.y, gridPxToUnitY(trigPx));
     if (sy >= 0 && sy <= 1) {
       const ty = rect.top + sy * rect.height;
-      const trigColor = trigSrcNum === 1 ? pal.ch2 : pal.ch1;
       const active = ro?.trigEditable && (ro.hoveredHandle === "trig" || ro.draggingHandle === "trig");
       if (active) {
         const trigDiv = trigSrcNum === 1 ? scale.vPerDivCh2 : scale.vPerDivCh1;
@@ -1608,6 +1638,53 @@ export function renderScopeCanvas(
         drawGuideLine(ty, trigColor, `T: ${formatVolts(trigV)}`, true);
       }
       drawRightFlag(ty, trigColor, "T", Boolean(active));
+    }
+  }
+
+  let trigOffscreenRightH = 0;
+  if (trigScreenX !== null) {
+    if (trigScreenX >= 0 && trigScreenX <= 1) {
+      const tx = Math.max(rect.left + 8, Math.min(rect.right - 8, rect.left + trigScreenX * rect.width));
+      const y0 = rect.top + 1;
+      const w = 13;
+      const h = 11;
+      const tip = 5;
+      ctx.save();
+      ctx.fillStyle = trigColor;
+      ctx.beginPath();
+      ctx.moveTo(tx - w / 2, y0);
+      ctx.lineTo(tx + w / 2, y0);
+      ctx.lineTo(tx + w / 2, y0 + h);
+      ctx.lineTo(tx, y0 + h + tip);
+      ctx.lineTo(tx - w / 2, y0 + h);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = pal.cursorText;
+      ctx.font = monoFont(9.5, Math.min(1.15, fs), 700);
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("T", tx, y0 + h / 2 + 0.5);
+      ctx.restore();
+    } else {
+      const isLeft = trigScreenX < 0;
+      const label = isLeft ? "◀ T" : "T ▶";
+      const badgeFs = Math.min(1.15, fs);
+      ctx.save();
+      ctx.font = monoFont(9.5, badgeFs, 700);
+      const pillW = Math.ceil(ctx.measureText(label).width) + 8;
+      const pillH = Math.round(14 * badgeFs);
+      const bx = isLeft ? rect.left + 4 : rect.right - pillW - 4;
+      const by = rect.top + 4;
+      ctx.fillStyle = trigColor;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, pillW, pillH, 3);
+      ctx.fill();
+      ctx.fillStyle = pal.cursorText;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, bx + pillW / 2, by + pillH / 2 + 0.5);
+      ctx.restore();
+      if (!isLeft) trigOffscreenRightH = pillH + 4;
     }
   }
 
@@ -1657,13 +1734,13 @@ export function renderScopeCanvas(
     ctx.textBaseline = "top";
     for (let i = 0; i <= HORIZONTAL_DIVS; i += 2) {
       const sx = i / HORIZONTAL_DIVS;
-      const t = captureTimeAtUnitX(capture, scale, axisToData(view.x, sx));
+      const t = captureTimeAtUnitX(capture, scale, axisToData(view.x, sx), timeZeroUnitX);
       ctx.fillText(formatTime(t), rect.left + sx * rect.width, rect.bottom + 7);
     }
   }
 
   // Zoom indicator badge + Persistence badge (top-right inside plot)
-  let topRightBadgeY = rect.top + 8;
+  let topRightBadgeY = rect.top + 8 + trigOffscreenRightH;
   const topRightBadgeH = Math.round(20 * fs);
   if (!isUnitView(view)) {
     const parts: string[] = [];
@@ -1871,6 +1948,7 @@ export interface XyRenderOptions {
   viewMode: ViewMode;
   showScales: boolean;
   useVisibleSlice: boolean;
+  timeZeroMode?: TimeZeroMode;
   cursors: CursorState;
   hoveredCursor?: HoveredCursor | null;
   theme?: "dark" | "light";
@@ -2346,6 +2424,7 @@ export interface FftRenderOptions {
   showCh2: boolean;
   showScales: boolean;
   useVisibleSlice: boolean;
+  timeZeroMode?: TimeZeroMode;
   cursors: CursorState;
   hoveredCursor?: HoveredCursor | null;
   theme?: "dark" | "light";

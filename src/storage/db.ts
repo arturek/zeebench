@@ -26,8 +26,10 @@ import {
 } from "../model/dmm-math.ts";
 import {
   DEFAULT_MANUAL_SCALE,
+  normalizeTimeZeroMode,
   type CaptureItem,
   type ManualScale,
+  type TimeZeroMode,
 } from "../model/capture.ts";
 import { DEFAULT_PINNED_METRICS, type MetricKey } from "../model/metrics.ts";
 import {
@@ -110,6 +112,7 @@ export interface AppSettings {
   pinnedMetrics: MetricKey[];
   beepOnCapture: boolean;
   useVisibleSlice: boolean;
+  timeZeroMode: TimeZeroMode;
   manualScale: ManualScale;
   dmmShunt: DmmShuntConfig;
   shortcuts: KeyboardShortcutsConfig;
@@ -152,6 +155,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   pinnedMetrics: [...DEFAULT_PINNED_METRICS],
   beepOnCapture: true,
   useVisibleSlice: true,
+  timeZeroMode: "trigger",
   manualScale: DEFAULT_MANUAL_SCALE,
   dmmShunt: { ...DEFAULT_DMM_SHUNT_CONFIG },
   shortcuts: { ...DEFAULT_SHORTCUTS_CONFIG, bindings: {} },
@@ -236,6 +240,7 @@ export function loadSettings(): AppSettings {
       densityXResolution: normalizeDensityXResolution(parsed.densityXResolution),
       persistenceMode: normalizePersistenceMode(parsed.persistenceMode),
       canvasFontScale: normalizeCanvasFontScale(parsed.canvasFontScale),
+      timeZeroMode: normalizeTimeZeroMode(parsed.timeZeroMode),
       inspectorOpen: typeof parsed.inspectorOpen === "boolean" ? parsed.inspectorOpen : DEFAULT_SETTINGS.inspectorOpen,
       remoteControlOpen: parsed.remoteControlOpen ?? DEFAULT_SETTINGS.remoteControlOpen,
       mathChannels,
