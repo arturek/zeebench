@@ -28,6 +28,7 @@ export interface ConnectionBarProps {
   deviceFamily: DeviceFamily;
   transportMode: TransportMode;
   transportRemembered: boolean;
+  canReconnect: boolean;
   webUsbAvailable: boolean;
   webSerialAvailable: boolean;
   connected: boolean;
@@ -203,6 +204,7 @@ export function ConnectionBar(props: ConnectionBarProps) {
     deviceFamily,
     transportMode,
     transportRemembered,
+    canReconnect,
     webUsbAvailable,
     webSerialAvailable,
     connected,
@@ -234,6 +236,10 @@ export function ConnectionBar(props: ConnectionBarProps) {
   const anyTransportAvailable = webUsbAvailable || webSerialAvailable;
   const transportName = isWebSerial ? "Web Serial" : "WebUSB";
   const familyLabel = DEVICE_FAMILY_LABELS[deviceFamily];
+  const preferReconnect = transportRemembered && transportAvailable && canReconnect;
+  const reconnectTitle = isWebSerial
+    ? `Reconnect to previously authorized ${familyLabel} serial port without picker`
+    : `Reconnect to previously authorized ${familyLabel} CH340 USB device without picker`;
   const canCmd = connected && !busy && pollMode === null && !dmmStreaming;
   const openOsc = props.openOscCapabilities;
   const linkStatus = !connected ? "Offline" : `Connected · ${openOsc ? "OpenOSC" : fmtBaud(currentBaud)}`;
@@ -306,28 +312,51 @@ export function ConnectionBar(props: ConnectionBarProps) {
           </button>
         ) : (
           <div className="connection-split">
-            <button
-              className="primary"
-              disabled={(!transportRemembered ? !anyTransportAvailable : !transportAvailable) || busy}
-              onClick={props.onConnect}
-              title={transportRemembered
-                ? `Connect ${familyLabel} via ${transportName}`
-                : "Choose device family and connection method and connect"}
-            >
-              {transportRemembered ? "Connect" : "Connect…"}
-            </button>
-            <HeaderPopover {...popover("connect")} label="Connection options" trigger={<span aria-hidden="true">▾</span>}>
-              <button
-                disabled={!transportAvailable || busy}
-                onClick={props.onReconnect}
-                title={isWebSerial
-                  ? `Reconnect to previously authorized ${familyLabel} serial port without picker`
-                  : `Reconnect to previously authorized ${familyLabel} CH340 USB device without picker`}
-              >
-                Reconnect
-              </button>
-              <button onClick={props.onOpenConnectionSettings} title={linkSummaryTitle}>Link Setup</button>
-            </HeaderPopover>
+            {preferReconnect ? (
+              <>
+                <button
+                  className="primary"
+                  disabled={!transportAvailable || busy}
+                  onClick={props.onReconnect}
+                  title={reconnectTitle}
+                >
+                  Reconnect
+                </button>
+                <HeaderPopover {...popover("connect")} label="Connection options" trigger={<span aria-hidden="true">▾</span>}>
+                  <button
+                    disabled={!transportAvailable || busy}
+                    onClick={props.onConnect}
+                    title={`Choose ${familyLabel} device via ${transportName} picker`}
+                  >
+                    Connect…
+                  </button>
+                  <button onClick={props.onOpenConnectionSettings} title={linkSummaryTitle}>Link Setup</button>
+                </HeaderPopover>
+              </>
+            ) : (
+              <>
+                <button
+                  className="primary"
+                  disabled={(!transportRemembered ? !anyTransportAvailable : !transportAvailable) || busy}
+                  onClick={props.onConnect}
+                  title={transportRemembered
+                    ? `Connect ${familyLabel} via ${transportName}`
+                    : "Choose device family and connection method and connect"}
+                >
+                  {transportRemembered ? "Connect" : "Connect…"}
+                </button>
+                <HeaderPopover {...popover("connect")} label="Connection options" trigger={<span aria-hidden="true">▾</span>}>
+                  <button
+                    disabled={!transportAvailable || busy}
+                    onClick={props.onReconnect}
+                    title={reconnectTitle}
+                  >
+                    Reconnect
+                  </button>
+                  <button onClick={props.onOpenConnectionSettings} title={linkSummaryTitle}>Link Setup</button>
+                </HeaderPopover>
+              </>
+            )}
           </div>
         )}
       </div>

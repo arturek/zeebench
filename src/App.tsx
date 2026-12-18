@@ -153,6 +153,11 @@ import {
   isWebUsbSupported,
 } from "./transport/ch340.ts";
 import {
+  findReconnectCandidate,
+  hasUniqueReconnectCandidate,
+  subscribeKnownDeviceChanges,
+} from "./transport/known-devices.ts";
+import {
   detectHostPlatform,
   getDefaultTransportMode,
   normalizeDeviceFamily,
@@ -318,6 +323,7 @@ export function App() {
   settingsRef.current = settings;
 
   const [connected, setConnected] = useState(false);
+  const [canReconnect, setCanReconnect] = useState(false);
   const [busy, setBusyState] = useState(false);
   const busyRef = useRef(false);
   const setBusy = useCallback((value: boolean) => {
@@ -1859,27 +1865,65 @@ export function App() {
     }
   };
 
+  useEffect(() => {
+    const effectiveMode: TransportMode = activeDeviceFamily === "openosc" ? "webserial" : activeTransportMode;
+    const available = effectiveMode === "webserial" ? webSerialAvailable : webUsbAvailable;
+    if (connected || !(settings.hasConnectedOnce ?? false) || !available) {
+      setCanReconnect(false);
+      return;
+    }
+
+    let cancelled = false;
+    const refresh = () => {
+      void hasUniqueReconnectCandidate(effectiveMode, activeDeviceFamily).then((ready) => {
+        if (!cancelled) setCanReconnect(ready);
+      });
+    };
+
+    refresh();
+    const unsubscribe = subscribeKnownDeviceChanges(effectiveMode, refresh);
+    window.addEventListener("focus", refresh);
+    return () => {
+      cancelled = true;
+      unsubscribe();
+      window.removeEventListener("focus", refresh);
+    };
+  }, [connected, activeDeviceFamily, activeTransportMode, settings.hasConnectedOnce, webUsbAvailable, webSerialAvailable]);
+
   const handleReconnect = async (
     overrideMode?: TransportMode,
     overrideFamily?: DeviceFamily,
+    options?: { fallbackToConnect?: boolean },
   ): Promise<void> => {
     const family = overrideFamily ?? activeDeviceFamily;
     const mode = family === "openosc" ? "webserial" : (overrideMode ?? activeTransportMode);
     const isInitialConnect = !(settingsRef.current.hasConnectedOnce ?? false);
     setBusy(true);
     try {
-      if (mode === "webserial") {
-        const known = (await WebSerialTransport.getKnownPorts()).flatMap((port) => {
-          const detected = serialDeviceFamily(port.getInfo(), family);
-          return detected ? [{ port, detected }] : [];
-        });
-        if (known.length !== 1) throw new Error(known.length ? "Multiple remembered serial ports. Use Connect to choose the instrument." : "No matching remembered serial port. Use Connect to choose the instrument.");
-        const { port, detected } = known[0]!;
-        await attachSerialPort(port, detected);
+      const result = await findReconnectCandidate(mode, family);
+      if (!result.candidate) {
+        if (options?.fallbackToConnect) {
+          await handleConnect(overrideMode, overrideFamily);
+          return;
+        }
+        if (result.kind === "serial") {
+          throw new Error(
+            result.count
+              ? "Multiple remembered serial ports. Use Connect to choose the instrument."
+              : "No matching remembered serial port. Use Connect to choose the instrument.",
+          );
+        }
+        throw new Error(
+          result.count
+            ? "Multiple remembered USB devices. Use Connect to choose the instrument."
+            : "No remembered USB device. Use Connect to choose the instrument.",
+        );
+      }
+
+      if (result.kind === "serial") {
+        await attachSerialPort(result.candidate.port, result.candidate.detected);
       } else {
-        const known = await Ch340WebUsbTransport.getKnownDevices();
-        if (known.length !== 1) throw new Error(known.length ? "Multiple remembered USB devices. Use Connect to choose the instrument." : "No remembered USB device. Use Connect to choose the instrument.");
-        await attachUsbDevice(known[0]!);
+        await attachUsbDevice(result.candidate);
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -3955,6 +3999,7 @@ export function App() {
         deviceFamily={activeDeviceFamily}
         transportMode={activeTransportMode}
         transportRemembered={Boolean(settings.hasConnectedOnce)}
+        canReconnect={canReconnect}
         webUsbAvailable={webUsbAvailable}
         webSerialAvailable={webSerialAvailable}
         connected={connected}
@@ -3993,7 +4038,7 @@ export function App() {
         }
         onCycleTheme={handleCycleTheme}
         onConnect={handleRequestConnect}
-        onReconnect={() => void handleReconnect()}
+        onReconnect={() => void handleReconnect(undefined, undefined, { fallbackToConnect: true })}
         onDisconnect={() => void disconnect()}
         onOpenConnectionSettings={() => {
           setConnectionModalHint(null);
