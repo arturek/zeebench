@@ -119,6 +119,8 @@ export interface SampleReadout {
   index: number;
   screenByte: number;
   volts: number;
+  minVolts?: number;
+  maxVolts?: number;
 }
 
 /**
@@ -141,7 +143,15 @@ export function sampleChannelAtUnitX(
     const mn = ch.min[idx] ?? SCREEN_CENTER_ADC;
     const mx = ch.max[idx] ?? SCREEN_CENTER_ADC;
     const mid = (mn + mx) / 2;
-    return { index: idx, screenByte: sampleCodeToScreenByte(ch, mid), volts: sampleCodeToVolts(ch, mid, vPerDiv, vOffset) };
+    const vMin = sampleCodeToVolts(ch, mn, vPerDiv, vOffset);
+    const vMax = sampleCodeToVolts(ch, mx, vPerDiv, vOffset);
+    return {
+      index: idx,
+      screenByte: sampleCodeToScreenByte(ch, mid),
+      volts: sampleCodeToVolts(ch, mid, vPerDiv, vOffset),
+      minVolts: Math.min(vMin, vMax),
+      maxVolts: Math.max(vMin, vMax),
+    };
   }
   const slice =
     useVisibleSlice && capture.visibleRange

@@ -101,4 +101,14 @@ describe("workbench settings", () => {
       densityXResolution: 64,
     });
   });
+
+  it("defaults showHoverProbe to true, repairs malformed values, and persists toggle", () => {
+    fakeLocalStorage({});
+    expect(DEFAULT_SETTINGS.showHoverProbe).toBe(true);
+    expect(loadSettings().showHoverProbe).toBe(true);
+    fakeLocalStorage({ showHoverProbe: "false" });
+    expect(loadSettings().showHoverProbe).toBe(true);
+    saveSettings({ ...DEFAULT_SETTINGS, showHoverProbe: false });
+    expect(loadSettings().showHoverProbe).toBe(false);
+  });
 });

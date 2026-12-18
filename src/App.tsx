@@ -4292,6 +4292,7 @@ export function App() {
             showCh1={showCh1}
             showCh2={showCh2}
             showScales={settings.showScales}
+            showHoverProbe={settings.showHoverProbe ?? true}
             showBigReadouts={settings.showBigReadouts ?? true}
             pinnedMetrics={settings.pinnedMetrics ?? DEFAULT_PINNED_METRICS}
             showDeviceX={showDeviceX}
@@ -4360,6 +4361,9 @@ export function App() {
               setSettings((s) => ({ ...s, canvasFontScale }))
             }
             onToggleScales={(showScales) => setSettings((s) => ({ ...s, showScales }))}
+            onToggleHoverProbe={(showHoverProbe) =>
+              setSettings((s) => ({ ...s, showHoverProbe }))
+            }
             onToggleBigReadouts={(showBigReadouts) =>
               setSettings((s) => ({ ...s, showBigReadouts }))
             }

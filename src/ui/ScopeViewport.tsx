@@ -80,6 +80,7 @@ import {
   unitYToGridPx,
   type CursorState,
   type EnvelopeStyle,
+  type HoverProbePoint,
   type HoveredCursor,
   type PlotRect,
   type RemoteCanvasOverlay,
@@ -139,6 +140,7 @@ export interface ScopeViewportProps {
   showCh1: boolean;
   showCh2: boolean;
   showScales: boolean;
+  showHoverProbe: boolean;
   showBigReadouts: boolean;
   pinnedMetrics: readonly MetricKey[];
   showDeviceX: boolean;
@@ -204,6 +206,7 @@ export interface ScopeViewportProps {
   onClearPersistence: () => void;
   onCanvasFontScaleChange: (scale: number) => void;
   onToggleScales: (val: boolean) => void;
+  onToggleHoverProbe: (val: boolean) => void;
   onToggleBigReadouts: (val: boolean) => void;
   onTogglePinnedMetric: (key: MetricKey) => void;
   onToggleVisibleSlice: (val: boolean) => void;
@@ -268,6 +271,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
     showCh1,
     showCh2,
     showScales,
+    showHoverProbe,
     showDeviceX,
     showDeviceY,
     useVisibleSlice,
@@ -320,7 +324,45 @@ export function ScopeViewport(props: ScopeViewportProps) {
   const [showVertScaleSlider, setShowVertScaleSlider] = useState(false);
   const [hoverCursorCss, setHoverCursorCss] = useState<string>("crosshair");
   const [hoveredCursor, setHoveredCursor] = useState<HoveredCursor | null>(null);
+  const [hoverProbe, setHoverProbe] = useState<HoverProbePoint | null>(null);
   const [hoveredRemoteHandle, setHoveredRemoteHandle] = useState<RemoteHandleKind | null>(null);
+  const showHoverProbeRef = useRef(showHoverProbe);
+  showHoverProbeRef.current = showHoverProbe;
+  const hoverProbeRafRef = useRef<number | null>(null);
+  const pendingHoverProbeRef = useRef<HoverProbePoint | null>(null);
+
+  const scheduleHoverProbe = (next: HoverProbePoint | null): void => {
+    pendingHoverProbeRef.current = next;
+    if (hoverProbeRafRef.current !== null) return;
+    hoverProbeRafRef.current = requestAnimationFrame(() => {
+      hoverProbeRafRef.current = null;
+      const target = pendingHoverProbeRef.current;
+      setHoverProbe((prev) => {
+        if (!target && !prev) return prev;
+        if (target && prev && Math.abs(target.sx - prev.sx) < 1e-4 && Math.abs(target.sy - prev.sy) < 1e-4) {
+          return prev;
+        }
+        return target;
+      });
+    });
+  };
+
+  const clearHoverProbeNow = (): void => {
+    pendingHoverProbeRef.current = null;
+    if (hoverProbeRafRef.current !== null) {
+      cancelAnimationFrame(hoverProbeRafRef.current);
+      hoverProbeRafRef.current = null;
+    }
+    setHoverProbe((prev) => (prev !== null ? null : prev));
+  };
+
+  useEffect(() => {
+    return () => {
+      if (hoverProbeRafRef.current !== null) {
+        cancelAnimationFrame(hoverProbeRafRef.current);
+      }
+    };
+  }, []);
   const [historyFitsInline, setHistoryFitsInline] = useState(false);
   const [historyExpanded, setHistoryExpanded] = useState(false);
   const prevReviewingHistoryRef = useRef(false);
@@ -438,6 +480,12 @@ export function ScopeViewport(props: ScopeViewportProps) {
   } | null>(null);
 
   const isLcd = capture?.kind === "lcd-screenshot" && capture.lcd !== null;
+
+  useEffect(() => {
+    if (!showHoverProbe || isLcd || !capture) {
+      clearHoverProbeNow();
+    }
+  }, [showHoverProbe, isLcd, capture]);
   const showEmptyWelcome =
     !isLcd &&
     !isXy &&
@@ -732,6 +780,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
         useVisibleSlice,
         cursors,
         hoveredCursor,
+        hoverProbe: showHoverProbe ? hoverProbe : null,
         theme: props.theme,
         ch1Color: props.ch1Color,
         ch2Color: props.ch2Color,
@@ -751,6 +800,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
         useVisibleSlice,
         cursors,
         hoveredCursor,
+        hoverProbe: showHoverProbe ? hoverProbe : null,
         theme: props.theme,
         ch1Color: props.ch1Color,
         ch2Color: props.ch2Color,
@@ -776,6 +826,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
         timeZeroMode,
         cursors,
         hoveredCursor,
+        hoverProbe: showHoverProbe ? hoverProbe : null,
         remoteOverlay,
         theme: props.theme,
         ch1Color: props.ch1Color,
@@ -819,12 +870,15 @@ export function ScopeViewport(props: ScopeViewportProps) {
     showCh1,
     showCh2,
     showScales,
+    showHoverProbe,
     showDeviceX,
     showDeviceY,
     useVisibleSlice,
     timeZeroMode,
     cursors,
     hoveredCursor,
+    hoverProbe,
+    showHoverProbe,
     hoveredRemoteHandle,
     remoteDraft,
     remoteState,
@@ -1008,6 +1062,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
     if (e.button === 1 || e.button === 2) {
       e.preventDefault();
       e.currentTarget.setPointerCapture(e.pointerId);
+      clearHoverProbeNow();
       dragRef.current = { kind: "pan", startX: pt.x, startY: pt.y, startView: curView };
       setHoverCursorCss("grabbing");
       return;
@@ -1018,6 +1073,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
     // 0. Check direct hit on draggable ground ('1'/'2') or remote trigger ('T') handles
     const remoteHit = hitTestRemoteHandle(pt.x, pt.y);
     if (remoteHit) {
+      clearHoverProbeNow();
       const ro = remoteOverlayRef.current;
       const isLocal = Boolean(ro.localMode);
       const nowHit = performance.now();
@@ -1099,6 +1155,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
     const hit = hitTestCursor(pt.x, pt.y);
     if (hit.xWhich || hit.yWhich) {
       e.currentTarget.setPointerCapture(e.pointerId);
+      clearHoverProbeNow();
       dragRef.current = { kind: "cursor", xWhich: hit.xWhich, yWhich: hit.yWhich };
       setHoveredCursor({ xWhich: hit.xWhich, yWhich: hit.yWhich });
       const next = { ...curCursors };
@@ -1120,6 +1177,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
     // 2. If zoomed in, left-dragging anywhere else pans smoothly
     if (!isUnitView(curView)) {
       e.currentTarget.setPointerCapture(e.pointerId);
+      clearHoverProbeNow();
       dragRef.current = { kind: "pan", startX: pt.x, startY: pt.y, startView: curView };
       setHoverCursorCss("grabbing");
       return;
@@ -1185,6 +1243,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
       if (rHit) {
         setHoveredRemoteHandle(rHit);
         setHoveredCursor(null);
+        scheduleHoverProbe(null);
         setHoverCursorCss("ns-resize");
         return;
       }
@@ -1195,6 +1254,21 @@ export function ScopeViewport(props: ScopeViewportProps) {
         if (prev?.xWhich === hit.xWhich && prev?.yWhich === hit.yWhich) return prev;
         return hit.xWhich || hit.yWhich ? { xWhich: hit.xWhich, yWhich: hit.yWhich } : null;
       });
+      const inPlot = pt.x >= rect.left && pt.x <= rect.right && pt.y >= rect.top && pt.y <= rect.bottom;
+      if (
+        !showHoverProbeRef.current ||
+        !captureRef.current ||
+        !inPlot ||
+        hit.xWhich ||
+        hit.yWhich
+      ) {
+        scheduleHoverProbe(null);
+      } else {
+        scheduleHoverProbe({
+          sx: Math.max(0, Math.min(1, (pt.x - rect.left) / Math.max(1, rect.width))),
+          sy: Math.max(0, Math.min(1, (pt.y - rect.top) / Math.max(1, rect.height))),
+        });
+      }
       return;
     }
 
@@ -1266,6 +1340,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
   };
 
   const handlePointerLeave = (): void => {
+    clearHoverProbeNow();
     if (!dragRef.current) {
       setHoveredCursor(null);
       setHoveredRemoteHandle(null);
@@ -1870,6 +1945,23 @@ export function ScopeViewport(props: ScopeViewportProps) {
                         onChange={(e) => props.onCursorsChange({ ...cursors, yEnabled: e.target.checked })}
                       />
                       <span className="pink-dot">{isFft ? "Level Y" : "Cursor Y"}</span>
+                    </label>
+                    <label
+                      className="check-label"
+                      title={
+                        isFft
+                          ? "Show live frequency & amplitude readout under the pointer"
+                          : isXy
+                            ? "Show live X/Y voltage readout under the pointer"
+                            : "Show live time & voltage readout under the pointer"
+                      }
+                    >
+                      <input
+                        type="checkbox"
+                        checked={showHoverProbe}
+                        onChange={(e) => props.onToggleHoverProbe(e.target.checked)}
+                      />
+                      Hover Probe
                     </label>
                   </>
                 )}

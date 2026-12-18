@@ -10,6 +10,7 @@ import {
   normalizeTimeZeroMode,
   resolveCaptureScale,
   resolveTimeZeroUnitX,
+  sampleChannelAtUnitX,
   type CaptureItem,
 } from "./capture.ts";
 import type { ZwDumpCapture } from "../parsers/zwdump.ts";
@@ -168,5 +169,32 @@ describe("capture trigger time helpers", () => {
     expect(lines[1]).toMatch(/^0,-6\.000000e-3,/);
     expect(lines[2]).toMatch(/^1,0\.000000e\+0,/);
     expect(lines[3]).toMatch(/^2,6\.000000e-3,/);
+  });
+
+  it("returns minVolts and maxVolts for envelope channels in sampleChannelAtUnitX", () => {
+    const env = makeZwEnv(false, 0);
+    // Screen-coordinate ADC bytes: lower byte = higher voltage (0 = top, 127 = center, 255 = bottom)
+    env.ch1Min[150] = 77; // +2V at 1V/div, 25 px/div
+    env.ch1Max[150] = 177; // -2V at 1V/div, 25 px/div
+    const cap = captureFromZwEnv(env, new Uint8Array());
+    const scale = { ...DEFAULT_MANUAL_SCALE, vPerDivCh1: 1, vOffCh1: 0 };
+    const pt = sampleChannelAtUnitX(cap, cap.ch1, 150 / 299, true, scale.vPerDivCh1, scale.vOffCh1);
+    expect(pt).not.toBeNull();
+    expect(pt!.volts).toBeCloseTo(0, 6);
+    expect(pt!.minVolts).toBeCloseTo(-2, 6);
+    expect(pt!.maxVolts).toBeCloseTo(2, 6);
+
+    // Calibrated envelope channel: higher code = higher voltage
+    cap.ch1 = {
+      kind: "envelope",
+      min: Uint8Array.of(100, 110),
+      max: Uint8Array.of(140, 150),
+      calibration: { zeroCode: 120, voltsPerCode: 0.1 },
+    };
+    const calPt = sampleChannelAtUnitX(cap, cap.ch1, 0, false, 1, 0);
+    expect(calPt).not.toBeNull();
+    expect(calPt!.volts).toBeCloseTo(0, 6);
+    expect(calPt!.minVolts).toBeCloseTo(-2, 6);
+    expect(calPt!.maxVolts).toBeCloseTo(2, 6);
   });
 });

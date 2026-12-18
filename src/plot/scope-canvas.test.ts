@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_MANUAL_SCALE, captureFromAscii, resolveCaptureScale } from "../model/capture.ts";
+import { computeCaptureFft, DEFAULT_FFT_CONFIG } from "../dsp/fft.ts";
+import { extractXyData } from "../dsp/xy.ts";
 import { formatVolts } from "../parsers/units.ts";
 import { axisToScreen, UNIT_VIEW } from "./decimate.ts";
 import {
@@ -11,7 +13,9 @@ import {
   gridPxToUnitY,
   isChannelDensityEligible,
   normalizeCanvasFontScale,
+  renderFftCanvas,
   renderScopeCanvas,
+  renderXyCanvas,
   shiftViewY,
   unitYToGridPx,
 } from "./scope-canvas.ts";
@@ -170,5 +174,192 @@ describe("trigger time indicator and timeZeroMode", () => {
 
     const offRightLabels = drawLabels({ x: { lo: 0.1, hi: 0.4 }, y: { lo: 0, hi: 1 } }, "trigger");
     expect(offRightLabels).toContain("T ▶");
+  });
+});
+
+describe("hover probe readout", () => {
+  const makeLabelCtx = () => {
+    const labels: string[] = [];
+    const ctx = new Proxy({
+      fillText: (text: string) => labels.push(text),
+      measureText: (text: string) => ({ width: text.length * 6 }),
+    }, {
+      get(target, key) { return Reflect.get(target, key) ?? (() => {}); },
+    }) as unknown as CanvasRenderingContext2D;
+    return { ctx, labels };
+  };
+
+  it("renders Y-T hover probe for raw and envelope traces only when hoverProbe is set", () => {
+    const capture = captureFromAscii({
+      ch1: new Uint8Array(101).fill(102), // +1V at 1V/div
+      ch2: new Uint8Array(101).fill(152), // -1V at 1V/div
+    }, Uint8Array.of());
+    capture.timing = { startS: 0, stepS: 0.0001 };
+    const scale = { ...resolveCaptureScale(capture, DEFAULT_MANUAL_SCALE), vPerDivCh1: 1, vPerDivCh2: 1, vOffCh1: 0, vOffCh2: 0 };
+
+    const withoutProbe = makeLabelCtx();
+    renderScopeCanvas(withoutProbe.ctx, 800, 600, {
+      capture,
+      scale,
+      view: UNIT_VIEW,
+      viewMode: "line",
+      showCh1: true,
+      showCh2: true,
+      showScales: true,
+      showDeviceX: false,
+      showDeviceY: false,
+      useVisibleSlice: false,
+      cursors: { xEnabled: false, yEnabled: false, x1: 0, x2: 1, y1: 0.25, y2: 0.75 },
+      hoverProbe: null,
+    });
+    expect(withoutProbe.labels.some((l) => l.startsWith("t "))).toBe(false);
+
+    const withProbe = makeLabelCtx();
+    renderScopeCanvas(withProbe.ctx, 800, 600, {
+      capture,
+      scale,
+      view: UNIT_VIEW,
+      viewMode: "line",
+      showCh1: true,
+      showCh2: true,
+      showScales: true,
+      showDeviceX: false,
+      showDeviceY: false,
+      useVisibleSlice: false,
+      cursors: { xEnabled: false, yEnabled: false, x1: 0, x2: 1, y1: 0.25, y2: 0.75 },
+      hoverProbe: { sx: 0.5, sy: 0.5 },
+    });
+    expect(withProbe.labels).toContain("t 5.00ms");
+    expect(withProbe.labels).toContain("CH1");
+    expect(withProbe.labels).toContain("CH2");
+    expect(withProbe.labels).toContain(formatVolts(1));
+    expect(withProbe.labels).toContain(formatVolts(-1));
+
+    // Envelope channel shows min … max range
+    capture.ch1 = { kind: "envelope", min: new Uint8Array(101).fill(77), max: new Uint8Array(101).fill(177) };
+    const envProbe = makeLabelCtx();
+    renderScopeCanvas(envProbe.ctx, 800, 600, {
+      capture,
+      scale,
+      view: UNIT_VIEW,
+      viewMode: "line",
+      showCh1: true,
+      showCh2: false,
+      showScales: true,
+      showDeviceX: false,
+      showDeviceY: false,
+      useVisibleSlice: false,
+      cursors: { xEnabled: false, yEnabled: false, x1: 0, x2: 1, y1: 0.25, y2: 0.75 },
+      hoverProbe: { sx: 0.5, sy: 0.5 },
+    });
+    expect(envProbe.labels).toContain(`${formatVolts(-2)} … ${formatVolts(2)}`);
+  });
+
+  it("renders XY and FFT hover probe readouts when hoverProbe is provided", () => {
+    const capture = captureFromAscii({
+      ch1: Uint8Array.from({ length: 64 }, (_, i) => 127 + Math.round(40 * Math.sin(i * 0.2))),
+      ch2: Uint8Array.from({ length: 64 }, (_, i) => 127 + Math.round(40 * Math.cos(i * 0.2))),
+    }, Uint8Array.of());
+    capture.timing = { startS: 0, stepS: 1e-6 };
+    const scale = { ...resolveCaptureScale(capture, DEFAULT_MANUAL_SCALE), vPerDivCh1: 1, vPerDivCh2: 1, vOffCh1: 0, vOffCh2: 0 };
+
+    const xyProbe = makeLabelCtx();
+    renderXyCanvas(xyProbe.ctx, 800, 600, {
+      capture,
+      scale,
+      xyData: extractXyData(capture, scale, false),
+      view: UNIT_VIEW,
+      viewMode: "line",
+      showScales: true,
+      useVisibleSlice: false,
+      cursors: { xEnabled: false, yEnabled: false, x1: 0.25, x2: 0.75, y1: 0.25, y2: 0.75 },
+      hoverProbe: { sx: 0.5, sy: 0.5 },
+    });
+    expect(xyProbe.labels).toContain("CH1 (X)");
+    expect(xyProbe.labels).toContain("CH2 (Y)");
+
+    const fftResult = computeCaptureFft(capture, scale, DEFAULT_FFT_CONFIG, false);
+    const fftProbe = makeLabelCtx();
+    renderFftCanvas(fftProbe.ctx, 800, 600, {
+      capture,
+      scale,
+      fftConfig: DEFAULT_FFT_CONFIG,
+      fftResult,
+      view: UNIT_VIEW,
+      showCh1: true,
+      showCh2: true,
+      showScales: true,
+      useVisibleSlice: false,
+      cursors: { xEnabled: false, yEnabled: false, x1: 0.25, x2: 0.75, y1: 0.25, y2: 0.75 },
+      hoverProbe: { sx: 0.5, sy: 0.5 },
+    });
+    expect(fftProbe.labels.some((l) => l.startsWith("f "))).toBe(true);
+    expect(fftProbe.labels).toContain("CH1");
+    expect(fftProbe.labels).toContain("CH2");
+  });
+
+  it("shows active Density Centre value and snaps dot to Centre line, or min…max when Centre is off", () => {
+    const offscreen = {
+      createImageData: (w: number, h: number) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
+      putImageData: vi.fn(),
+    };
+    vi.stubGlobal("document", { createElement: () => ({ getContext: () => offscreen }) });
+    try {
+      // 9600 samples => 100 samples/bin when densityXResolution = 8 (96 bins)
+      // Put 90% of samples at 77 (+2V) and 10% at 177 (-2V) so median/mode = +2V while average = +1.6V
+      const samples = Uint8Array.from({ length: 9600 }, (_, i) => (i % 10 === 0 ? 177 : 77));
+      const capture = captureFromAscii({ ch1: samples, ch2: null }, Uint8Array.of());
+      capture.timing = { startS: 0, stepS: 1e-6 };
+      const scale = { ...resolveCaptureScale(capture, DEFAULT_MANUAL_SCALE), vPerDivCh1: 1, vOffCh1: 0 };
+
+      const runDensity = (densityCenter: "median" | "average" | "mode" | "off") => {
+        const labels: string[] = [];
+        const arcYs: number[] = [];
+        const ctx = new Proxy({
+          fillText: (text: string) => labels.push(text),
+          measureText: (text: string) => ({ width: text.length * 6 }),
+          getTransform: () => ({ a: 1 }),
+          arc: (_x: number, y: number) => arcYs.push(y),
+        }, {
+          get(target, key) { return Reflect.get(target, key) ?? (() => {}); },
+        }) as unknown as CanvasRenderingContext2D;
+        const rect = renderScopeCanvas(ctx, 800, 600, {
+          capture,
+          scale,
+          view: UNIT_VIEW,
+          viewMode: "line",
+          ytDensity: true,
+          densityCenter,
+          densityXResolution: 8,
+          showCh1: true,
+          showCh2: false,
+          showScales: true,
+          showDeviceX: false,
+          showDeviceY: false,
+          useVisibleSlice: false,
+          cursors: { xEnabled: false, yEnabled: false, x1: 0, x2: 1, y1: 0.25, y2: 0.75 },
+          hoverProbe: { sx: 0.5, sy: 0.5 },
+        });
+        return { labels, arcYs, rect };
+      };
+
+      const med = runDensity("median");
+      expect(med.labels).toContain("CH1 (med)");
+      expect(med.labels).toContain(formatVolts(2));
+
+      const avg = runDensity("average");
+      expect(avg.labels).toContain("CH1 (avg)");
+      expect(avg.labels).toContain(formatVolts(1.6));
+
+      const mode = runDensity("mode");
+      expect(mode.labels).toContain("CH1 (mode)");
+      expect(mode.labels).toContain(formatVolts(2));
+
+      const off = runDensity("off");
+      expect(off.labels).toContain("CH1");
+      expect(off.labels).toContain(`${formatVolts(-2)} … ${formatVolts(2)}`);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

@@ -13,6 +13,7 @@ import {
   formatFftAxisTick,
   formatFftDelta,
   formatFftValue,
+  sampleFftAtScreenX,
   sampleFftAtUnitX,
   type FftChannelSpectrum,
   type FftConfig,
@@ -42,6 +43,7 @@ import {
   getSampleCount,
   resolveTimeZeroUnitX,
   sampleChannelAtUnitX,
+  sampleCodeToVolts,
   toScreenChannel,
   type CaptureItem,
   type ResolvedScale,
@@ -88,7 +90,13 @@ import {
   type PersistencePlane,
   type PersistenceRenderData,
 } from "./persistence.ts";
-import { densityBinCount, isSampleDensityEligible, type DensityCenter, type DensityXResolution } from "./sample-density.ts";
+import {
+  densityBinCount,
+  isSampleDensityEligible,
+  sampleDensityColumnAtScreenX,
+  type DensityCenter,
+  type DensityXResolution,
+} from "./sample-density.ts";
 import { drawSampleDensity, type DensityRenderOptions } from "./density-canvas.ts";
 import { drawDensityImage, type DensityRenderer, type DensityTrace } from "./density-renderer.ts";
 
@@ -138,6 +146,12 @@ export interface PlotRect {
 export interface HoveredCursor {
   xWhich?: "x1" | "x2";
   yWhich?: "y1" | "y2";
+}
+
+export interface HoverProbePoint {
+  /** Normalized screen coordinate inside plotRect [0..1] */
+  sx: number;
+  sy: number;
 }
 
 export type RemoteHandleKind = "ch1" | "ch2" | "trig";
@@ -190,6 +204,7 @@ export interface ScopeRenderOptions {
   timeZeroMode?: TimeZeroMode;
   cursors: CursorState;
   hoveredCursor?: HoveredCursor | null;
+  hoverProbe?: HoverProbePoint | null;
   remoteOverlay?: RemoteCanvasOverlay | null;
   theme?: "dark" | "light";
   ch1Color?: string | null;
@@ -280,6 +295,10 @@ interface ScopePalette {
   emptyTitle: string;
   emptySub: string;
   markerStroke: string;
+  probeGuide: string;
+  probeBg: string;
+  probeBorder: string;
+  probeText: string;
 }
 
 const DARK_PALETTE: ScopePalette = {
@@ -311,6 +330,10 @@ const DARK_PALETTE: ScopePalette = {
   emptyTitle: "#e6edf3",
   emptySub: "#94a3b8",
   markerStroke: "#0b0f14",
+  probeGuide: "rgba(148, 163, 184, 0.45)",
+  probeBg: "rgba(15, 23, 42, 0.92)",
+  probeBorder: "rgba(148, 163, 184, 0.45)",
+  probeText: "#e2e8f0",
 };
 
 const LIGHT_PALETTE: ScopePalette = {
@@ -342,6 +365,10 @@ const LIGHT_PALETTE: ScopePalette = {
   emptyTitle: "#0f172a",
   emptySub: "#475569",
   markerStroke: "#ffffff",
+  probeGuide: "rgba(71, 85, 105, 0.40)",
+  probeBg: "rgba(255, 255, 255, 0.95)",
+  probeBorder: "rgba(100, 116, 139, 0.45)",
+  probeText: "#0f172a",
 };
 
 export function getScopePalette(
@@ -364,6 +391,97 @@ export function getScopePalette(
     math: rgbM && mathColor ? mathColor : base.math,
     mathRgb: rgbM ?? base.mathRgb,
   };
+}
+
+export interface HoverProbeRow {
+  label: string;
+  value: string;
+  color: string;
+}
+
+function drawHoverProbeTooltip(
+  ctx: CanvasRenderingContext2D,
+  rect: PlotRect,
+  anchorX: number,
+  anchorY: number,
+  header: string | null,
+  rows: readonly HoverProbeRow[],
+  pal: ScopePalette,
+  fs: number,
+): void {
+  if (rows.length === 0) return;
+  const padX = Math.round(8 * fs);
+  const padY = Math.round(6 * fs);
+  const lineH = Math.round(16 * fs);
+  const gap = Math.round(8 * fs);
+  const swatchSize = Math.round(6 * fs);
+
+  ctx.save();
+  ctx.font = monoFont(11, fs, 600);
+  let maxW = header ? ctx.measureText(header).width : 0;
+  const rowWidths: { labelW: number; valueW: number }[] = [];
+  for (const row of rows) {
+    ctx.font = monoFont(11, fs, 600);
+    const labelW = ctx.measureText(row.label).width;
+    ctx.font = monoFont(11, fs);
+    const valueW = ctx.measureText(row.value).width;
+    const totalW = swatchSize + 5 + labelW + gap + valueW;
+    if (totalW > maxW) maxW = totalW;
+    rowWidths.push({ labelW, valueW });
+  }
+
+  const totalLines = (header ? 1 : 0) + rows.length;
+  const bw = Math.ceil(maxW + padX * 2);
+  const bh = Math.ceil(totalLines * lineH + padY * 2);
+
+  let bx = anchorX + 12;
+  if (bx + bw > rect.right - 6) {
+    bx = anchorX - 12 - bw;
+  }
+  bx = Math.max(rect.left + 6, Math.min(Math.max(rect.left + 6, rect.right - bw - 6), bx));
+
+  const desiredBy = anchorY - bh / 2 - Math.round(8 * fs);
+  const by = Math.max(rect.top + 6, Math.min(Math.max(rect.top + 6, rect.bottom - bh - 6), desiredBy));
+
+  ctx.fillStyle = pal.probeBg;
+  ctx.strokeStyle = pal.probeBorder;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(bx, by, bw, bh, 4);
+  ctx.fill();
+  ctx.stroke();
+
+  let curY = by + padY;
+  ctx.textBaseline = "middle";
+  if (header) {
+    ctx.font = monoFont(11, fs, 600);
+    ctx.fillStyle = pal.probeText;
+    ctx.textAlign = "left";
+    ctx.fillText(header, bx + padX, curY + lineH / 2);
+    curY += lineH;
+  }
+
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]!;
+    const rw = rowWidths[i]!;
+    const midY = curY + lineH / 2;
+    ctx.fillStyle = row.color;
+    ctx.beginPath();
+    ctx.arc(bx + padX + swatchSize / 2, midY, swatchSize / 2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.font = monoFont(11, fs, 600);
+    ctx.fillStyle = row.color;
+    ctx.textAlign = "left";
+    ctx.fillText(row.label, bx + padX + swatchSize + 5, midY);
+
+    ctx.font = monoFont(11, fs);
+    ctx.fillStyle = pal.probeText;
+    ctx.textAlign = "right";
+    ctx.fillText(row.value, bx + bw - padX, midY, rw.valueW + 4);
+    curY += lineH;
+  }
+  ctx.restore();
 }
 
 export function resolveMathTraceColor(
@@ -1461,6 +1579,149 @@ export function renderScopeCanvas(
     }
   }
 
+  // Hover probe guide & trace intersection dots (Y-T)
+  let ytHoverTooltip: { anchorX: number; anchorY: number; header: string; rows: HoverProbeRow[] } | null = null;
+  if (capture && opts.hoverProbe) {
+    const probeSx = Math.max(0, Math.min(1, opts.hoverProbe.sx));
+    const probeSy = Math.max(0, Math.min(1, opts.hoverProbe.sy));
+    const unitX = axisToData(view.x, probeSx);
+    if (unitX >= 0 && unitX <= 1) {
+      const px = rect.left + probeSx * rect.width;
+      const py = rect.top + probeSy * rect.height;
+      const snappedX = Math.round(px) + 0.5;
+      ctx.strokeStyle = pal.probeGuide;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(snappedX, rect.top);
+      ctx.lineTo(snappedX, rect.bottom);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const rows: HoverProbeRow[] = [];
+      const screenCodeToVolts = (
+        ch: WaveformChannel,
+        screenCode: number,
+        vDiv: number,
+        vOff: number,
+      ): number => sampleCodeToVolts(ch, ch.calibration ? 255 - screenCode : screenCode, vDiv, vOff);
+
+      const drawProbeDot = (
+        label: string,
+        ch: WaveformChannel | null,
+        visible: boolean,
+        vDiv: number,
+        vOff: number,
+        chView: PlotView,
+        color: string,
+      ): void => {
+        if (!visible || !ch) return;
+        const slice = density && !ytPersist ? getSlice(ch, capture, opts.useVisibleSlice) : null;
+        if (
+          density &&
+          slice?.kind === "raw" &&
+          isSampleDensityEligible(slice.samples.length, chView.x, density.bins)
+        ) {
+          const col = sampleDensityColumnAtScreenX(
+            slice.samples,
+            chView.x,
+            density.bins,
+            probeSx,
+            density.center,
+          );
+          if (!col) return;
+          let dotScreenCode: number;
+          if (density.center !== "off" && col.centerCode !== null) {
+            const centerTag =
+              density.center === "median"
+                ? "med"
+                : density.center === "average"
+                  ? "avg"
+                  : "mode";
+            rows.push({
+              label: `${label} (${centerTag})`,
+              value: formatVolts(screenCodeToVolts(ch, col.centerCode, vDiv, vOff)),
+              color,
+            });
+            dotScreenCode = col.centerCode;
+          } else {
+            const v1 = screenCodeToVolts(ch, col.minCode, vDiv, vOff);
+            const v2 = screenCodeToVolts(ch, col.maxCode, vDiv, vOff);
+            const loV = Math.min(v1, v2);
+            const hiV = Math.max(v1, v2);
+            rows.push({
+              label,
+              value:
+                Math.abs(hiV - loV) > 1e-6
+                  ? `${formatVolts(loV)} … ${formatVolts(hiV)}`
+                  : formatVolts(loV),
+              color,
+            });
+            dotScreenCode = (col.minCode + col.maxCode) / 2;
+          }
+          const sy = axisToScreen(chView.y, screenByteToUnitY(dotScreenCode));
+          if (sy < 0 || sy > 1) return;
+          const dotY = rect.top + sy * rect.height;
+          ctx.fillStyle = color;
+          ctx.strokeStyle = pal.markerStroke;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(px, dotY, 4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          return;
+        }
+
+        const pt = sampleChannelAtUnitX(capture, ch, unitX, opts.useVisibleSlice, vDiv, vOff);
+        if (!pt) return;
+        const value =
+          pt.minVolts !== undefined && pt.maxVolts !== undefined && Math.abs(pt.maxVolts - pt.minVolts) > 1e-6
+            ? `${formatVolts(pt.minVolts)} … ${formatVolts(pt.maxVolts)}`
+            : formatVolts(pt.volts);
+        rows.push({ label, value, color });
+        const sy = axisToScreen(chView.y, screenByteToUnitY(pt.screenByte));
+        if (sy < 0 || sy > 1) return;
+        const dotY = rect.top + sy * rect.height;
+        ctx.fillStyle = color;
+        ctx.strokeStyle = pal.markerStroke;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(px, dotY, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      };
+
+      drawProbeDot("CH1", capture.ch1, showCh1, scale.vPerDivCh1, scale.vOffCh1, ch1View, pal.ch1);
+      drawProbeDot("CH2", capture.ch2, showCh2, scale.vPerDivCh2, scale.vOffCh2, ch2View, pal.ch2);
+
+      for (const mt of mathTraces) {
+        const mpt = sampleMathAtUnitX(mt, unitX);
+        if (!mpt) continue;
+        const mc = resolveMathTraceColor(mt.color, mt.slotIndex, theme);
+        rows.push({ label: mt.name, value: formatMathValue(mpt.value, mt.unit), color: mc.hex });
+        const sy = axisToScreen(view.y, mpt.unitY);
+        if (sy < 0 || sy > 1) continue;
+        const dotY = rect.top + sy * rect.height;
+        ctx.fillStyle = mc.hex;
+        ctx.strokeStyle = pal.markerStroke;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(px, dotY, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      if (rows.length > 0) {
+        ytHoverTooltip = {
+          anchorX: px,
+          anchorY: py,
+          header: `t ${formatTime(captureTimeAtUnitX(capture, scale, unitX, timeZeroUnitX))}`,
+          rows,
+        };
+      }
+    }
+  }
+
   ctx.restore();
 
   // Plot border
@@ -1936,6 +2197,19 @@ export function renderScopeCanvas(
     ctx.fillText(sub, cx, cy + Math.round(12 * fs), cardW - 20);
   }
 
+  if (ytHoverTooltip) {
+    drawHoverProbeTooltip(
+      ctx,
+      rect,
+      ytHoverTooltip.anchorX,
+      ytHoverTooltip.anchorY,
+      ytHoverTooltip.header,
+      ytHoverTooltip.rows,
+      pal,
+      fs,
+    );
+  }
+
   return rect;
 }
 
@@ -1951,6 +2225,7 @@ export interface XyRenderOptions {
   timeZeroMode?: TimeZeroMode;
   cursors: CursorState;
   hoveredCursor?: HoveredCursor | null;
+  hoverProbe?: HoverProbePoint | null;
   theme?: "dark" | "light";
   ch1Color?: string | null;
   ch2Color?: string | null;
@@ -2226,6 +2501,40 @@ export function renderXyCanvas(
     }
   }
 
+  // Hover probe crosshair (XY)
+  let xyHoverTooltip: { anchorX: number; anchorY: number; rows: HoverProbeRow[] } | null = null;
+  if (capture && opts.hoverProbe) {
+    const probeSx = Math.max(0, Math.min(1, opts.hoverProbe.sx));
+    const probeSy = Math.max(0, Math.min(1, opts.hoverProbe.sy));
+    const px = rect.left + probeSx * rect.width;
+    const py = rect.top + probeSy * rect.height;
+    const snappedX = Math.round(px) + 0.5;
+    const snappedY = Math.round(py) + 0.5;
+    ctx.strokeStyle = pal.probeGuide;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(snappedX, rect.top);
+    ctx.lineTo(snappedX, rect.bottom);
+    ctx.moveTo(rect.left, snappedY);
+    ctx.lineTo(rect.right, snappedY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const unitX = axisToData(view.x, probeSx);
+    const unitY = axisToData(view.y, probeSy);
+    const xColor = swapAxes ? pal.ch2 : pal.ch1;
+    const yColor = swapAxes ? pal.ch1 : pal.ch2;
+    xyHoverTooltip = {
+      anchorX: px,
+      anchorY: py,
+      rows: [
+        { label: `${xAxisName} (X)`, value: formatVolts(xyUnitXToVolts(unitX, xVDiv, xVOff)), color: xColor },
+        { label: `${yAxisName} (Y)`, value: formatVolts(unitYToVolts(unitY, yVDiv, yVOff)), color: yColor },
+      ],
+    };
+  }
+
   ctx.restore();
 
   // Plot border
@@ -2411,6 +2720,19 @@ export function renderXyCanvas(
     ctx.fillText(sub, cx, cy + 11, cardW - 18);
   }
 
+  if (xyHoverTooltip) {
+    drawHoverProbeTooltip(
+      ctx,
+      rect,
+      xyHoverTooltip.anchorX,
+      xyHoverTooltip.anchorY,
+      null,
+      xyHoverTooltip.rows,
+      pal,
+      fs,
+    );
+  }
+
   return rect;
 }
 
@@ -2427,6 +2749,7 @@ export interface FftRenderOptions {
   timeZeroMode?: TimeZeroMode;
   cursors: CursorState;
   hoveredCursor?: HoveredCursor | null;
+  hoverProbe?: HoverProbePoint | null;
   theme?: "dark" | "light";
   ch1Color?: string | null;
   ch2Color?: string | null;
@@ -2904,6 +3227,62 @@ export function renderFftCanvas(
     }
   }
 
+  // Hover probe guide & trace intersection dots (FFT)
+  let fftHoverTooltip: { anchorX: number; anchorY: number; header: string; rows: HoverProbeRow[] } | null = null;
+  if (fft && opts.hoverProbe) {
+    const probeSx = Math.max(0, Math.min(1, opts.hoverProbe.sx));
+    const probeSy = Math.max(0, Math.min(1, opts.hoverProbe.sy));
+    const unitX = axisToData(view.x, probeSx);
+    if (unitX >= 0 && unitX <= 1) {
+      const px = rect.left + probeSx * rect.width;
+      const py = rect.top + probeSy * rect.height;
+      const snappedX = Math.round(px) + 0.5;
+      ctx.strokeStyle = pal.probeGuide;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(snappedX, rect.top);
+      ctx.lineTo(snappedX, rect.bottom);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const rows: HoverProbeRow[] = [];
+      const plotCols = Math.max(2, Math.floor(rect.width));
+      const drawFftProbeDot = (
+        label: string,
+        spec: FftChannelSpectrum | null,
+        vis: boolean,
+        color: string,
+      ): void => {
+        if (!vis || !spec) return;
+        const pt = sampleFftAtScreenX(spec, fft, view.x, plotCols, probeSx);
+        if (!pt) return;
+        rows.push({ label, value: formatFftValue(pt.value, fftConfig.unit), color });
+        const sy = axisToScreen(view.y, fftValueToUnitY(pt.value, fft));
+        if (sy < 0 || sy > 1) return;
+        const dotY = rect.top + sy * rect.height;
+        ctx.fillStyle = color;
+        ctx.strokeStyle = pal.markerStroke;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(px, dotY, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      };
+      drawFftProbeDot("CH1", fft.ch1, showCh1, pal.ch1);
+      drawFftProbeDot("CH2", fft.ch2, showCh2, pal.ch2);
+
+      if (rows.length > 0) {
+        fftHoverTooltip = {
+          anchorX: px,
+          anchorY: py,
+          header: `f ${formatFreq(fftUnitXToFreq(unitX, fft))}`,
+          rows,
+        };
+      }
+    }
+  }
+
   ctx.restore();
 
   // Plot border
@@ -3102,6 +3481,19 @@ export function renderFftCanvas(
     ctx.fillStyle = pal.emptySub;
     ctx.font = "11.5px system-ui, -apple-system, Segoe UI, sans-serif";
     ctx.fillText(sub, cx, cy + 11, cardW - 18);
+  }
+
+  if (fftHoverTooltip) {
+    drawHoverProbeTooltip(
+      ctx,
+      rect,
+      fftHoverTooltip.anchorX,
+      fftHoverTooltip.anchorY,
+      fftHoverTooltip.header,
+      fftHoverTooltip.rows,
+      pal,
+      fs,
+    );
   }
 
   return rect;

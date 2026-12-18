@@ -106,6 +106,7 @@ export interface AppSettings {
   persistenceMode: PersistenceMode;
   canvasFontScale: number;
   showScales: boolean;
+  showHoverProbe: boolean;
   showBigReadouts: boolean;
   inspectorOpen?: boolean;
   remoteControlOpen: boolean;
@@ -149,6 +150,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   persistenceMode: "off",
   canvasFontScale: 1,
   showScales: true,
+  showHoverProbe: true,
   showBigReadouts: true,
   inspectorOpen: true,
   remoteControlOpen: true,
@@ -240,6 +242,10 @@ export function loadSettings(): AppSettings {
       densityXResolution: normalizeDensityXResolution(parsed.densityXResolution),
       persistenceMode: normalizePersistenceMode(parsed.persistenceMode),
       canvasFontScale: normalizeCanvasFontScale(parsed.canvasFontScale),
+      showHoverProbe:
+        typeof parsed.showHoverProbe === "boolean"
+          ? parsed.showHoverProbe
+          : DEFAULT_SETTINGS.showHoverProbe,
       timeZeroMode: normalizeTimeZeroMode(parsed.timeZeroMode),
       inspectorOpen: typeof parsed.inspectorOpen === "boolean" ? parsed.inspectorOpen : DEFAULT_SETTINGS.inspectorOpen,
       remoteControlOpen: parsed.remoteControlOpen ?? DEFAULT_SETTINGS.remoteControlOpen,
