@@ -264,11 +264,37 @@ export function loadSettings(): AppSettings {
   }
 }
 
-export function saveSettings(settings: AppSettings): void {
+export interface StorageWriteResult {
+  ok: boolean;
+  error?: string;
+}
+
+export type StoragePersistStatus = "persisted" | "denied" | "unsupported";
+
+function formatStorageError(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+export async function requestPersistentStorage(): Promise<StoragePersistStatus> {
+  if (typeof navigator === "undefined" || !navigator.storage?.persist) {
+    return "unsupported";
+  }
+  try {
+    if (navigator.storage.persisted && (await navigator.storage.persisted())) {
+      return "persisted";
+    }
+    return (await navigator.storage.persist()) ? "persisted" : "denied";
+  } catch {
+    return "denied";
+  }
+}
+
+export function saveSettings(settings: AppSettings): StorageWriteResult {
   try {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-  } catch {
-    // Ignore quota / private mode failures
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: formatStorageError(err) };
   }
 }
 
@@ -290,7 +316,7 @@ function openDb(): Promise<IDBDatabase> {
   });
 }
 
-export async function loadCapturesFromDb(): Promise<CaptureItem[]> {
+export async function loadCapturesFromDb(onError?: (error: string) => void): Promise<CaptureItem[]> {
   try {
     const db = await openDb();
     return await new Promise<CaptureItem[]>((resolve, reject) => {
@@ -304,12 +330,13 @@ export async function loadCapturesFromDb(): Promise<CaptureItem[]> {
       };
       req.onerror = () => reject(req.error ?? new Error("Failed reading captures"));
     });
-  } catch {
+  } catch (err) {
+    onError?.(formatStorageError(err));
     return [];
   }
 }
 
-export async function saveCaptureToDb(item: CaptureItem): Promise<void> {
+export async function saveCaptureToDb(item: CaptureItem): Promise<StorageWriteResult> {
   try {
     const db = await openDb();
     await new Promise<void>((resolve, reject) => {
@@ -318,12 +345,13 @@ export async function saveCaptureToDb(item: CaptureItem): Promise<void> {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error ?? new Error("Failed saving capture"));
     });
-  } catch {
-    // Graceful no-op when storage is unavailable
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: formatStorageError(err) };
   }
 }
 
-export async function deleteCaptureFromDb(id: string): Promise<void> {
+export async function deleteCaptureFromDb(id: string): Promise<StorageWriteResult> {
   try {
     const db = await openDb();
     await new Promise<void>((resolve, reject) => {
@@ -332,12 +360,13 @@ export async function deleteCaptureFromDb(id: string): Promise<void> {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error ?? new Error("Failed deleting capture"));
     });
-  } catch {
-    // Graceful no-op
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: formatStorageError(err) };
   }
 }
 
-export async function clearAllCapturesFromDb(): Promise<void> {
+export async function clearAllCapturesFromDb(): Promise<StorageWriteResult> {
   try {
     const db = await openDb();
     await new Promise<void>((resolve, reject) => {
@@ -346,8 +375,9 @@ export async function clearAllCapturesFromDb(): Promise<void> {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error ?? new Error("Failed clearing captures"));
     });
-  } catch {
-    // Graceful no-op
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: formatStorageError(err) };
   }
 }
 

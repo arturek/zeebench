@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_SETTINGS, loadSettings, saveSettings } from "./db.ts";
+import {
+  DEFAULT_SETTINGS,
+  loadSettings,
+  requestPersistentStorage,
+  saveCaptureToDb,
+  saveSettings,
+} from "./db.ts";
 
 describe("workbench settings", () => {
   const key = "zeebench:settings:v1";
@@ -110,5 +116,49 @@ describe("workbench settings", () => {
     expect(loadSettings().showHoverProbe).toBe(true);
     saveSettings({ ...DEFAULT_SETTINGS, showHoverProbe: false });
     expect(loadSettings().showHoverProbe).toBe(false);
+  });
+
+  it("returns StorageWriteResult errors when localStorage or IndexedDB writes fail", async () => {
+    vi.stubGlobal("localStorage", {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error("QuotaExceededError");
+      },
+    });
+    expect(saveSettings(DEFAULT_SETTINGS)).toEqual({
+      ok: false,
+      error: "QuotaExceededError",
+    });
+
+    vi.stubGlobal("indexedDB", undefined);
+    const dbRes = await saveCaptureToDb({
+      id: "x",
+      kind: "fpga-dump",
+      title: "x",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      deviceModel: "DSO3D12",
+      rawBytes: new Uint8Array(0),
+      ch1: null,
+      ch2: null,
+      visibleRange: null,
+      scopeState: null,
+      lcd: null,
+    });
+    expect(dbRes).toEqual({ ok: false, error: "IndexedDB unavailable" });
+  });
+
+  it("reports persistent storage status (unsupported, persisted, denied)", async () => {
+    vi.stubGlobal("navigator", {});
+    expect(await requestPersistentStorage()).toBe("unsupported");
+
+    vi.stubGlobal("navigator", {
+      storage: { persisted: async () => true, persist: async () => false },
+    });
+    expect(await requestPersistentStorage()).toBe("persisted");
+
+    vi.stubGlobal("navigator", {
+      storage: { persisted: async () => false, persist: async () => false },
+    });
+    expect(await requestPersistentStorage()).toBe("denied");
   });
 });

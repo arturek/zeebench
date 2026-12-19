@@ -1653,6 +1653,18 @@ button.ghost:hover:not(:disabled) {
   font-size: 12px;
 }
 
+.gallery-storage-note {
+  flex: none;
+  margin: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--notice-bg);
+  color: var(--notice-text);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
 .gallery-card {
   display: flex;
   align-items: center;
@@ -1839,7 +1851,6 @@ button.gallery-card-select:hover {
   flex: none;
 }
 
-.undo-toast,
 .gallery-undo {
   display: inline-flex;
   align-items: center;
@@ -1849,24 +1860,9 @@ button.gallery-card-select:hover {
   border: 1px solid var(--border-hi);
   background: var(--surface-alt);
   font-size: 12px;
-}
-
-.undo-toast {
-  position: absolute;
-  inset: auto 8px calc(100% + 6px) auto;
-  z-index: 12;
-  max-width: calc(100% - 16px);
-}
-
-.bottom-bar:has(.gallery-popover:popover-open) .undo-toast {
-  display: none;
-}
-
-.gallery-undo {
   grid-column: 1 / -1;
 }
 
-.undo-toast > span,
 .gallery-undo > span {
   overflow: hidden;
   text-overflow: ellipsis;

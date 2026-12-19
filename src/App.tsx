@@ -141,6 +141,7 @@ import {
   deleteCaptureFromDb,
   loadCapturesFromDb,
   loadSettings,
+  requestPersistentStorage,
   saveCaptureToDb,
   saveSettings,
   type AppSettings,
@@ -631,6 +632,8 @@ export function App() {
     setToolsTabState(next);
   };
   const initLoggedRef = useRef(false);
+  const persistRequestedRef = useRef(false);
+  const settingsSaveFailedRef = useRef(false);
 
   const applyScopeInfo = useCallback((info: ScopeInfo | null) => {
     setSupportsFlashBackup(info ? info.supportsFlashBackup : null);
@@ -834,20 +837,51 @@ export function App() {
     setLogOpen((previous) => open ?? !previous);
   };
 
+  const ensurePersistentStorage = useCallback(() => {
+    if (persistRequestedRef.current) return;
+    persistRequestedRef.current = true;
+    void requestPersistentStorage().then((status) => {
+      if (status === "persisted") {
+        appendLog("Browser granted persistent storage for saved captures.", "info");
+      } else if (status === "denied") {
+        appendLog(
+          "Browser did not grant persistent storage; saved captures may be evicted under disk pressure.",
+          "warn",
+        );
+      }
+    });
+  }, [appendLog]);
+
   // Persist settings
   useEffect(() => {
-    saveSettings(settings);
-  }, [settings]);
+    const res = saveSettings(settings);
+    if (!res.ok) {
+      if (!settingsSaveFailedRef.current) {
+        settingsSaveFailedRef.current = true;
+        const msg = `Failed to save settings to localStorage: ${res.error ?? "unknown error"}`;
+        setStatusText(msg);
+        appendLog(msg, "err");
+      }
+    } else {
+      settingsSaveFailedRef.current = false;
+    }
+  }, [settings, appendLog]);
 
   // Hydrate captures from IndexedDB on mount
   useEffect(() => {
     let active = true;
-    void loadCapturesFromDb().then((loaded) => {
+    void loadCapturesFromDb((err) => {
+      if (!active) return;
+      const msg = `Failed to load saved captures from IndexedDB: ${err}`;
+      setStatusText(msg);
+      appendLog(msg, "err");
+    }).then((loaded) => {
       if (!active) return;
       if (loaded.length > 0) {
         setCaptures(loaded);
         const last = loaded[loaded.length - 1];
         if (last) setSelectedId(last.id);
+        ensurePersistentStorage();
       }
       setCapturesLoaded(true);
     });
@@ -1124,11 +1158,18 @@ export function App() {
 
   const storeCapture = useCallback((item: CaptureItem, beep = false) => {
     setCaptures((prev) => [...prev, item]);
-    void saveCaptureToDb(item);
+    ensurePersistentStorage();
+    void saveCaptureToDb(item).then((res) => {
+      if (!res.ok) {
+        const msg = `Failed to save capture "${item.title}" to IndexedDB: ${res.error ?? "unknown error"}`;
+        setStatusText(msg);
+        appendLog(msg, "err");
+      }
+    });
     if (beep && settingsRef.current.beepOnCapture) {
       playCaptureBeep();
     }
-  }, []);
+  }, [appendLog, ensurePersistentStorage]);
 
   const addCapture = useCallback(
     (item: CaptureItem, beep = false) => {
@@ -2791,7 +2832,13 @@ export function App() {
     setCaptures((prev) => prev.filter((c) => c.id !== id));
     if (selectedId === id) setSelectedId(null);
     setDeletedUndo(target);
-    void deleteCaptureFromDb(id);
+    void deleteCaptureFromDb(id).then((res) => {
+      if (!res.ok) {
+        const msg = `Failed to delete capture from IndexedDB: ${res.error ?? "unknown error"}`;
+        setStatusText(msg);
+        appendLog(msg, "err");
+      }
+    });
   };
 
   const handleUndoDelete = (): void => {
@@ -3255,8 +3302,15 @@ export function App() {
     setCaptures((prev) => [...prev, ...created]);
     const first = created[0];
     if (first) setSelectedId(first.id);
+    ensurePersistentStorage();
     for (const item of created) {
-      void saveCaptureToDb(item);
+      void saveCaptureToDb(item).then((res) => {
+        if (!res.ok) {
+          const msg = `Failed to save imported capture "${item.title}" to IndexedDB: ${res.error ?? "unknown error"}`;
+          setStatusText(msg);
+          appendLog(msg, "err");
+        }
+      });
     }
     setPlotMode("yt");
     setToolsTab(null);
@@ -3633,7 +3687,12 @@ export function App() {
   }, [dmmStreaming, dmmViewOpen, flashingActive]);
 
   const handleClearLocalData = useCallback(async () => {
-    await clearAllCapturesFromDb();
+    const res = await clearAllCapturesFromDb();
+    if (!res.ok) {
+      const msg = `Failed to clear IndexedDB captures: ${res.error ?? "unknown error"}`;
+      setStatusText(msg);
+      appendLog(msg, "err");
+    }
     clearSavedSettings();
     cancelPendingLivePreview();
     resetWaveformHistory();

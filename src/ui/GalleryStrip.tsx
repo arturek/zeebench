@@ -197,6 +197,9 @@ export function GalleryStrip(props: GalleryStripProps) {
                     );
                   })}
                 </div>
+                <p className="gallery-storage-note" role="note">
+                  Temporary browser storage — captures are stored locally in IndexedDB and may be evicted or cleared by the browser. Export important captures to disk.
+                </p>
               </>
             )}
           </ViewportPopover>
@@ -291,8 +294,6 @@ export function GalleryStrip(props: GalleryStripProps) {
           <span>{rx}</span>
         </span>
       </div>
-
-      {props.undoLabel && <div className="undo-toast">{renderUndoControls(props.onUndoDelete)}</div>}
     </footer>
   );
 }
