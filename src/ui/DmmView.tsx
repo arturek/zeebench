@@ -49,6 +49,8 @@ export interface DmmViewProps {
   onExportCsv: () => void;
   onStartLiveDmm: () => void;
   onBackToScope: () => void;
+  pipAvailable?: boolean;
+  onOpenPip?: () => void;
 }
 
 const SI_PREFIX_OPTIONS: readonly { prefix: DmmPrefix; scale: number }[] = [
@@ -108,6 +110,8 @@ export function DmmView({
   onExportCsv,
   onStartLiveDmm,
   onBackToScope,
+  pipAvailable = false,
+  onOpenPip,
 }: DmmViewProps) {
   const [windowSec, setWindowSec] = useState<DmmWindowSec>(60);
   const [plotMetric, setPlotMetric] = useState<DmmPlotMetric>("primary");
@@ -711,6 +715,15 @@ export function DmmView({
           <button onClick={onExportCsv} disabled={history.length === 0}>
             Export CSV
           </button>
+          {pipAvailable && onOpenPip && (
+            <button
+              type="button"
+              onClick={onOpenPip}
+              title="Open floating Picture-in-Picture window"
+            >
+              Pop out
+            </button>
+          )}
           <button className="primary" onClick={onBackToScope}>
             ← Back to Scope
           </button>

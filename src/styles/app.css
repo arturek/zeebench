@@ -4448,3 +4448,245 @@ button.diag-toggle-unread:hover:not(:disabled) {
   background: var(--surface-alt);
   border-top: 1px solid var(--border);
 }
+
+/* Floating Document Picture-in-Picture window */
+.pip-body {
+  margin: 0;
+  padding: 0;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.pip-root {
+  height: 100%;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.pip-shell {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.pip-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 6px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.pip-bar-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.pip-bar-right {
+  margin-left: auto;
+}
+
+.pip-bar button {
+  padding: 2px 7px;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.pip-bar button[aria-pressed="true"] {
+  background: var(--surface-alt);
+  border-color: var(--accent);
+}
+
+.pip-bar-status {
+  font-size: 11px;
+  color: var(--text-muted, var(--muted));
+  font-variant-numeric: tabular-nums;
+  padding: 0 4px;
+}
+
+.pip-dmm {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.pip-dmm--solo {
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  text-align: center;
+  border-bottom: none;
+  padding: 14px 16px;
+  gap: 12px;
+}
+
+.pip-dmm-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.pip-dmm--solo .pip-dmm-main {
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pip-dmm-lcd {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  color: var(--ch1);
+  font-size: 20px;
+  line-height: 1.1;
+}
+
+.pip-dmm--solo .pip-dmm-lcd {
+  font-size: clamp(32px, 12vw, 58px);
+}
+
+.pip-dmm-lcd.overload {
+  color: var(--danger, #f87171);
+}
+
+.pip-dmm-delta {
+  font-size: 0.7em;
+  color: var(--accent);
+}
+
+.pip-dmm-unit {
+  font-size: 0.65em;
+  color: var(--text);
+}
+
+.pip-dmm-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pip-dmm--solo .pip-dmm-meta {
+  align-items: center;
+}
+
+.pip-dmm-mode {
+  font-size: 11px;
+  color: var(--text-muted, var(--muted));
+}
+
+.pip-dmm-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.pip-dmm-side {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.pip-dmm--solo .pip-dmm-side {
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pip-dmm-stats {
+  display: flex;
+  gap: 8px;
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted, var(--muted));
+}
+
+.pip-dmm-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.pip-dmm-actions button {
+  padding: 2px 8px;
+  font-size: 11px;
+}
+
+.pip-metrics {
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.pip-metrics .hud-strip {
+  padding: 3px 6px;
+  gap: 4px;
+  border-bottom: none;
+}
+
+.pip-metrics .hud-cards {
+  gap: 4px;
+}
+
+.pip-wave {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.pip-viewport-col {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.pip-viewport-col .canvas-stage-row,
+.pip-viewport-col .canvas-stage {
+  flex: 1;
+  min-height: 0;
+}
+
+.pip-placeholder {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
+  color: var(--text-muted, var(--muted));
+  background: var(--surface);
+}
+
+.pip-placeholder p {
+  margin: 0;
+  font-size: 14px;
+}

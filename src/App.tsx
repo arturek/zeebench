@@ -1,5 +1,6 @@
 import { applyEresToCapture, formatEresBadge, normalizeEresConfig, type EresConfig } from "./dsp/eres.ts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useAppUpdate } from "./useAppUpdate.ts";
 import { UpdateWindowsDialog } from "./ui/UpdateWindowsDialog.tsx";
 import {
@@ -203,9 +204,19 @@ import { GalleryStrip } from "./ui/GalleryStrip.tsx";
 import { LegalModal, type LegalTab } from "./ui/LegalModal.tsx";
 import { MeasurementPanel } from "./ui/MeasurementPanel.tsx";
 import { MiniDmmBar } from "./ui/MiniDmmBar.tsx";
+import { PinnedMetricsBar } from "./ui/PinnedMetricsBar.tsx";
+import { PipWindowContent } from "./ui/PipWindowContent.tsx";
+import {
+  initialPipDimensions,
+  initialPipPaneState,
+  togglePipPane,
+  type PipPaneKey,
+  type PipPaneState,
+} from "./ui/pip-layout.ts";
 import { ScopeControlBar } from "./ui/ScopeControlBar.tsx";
-import { ScopeViewport } from "./ui/ScopeViewport.tsx";
+import { ScopeViewport, type ScopeViewportProps } from "./ui/ScopeViewport.tsx";
 import { ShortcutsModal } from "./ui/ShortcutsModal.tsx";
+import { useDocumentPip } from "./ui/useDocumentPip.ts";
 import {
   ToolsModal,
   type FlashBackupState,
@@ -4096,6 +4107,316 @@ export function App() {
     (!openOscSession || openOscSession.capabilities.preview);
   const focusLiveLabel = pollMode === "lcd" ? "Stop Live LCD" : pollMode === "fpga" ? "Stop Live" : "Live";
 
+  const pip = useDocumentPip({
+    theme: effectiveTheme,
+    ch1Color,
+    ch2Color,
+    primaryMathColor,
+    title: "zeebench",
+  });
+  const [pipPanes, setPipPanes] = useState<PipPaneState>({
+    showWave: true,
+    showMetrics: true,
+    showDmm: false,
+  });
+  const pipActive = Boolean(pip.pipContainer);
+
+  const handleOpenPip = useCallback(() => {
+    if (focusMode) {
+      void leaveFocusMode();
+    }
+    const nextPanes = initialPipPaneState({
+      dmmViewOpen,
+      showBigReadouts: settings.showBigReadouts ?? true,
+      miniDmmVisible,
+    });
+    setPipPanes(nextPanes);
+    void pip.openPip(initialPipDimensions(nextPanes));
+  }, [focusMode, leaveFocusMode, dmmViewOpen, settings.showBigReadouts, miniDmmVisible, pip]);
+
+  const handleReturnFromPip = useCallback(() => {
+    pip.closePip();
+    window.focus();
+  }, [pip]);
+
+  const handleTogglePipPane = useCallback((pane: PipPaneKey) => {
+    setPipPanes((prev) => togglePipPane(prev, pane));
+  }, []);
+
+  const currentPipPlotView =
+    plotMode === "xy" ? activeXyView : plotMode === "fft" ? activeFftView : activeView;
+  const canResetPipZoom = Boolean(displayCapture && !isUnitView(currentPipPlotView));
+  const handleResetPipZoom = useCallback(() => {
+    handlePlotViewChange(plotMode, UNIT_VIEW);
+  }, [handlePlotViewChange, plotMode]);
+
+  const scopeViewportProps: ScopeViewportProps = {
+    inert: drawerOpen && !showFocusMode,
+    focusMode: showFocusMode,
+    focusShortcut,
+    onToggleFocusMode: toggleFocusMode,
+    fullscreen,
+    fullscreenAvailable,
+    fullscreenError,
+    onToggleFullscreen: () => void toggleFullscreen(),
+    pipAvailable: pip.supported,
+    onOpenPip: handleOpenPip,
+    focusLiveStatus: pollMode === "fpga" && liveWaveformStatus && (
+      <>
+        {LIVE_ACQUISITION_LABELS[liveWaveformStatus.acquisition]}
+        {liveWaveformStatus.fps !== null && ` · ${liveWaveformStatus.fps.toFixed(1)} FPS`}
+      </>
+    ),
+    focusActions: showFocusMode && (
+      <>
+        <button
+          type="button"
+          aria-pressed={pollMode !== null}
+          disabled={!canFocusLive}
+          onClick={() => void handleTogglePoll(focusLiveMode)}
+        >
+          {focusLiveLabel}
+        </button>
+        <button
+          type="button"
+          disabled={!canFocusCapture && !canFocusFreeze}
+          onClick={() => void (canFocusFreeze ? handleFreezeLive() : handleCaptureFpga())}
+        >
+          {canFocusFreeze ? "Freeze" : "Capture"}
+        </button>
+      </>
+    ),
+    openOscConnected: openOscSession !== null,
+    waveformHistory:
+      waveformHistory.length > 0
+        ? {
+            frames: waveformHistory,
+            reviewedFrame: reviewedWaveform,
+            streaming: pollMode === "fpga",
+            rebuildingPersistence: historyReplay !== null && historyPersistence?.replay !== historyReplay,
+            onReview: handleReviewWaveform,
+            onSave: handleSaveHistoryFrame,
+            onSaveHistory: handleSaveWaveformHistory,
+          }
+        : null,
+    miniDmmSlot:
+      miniDmmVisible ? (
+        <MiniDmmBar
+          enabledOnScope={miniDmmEnabledOnScope}
+          valid={miniDmmValid}
+          fullscreenOnScope={miniDmmFullscreenOnScope}
+          latest={dmmLatest}
+          history={dmmHistory}
+          uiHold={dmmUiHold}
+          tare={dmmTare}
+          shunt={dmmShunt}
+          onToggleUiHold={() => setDmmUiHold((v) => !v)}
+          onTareChange={setDmmTare}
+          onShuntChange={(next: DmmShuntConfig) =>
+            setSettings((s) => ({ ...s, dmmShunt: next }))
+          }
+          onClearHistory={() => {
+            setDmmHistory([]);
+            setDmmLatest(null);
+          }}
+          onExportCsv={handleExportDmmCsv}
+          onOpenFullView={handleOpenFramedDmmView}
+          onHide={() => setMiniDmmUserPref("hide")}
+        />
+      ) : null,
+    remoteControlSlot:
+      remoteControlVisible ? (
+        <ScopeControlBar
+          state={remoteControlState}
+          busy={remoteControlBusy}
+          error={remoteControlError}
+          onRefresh={() =>
+            void runRemoteControl((l) => l.queryScopeState(), "State query", true)
+          }
+          onSetTimebase={(idx) =>
+            void runRemoteControl((l) => l.setScopeTimebase(idx), "Set timebase")
+          }
+          onSetVdiv={(ch, idx) =>
+            void runRemoteControl((l) => l.setScopeVdiv(ch, idx), `Set CH${ch + 1} V/div`)
+          }
+          onSetChannel={(ch, opts: SetChannelOptions) =>
+            void runRemoteControl(
+              (l) => l.setScopeChannel(ch, opts),
+              `Set CH${ch + 1} mode`,
+            )
+          }
+          onSetVertOffset={(ch, px) =>
+            void runRemoteControl(
+              (l) => l.setScopeVertOffset(ch, px),
+              `Set CH${ch + 1} offset`,
+            )
+          }
+          onSetTrigger={(opts: SetTriggerOptions) =>
+            void runRemoteControl((l) => l.setScopeTrigger(opts), "Set trigger")
+          }
+          onSetTriggerLevelPx={(px) =>
+            void runRemoteControl(
+              (l) => l.setScopeTriggerLevel(px, "pixels"),
+              "Set trigger level",
+            )
+          }
+          onSetRunState={(st) =>
+            void runRemoteControl((l) => l.setScopeRunState(st), "Set run state")
+          }
+          onRunAction={(act) =>
+            void runRemoteControl((l) => l.runScopeAction(act), "Scope action", true)
+          }
+          onSetSiggen={(opts: SetSiggenOptions) =>
+            void runRemoteControl((l) => l.setScopeSiggen(opts), "Set SigGen")
+          }
+          onHide={() => setSettings((s) => ({ ...s, remoteControlOpen: false }))}
+        />
+      ) : null,
+    remoteControlState: remoteControlOpen && !reviewedWaveform ? remoteControlState : null,
+    remoteControlEditable: remoteControlCanvasActive,
+    remoteControlLive: remoteControlLiveActive,
+    localCh1ShiftPx: activeLocalCh1ShiftPx,
+    localCh2ShiftPx: activeLocalCh2ShiftPx,
+    onLocalTraceShiftChange: (ch, deltaPx) => {
+      if (reviewingHistory) {
+        setHistoryView((previous) => ({
+          ...previous,
+          [ch === 0 ? "ch1ShiftPx" : "ch2ShiftPx"]: deltaPx,
+        }));
+        return;
+      }
+      const capId = activeCaptureId;
+      if (!capId) return;
+      setLocalTraceOffsetState((prev) => {
+        const same = prev.captureId === capId;
+        return {
+          captureId: capId,
+          ch1DeltaPx: ch === 0 ? deltaPx : same ? prev.ch1DeltaPx : 0,
+          ch2DeltaPx: ch === 1 ? deltaPx : same ? prev.ch2DeltaPx : 0,
+        };
+      });
+    },
+    onRemoteSetVertOffset: (ch, px) =>
+      void runRemoteControl(
+        (l) => l.setScopeVertOffset(ch, px),
+        `Set CH${ch + 1} offset`,
+      ),
+    onRemoteSetTriggerLevelPx: (px) =>
+      void runRemoteControl(
+        (l) => l.setScopeTriggerLevel(px, "pixels"),
+        "Set trigger level",
+      ),
+    onRemoteRunAction: (act) =>
+      void runRemoteControl((l) => l.runScopeAction(act), "Scope action", true),
+    capture: displayCapture,
+    rawCapture: activeCapture,
+    measurementCapture,
+    scale: resolvedScale,
+    plotMode,
+    xySwapAxes,
+    xyData,
+    fftConfig,
+    fftResult,
+    view: activeView,
+    xyView: activeXyView,
+    fftView: activeFftView,
+    waveformView,
+    previewFeaturesEnabled,
+    densityCenter,
+    densityAreas,
+    densityXResolution,
+    envelopeStyle: settings.envelopeStyle ?? "band",
+    persistenceMode,
+    persistence: activePersistence,
+    persistenceFrameCount: reviewedWaveform ? activePersistence?.frameCount ?? 0 : persistenceFrameCount,
+    persistenceRevision: reviewedWaveform ? 0 : persistenceRevision,
+    canvasFontScale: settings.canvasFontScale ?? 1,
+    showCh1,
+    showCh2,
+    showScales: settings.showScales,
+    showHoverProbe: settings.showHoverProbe ?? true,
+    showBigReadouts: settings.showBigReadouts ?? true,
+    pinnedMetrics: settings.pinnedMetrics ?? DEFAULT_PINNED_METRICS,
+    showDeviceX,
+    showDeviceY,
+    useVisibleSlice: settings.useVisibleSlice,
+    timeZeroMode: settings.timeZeroMode ?? "trigger",
+    theme: effectiveTheme,
+    ch1Color,
+    ch2Color,
+    mathChannels,
+    mathTraces,
+    eresConfig,
+    eresBadge,
+    protocolConfig,
+    protocolResult,
+    cursors,
+    capturesLoaded,
+    transportMode: activeTransportMode,
+    transportAvailable,
+    connected,
+    busy: busy || pollMode !== null || dmmStreaming,
+    tourOpen,
+    tourSeen: settings.tourSeen ?? false,
+    onConnect: handleRequestConnect,
+    onCaptureFpga: () => void handleCaptureFpga(),
+    onCaptureLcd: () => void handleCaptureLcd(),
+    onStartTour: handleStartTour,
+    onOpenDemos: () => setToolsTab("demos"),
+    onOpenLegal: (tab) => setLegalTab(tab),
+    onPlotModeChange: setPlotMode,
+    onToggleXySwapAxes: () => setXySwapAxes((v) => !v),
+    onFftConfigChange: (fft) => setSettings((s) => ({ ...s, fft })),
+    onToggleProtocol: (enabled) =>
+      setSettings((s) => ({
+        ...s,
+        protocol: { ...normalizeProtocolConfig(s.protocol), enabled },
+      })),
+    onEresConfigChange: (eres: EresConfig) =>
+      setSettings((s) => ({ ...s, eres })),
+    onViewChange: (view) => handlePlotViewChange("yt", view),
+    onXyViewChange: (view) => handlePlotViewChange("xy", view),
+    onFftViewChange: (view) => handlePlotViewChange("fft", view),
+    onCursorsChange: setCursors,
+    onToggleCh1: setShowCh1,
+    onToggleCh2: setShowCh2,
+    onToggleMathChannel: (id, enabled) => {
+      const target = mathChannels.find((c) => c.id === id);
+      if (target) handleUpdateMathChannel(id, { ...target, enabled });
+    },
+    onCh1ColorChange: (next) => setSettings((s) => ({ ...s, ch1Color: next })),
+    onCh2ColorChange: (next) => setSettings((s) => ({ ...s, ch2Color: next })),
+    onMathChannelColorChange: (id, color) => {
+      const target = mathChannels.find((c) => c.id === id);
+      if (target) handleUpdateMathChannel(id, { ...target, color });
+    },
+    onToggleDeviceX: setShowDeviceX,
+    onToggleDeviceY: setShowDeviceY,
+    onWaveformViewChange: (selection) => setSettings((s) => ({ ...s, ...waveformViewSettings(s, selection, plotMode) })),
+    onDensityCenterChange: (densityCenter) => setSettings((s) => ({ ...s, densityCenter })),
+    onDensityAreasChange: (densityAreas) => setSettings((s) => ({ ...s, densityAreas })),
+    onDensityXResolutionChange: (densityXResolution) => setSettings((s) => ({ ...s, densityXResolution })),
+    onEnvelopeStyleChange: (envelopeStyle) => setSettings((s) => ({ ...s, envelopeStyle })),
+    onPersistenceModeChange: handlePersistenceModeChange,
+    onClearPersistence: () => {
+      if (reviewedWaveform) setReviewFrames([reviewedWaveform]);
+      else clearPersistence();
+    },
+    onCanvasFontScaleChange: (canvasFontScale) =>
+      setSettings((s) => ({ ...s, canvasFontScale })),
+    onToggleScales: (showScales) => setSettings((s) => ({ ...s, showScales })),
+    onToggleHoverProbe: (showHoverProbe) =>
+      setSettings((s) => ({ ...s, showHoverProbe })),
+    onToggleBigReadouts: (showBigReadouts) =>
+      setSettings((s) => ({ ...s, showBigReadouts })),
+    onTogglePinnedMetric: handleTogglePinnedMetric,
+    onToggleVisibleSlice: (useVisibleSlice) =>
+      setSettings((s) => ({ ...s, useVisibleSlice })),
+    onTimeZeroModeChange: (timeZeroMode) =>
+      setSettings((s) => ({ ...s, timeZeroMode })),
+    onFilesDropped: (files) => void handleOpenFiles(files),
+  };
+
   return (
     <>
       {update.windowCount > 0 && (
@@ -4189,313 +4510,57 @@ export function App() {
 
       {dmmViewOpen ? (
         <main className="workspace dmm-workspace">
-          <DmmView
-            connected={connected}
-            streaming={dmmStreaming || (connected && supportsDmm)}
-            probing={dmmProbing}
-            sourceMode={!dmmStreaming && connected && supportsDmm ? "framed" : "2400"}
-            currentBaud={currentBaud}
-            latest={dmmLatest}
-            history={dmmHistory}
-            uiHold={dmmUiHold}
-            tare={dmmTare}
-            shunt={dmmShunt}
-            theme={effectiveTheme}
-            ch1Color={ch1Color}
-            canvasFontScale={settings.canvasFontScale ?? 1}
-            onToggleUiHold={() => setDmmUiHold((v) => !v)}
-            onTareChange={setDmmTare}
-            onShuntChange={(next: DmmShuntConfig) =>
-              setSettings((s) => ({ ...s, dmmShunt: next }))
-            }
-            onClearHistory={() => {
-              setDmmHistory([]);
-              setDmmLatest(null);
-            }}
-            onExportCsv={handleExportDmmCsv}
-            onStartLiveDmm={() => void handleEnterDmm()}
-            onBackToScope={() => void handleBackToScope()}
-          />
+          {pipActive ? (
+            <div className="pip-placeholder">
+              <p>Multimeter view is open in a floating Picture-in-Picture window.</p>
+              <button type="button" className="primary" onClick={handleReturnFromPip}>
+                Return to main window
+              </button>
+            </div>
+          ) : (
+            <DmmView
+              connected={connected}
+              streaming={dmmStreaming || (connected && supportsDmm)}
+              probing={dmmProbing}
+              sourceMode={!dmmStreaming && connected && supportsDmm ? "framed" : "2400"}
+              currentBaud={currentBaud}
+              latest={dmmLatest}
+              history={dmmHistory}
+              uiHold={dmmUiHold}
+              tare={dmmTare}
+              shunt={dmmShunt}
+              theme={effectiveTheme}
+              ch1Color={ch1Color}
+              canvasFontScale={settings.canvasFontScale ?? 1}
+              onToggleUiHold={() => setDmmUiHold((v) => !v)}
+              onTareChange={setDmmTare}
+              onShuntChange={(next: DmmShuntConfig) =>
+                setSettings((s) => ({ ...s, dmmShunt: next }))
+              }
+              onClearHistory={() => {
+                setDmmHistory([]);
+                setDmmLatest(null);
+              }}
+              onExportCsv={handleExportDmmCsv}
+              onStartLiveDmm={() => void handleEnterDmm()}
+              onBackToScope={() => void handleBackToScope()}
+              pipAvailable={pip.supported}
+              onOpenPip={handleOpenPip}
+            />
+          )}
         </main>
       ) : (
         <main className="workspace">
-          <ScopeViewport
-            inert={drawerOpen && !showFocusMode}
-            focusMode={showFocusMode}
-            focusShortcut={focusShortcut}
-            onToggleFocusMode={toggleFocusMode}
-            fullscreen={fullscreen}
-            fullscreenAvailable={fullscreenAvailable}
-            fullscreenError={fullscreenError}
-            onToggleFullscreen={() => void toggleFullscreen()}
-            focusLiveStatus={pollMode === "fpga" && liveWaveformStatus && (
-              <>
-                {LIVE_ACQUISITION_LABELS[liveWaveformStatus.acquisition]}
-                {liveWaveformStatus.fps !== null && ` · ${liveWaveformStatus.fps.toFixed(1)} FPS`}
-              </>
-            )}
-            focusActions={showFocusMode && (
-              <>
-                <button
-                  type="button"
-                  aria-pressed={pollMode !== null}
-                  disabled={!canFocusLive}
-                  onClick={() => void handleTogglePoll(focusLiveMode)}
-                >
-                  {focusLiveLabel}
-                </button>
-                <button
-                  type="button"
-                  disabled={!canFocusCapture && !canFocusFreeze}
-                  onClick={() => void (canFocusFreeze ? handleFreezeLive() : handleCaptureFpga())}
-                >
-                  {canFocusFreeze ? "Freeze" : "Capture"}
-                </button>
-              </>
-            )}
-            openOscConnected={openOscSession !== null}
-            waveformHistory={
-              waveformHistory.length > 0
-                ? {
-                    frames: waveformHistory,
-                    reviewedFrame: reviewedWaveform,
-                    streaming: pollMode === "fpga",
-                    rebuildingPersistence: historyReplay !== null && historyPersistence?.replay !== historyReplay,
-                    onReview: handleReviewWaveform,
-                    onSave: handleSaveHistoryFrame,
-                    onSaveHistory: handleSaveWaveformHistory,
-                  }
-                : null
-            }
-            miniDmmSlot={
-              miniDmmVisible ? (
-                <MiniDmmBar
-                  enabledOnScope={miniDmmEnabledOnScope}
-                  valid={miniDmmValid}
-                  fullscreenOnScope={miniDmmFullscreenOnScope}
-                  latest={dmmLatest}
-                  history={dmmHistory}
-                  uiHold={dmmUiHold}
-                  tare={dmmTare}
-                  shunt={dmmShunt}
-                  onToggleUiHold={() => setDmmUiHold((v) => !v)}
-                  onTareChange={setDmmTare}
-                  onShuntChange={(next: DmmShuntConfig) =>
-                    setSettings((s) => ({ ...s, dmmShunt: next }))
-                  }
-                  onClearHistory={() => {
-                    setDmmHistory([]);
-                    setDmmLatest(null);
-                  }}
-                  onExportCsv={handleExportDmmCsv}
-                  onOpenFullView={handleOpenFramedDmmView}
-                  onHide={() => setMiniDmmUserPref("hide")}
-                />
-              ) : null
-            }
-            remoteControlSlot={
-              remoteControlVisible ? (
-                <ScopeControlBar
-                  state={remoteControlState}
-                  busy={remoteControlBusy}
-                  error={remoteControlError}
-                  onRefresh={() =>
-                    void runRemoteControl((l) => l.queryScopeState(), "State query", true)
-                  }
-                  onSetTimebase={(idx) =>
-                    void runRemoteControl((l) => l.setScopeTimebase(idx), "Set timebase")
-                  }
-                  onSetVdiv={(ch, idx) =>
-                    void runRemoteControl((l) => l.setScopeVdiv(ch, idx), `Set CH${ch + 1} V/div`)
-                  }
-                  onSetChannel={(ch, opts: SetChannelOptions) =>
-                    void runRemoteControl(
-                      (l) => l.setScopeChannel(ch, opts),
-                      `Set CH${ch + 1} mode`,
-                    )
-                  }
-                  onSetVertOffset={(ch, px) =>
-                    void runRemoteControl(
-                      (l) => l.setScopeVertOffset(ch, px),
-                      `Set CH${ch + 1} offset`,
-                    )
-                  }
-                  onSetTrigger={(opts: SetTriggerOptions) =>
-                    void runRemoteControl((l) => l.setScopeTrigger(opts), "Set trigger")
-                  }
-                  onSetTriggerLevelPx={(px) =>
-                    void runRemoteControl(
-                      (l) => l.setScopeTriggerLevel(px, "pixels"),
-                      "Set trigger level",
-                    )
-                  }
-                  onSetRunState={(st) =>
-                    void runRemoteControl((l) => l.setScopeRunState(st), "Set run state")
-                  }
-                  onRunAction={(act) =>
-                    void runRemoteControl((l) => l.runScopeAction(act), "Scope action", true)
-                  }
-                  onSetSiggen={(opts: SetSiggenOptions) =>
-                    void runRemoteControl((l) => l.setScopeSiggen(opts), "Set SigGen")
-                  }
-                  onHide={() => setSettings((s) => ({ ...s, remoteControlOpen: false }))}
-                />
-              ) : null
-            }
-            remoteControlState={remoteControlOpen && !reviewedWaveform ? remoteControlState : null}
-            remoteControlEditable={remoteControlCanvasActive}
-            remoteControlLive={remoteControlLiveActive}
-            localCh1ShiftPx={activeLocalCh1ShiftPx}
-            localCh2ShiftPx={activeLocalCh2ShiftPx}
-            onLocalTraceShiftChange={(ch, deltaPx) => {
-              if (reviewingHistory) {
-                setHistoryView((previous) => ({
-                  ...previous,
-                  [ch === 0 ? "ch1ShiftPx" : "ch2ShiftPx"]: deltaPx,
-                }));
-                return;
-              }
-              const capId = activeCaptureId;
-              if (!capId) return;
-              setLocalTraceOffsetState((prev) => {
-                const same = prev.captureId === capId;
-                return {
-                  captureId: capId,
-                  ch1DeltaPx: ch === 0 ? deltaPx : same ? prev.ch1DeltaPx : 0,
-                  ch2DeltaPx: ch === 1 ? deltaPx : same ? prev.ch2DeltaPx : 0,
-                };
-              });
-            }}
-            onRemoteSetVertOffset={(ch, px) =>
-              void runRemoteControl(
-                (l) => l.setScopeVertOffset(ch, px),
-                `Set CH${ch + 1} offset`,
-              )
-            }
-            onRemoteSetTriggerLevelPx={(px) =>
-              void runRemoteControl(
-                (l) => l.setScopeTriggerLevel(px, "pixels"),
-                "Set trigger level",
-              )
-            }
-            onRemoteRunAction={(act) =>
-              void runRemoteControl((l) => l.runScopeAction(act), "Scope action", true)
-            }
-            capture={displayCapture}
-            rawCapture={activeCapture}
-            measurementCapture={measurementCapture}
-            eresConfig={eresConfig}
-            eresBadge={eresBadge}
-            scale={resolvedScale}
-            plotMode={plotMode}
-            xySwapAxes={xySwapAxes}
-            xyData={xyData}
-            fftConfig={fftConfig}
-            fftResult={fftResult}
-            view={activeView}
-            xyView={activeXyView}
-            fftView={activeFftView}
-            waveformView={waveformView}
-            previewFeaturesEnabled={previewFeaturesEnabled}
-            densityCenter={densityCenter}
-            densityAreas={densityAreas}
-            densityXResolution={densityXResolution}
-            envelopeStyle={settings.envelopeStyle ?? "band"}
-            persistenceMode={persistenceMode}
-            persistence={activePersistence}
-            persistenceFrameCount={reviewedWaveform ? activePersistence?.frameCount ?? 0 : persistenceFrameCount}
-            persistenceRevision={reviewedWaveform ? 0 : persistenceRevision}
-            canvasFontScale={settings.canvasFontScale ?? 1}
-            showCh1={showCh1}
-            showCh2={showCh2}
-            showScales={settings.showScales}
-            showHoverProbe={settings.showHoverProbe ?? true}
-            showBigReadouts={settings.showBigReadouts ?? true}
-            pinnedMetrics={settings.pinnedMetrics ?? DEFAULT_PINNED_METRICS}
-            showDeviceX={showDeviceX}
-            showDeviceY={showDeviceY}
-            useVisibleSlice={settings.useVisibleSlice}
-            timeZeroMode={settings.timeZeroMode ?? "trigger"}
-            theme={effectiveTheme}
-            ch1Color={ch1Color}
-            ch2Color={ch2Color}
-            mathChannels={mathChannels}
-            mathTraces={mathTraces}
-            protocolConfig={protocolConfig}
-            protocolResult={protocolResult}
-            cursors={cursors}
-            capturesLoaded={capturesLoaded}
-            transportMode={activeTransportMode}
-            transportAvailable={transportAvailable}
-            connected={connected}
-            busy={busy || pollMode !== null || dmmStreaming}
-            tourOpen={tourOpen}
-            tourSeen={settings.tourSeen ?? false}
-            onConnect={handleRequestConnect}
-            onCaptureFpga={() => void handleCaptureFpga()}
-            onCaptureLcd={() => void handleCaptureLcd()}
-            onStartTour={handleStartTour}
-            onOpenDemos={() => setToolsTab("demos")}
-            onOpenLegal={(tab) => setLegalTab(tab)}
-            onPlotModeChange={setPlotMode}
-            onToggleXySwapAxes={() => setXySwapAxes((v) => !v)}
-            onFftConfigChange={(fft) => setSettings((s) => ({ ...s, fft }))}
-            onToggleProtocol={(enabled) =>
-              setSettings((s) => ({
-                ...s,
-                protocol: { ...normalizeProtocolConfig(s.protocol), enabled },
-              }))
-            }
-            onEresConfigChange={(eres: EresConfig) =>
-              setSettings((s) => ({ ...s, eres }))
-            }
-            onViewChange={(view) => handlePlotViewChange("yt", view)}
-            onXyViewChange={(view) => handlePlotViewChange("xy", view)}
-            onFftViewChange={(view) => handlePlotViewChange("fft", view)}
-            onCursorsChange={setCursors}
-            onToggleCh1={setShowCh1}
-            onToggleCh2={setShowCh2}
-            onToggleMathChannel={(id, enabled) => {
-              const target = mathChannels.find((c) => c.id === id);
-              if (target) handleUpdateMathChannel(id, { ...target, enabled });
-            }}
-            onCh1ColorChange={(next) => setSettings((s) => ({ ...s, ch1Color: next }))}
-            onCh2ColorChange={(next) => setSettings((s) => ({ ...s, ch2Color: next }))}
-            onMathChannelColorChange={(id, color) => {
-              const target = mathChannels.find((c) => c.id === id);
-              if (target) handleUpdateMathChannel(id, { ...target, color });
-            }}
-            onToggleDeviceX={setShowDeviceX}
-            onToggleDeviceY={setShowDeviceY}
-            onWaveformViewChange={(selection) => setSettings((s) => ({ ...s, ...waveformViewSettings(s, selection, plotMode) }))}
-            onDensityCenterChange={(densityCenter) => setSettings((s) => ({ ...s, densityCenter }))}
-            onDensityAreasChange={(densityAreas) => setSettings((s) => ({ ...s, densityAreas }))}
-            onDensityXResolutionChange={(densityXResolution) => setSettings((s) => ({ ...s, densityXResolution }))}
-            onEnvelopeStyleChange={(envelopeStyle) => setSettings((s) => ({ ...s, envelopeStyle }))}
-            onPersistenceModeChange={handlePersistenceModeChange}
-            onClearPersistence={() => {
-              if (reviewedWaveform) setReviewFrames([reviewedWaveform]);
-              else clearPersistence();
-            }}
-            onCanvasFontScaleChange={(canvasFontScale) =>
-              setSettings((s) => ({ ...s, canvasFontScale }))
-            }
-            onToggleScales={(showScales) => setSettings((s) => ({ ...s, showScales }))}
-            onToggleHoverProbe={(showHoverProbe) =>
-              setSettings((s) => ({ ...s, showHoverProbe }))
-            }
-            onToggleBigReadouts={(showBigReadouts) =>
-              setSettings((s) => ({ ...s, showBigReadouts }))
-            }
-            onTogglePinnedMetric={handleTogglePinnedMetric}
-            onToggleVisibleSlice={(useVisibleSlice) =>
-              setSettings((s) => ({ ...s, useVisibleSlice }))
-            }
-            onTimeZeroModeChange={(timeZeroMode) =>
-              setSettings((s) => ({ ...s, timeZeroMode }))
-            }
-            onFilesDropped={(files) => void handleOpenFiles(files)}
-          />
+          {pipActive ? (
+            <div className="pip-placeholder">
+              <p>Waveform view is open in a floating Picture-in-Picture window.</p>
+              <button type="button" className="primary" onClick={handleReturnFromPip}>
+                Return to main window
+              </button>
+            </div>
+          ) : (
+            <ScopeViewport {...scopeViewportProps} />
+          )}
 
           {drawerOpen && !showFocusMode && (
             <div className="inspector-backdrop" aria-hidden="true" onClick={closeDrawer} />
@@ -4850,6 +4915,67 @@ export function App() {
 
       <HelpModeOverlay active={helpMode} onExit={() => setHelpMode(false)} />
     </div>
+    {pip.pipContainer &&
+      createPortal(
+        <PipWindowContent
+          panes={pipPanes}
+          onTogglePane={handleTogglePipPane}
+          onReturnToMain={handleReturnFromPip}
+          canLive={canFocusLive}
+          liveActive={pollMode !== null}
+          liveLabel={focusLiveLabel}
+          liveStatus={
+            pollMode === "fpga" && liveWaveformStatus ? (
+              <>
+                {LIVE_ACQUISITION_LABELS[liveWaveformStatus.acquisition]}
+                {liveWaveformStatus.fps !== null && ` · ${liveWaveformStatus.fps.toFixed(1)} FPS`}
+              </>
+            ) : null
+          }
+          onToggleLive={() => void handleTogglePoll(focusLiveMode)}
+          canCaptureOrFreeze={canFocusCapture || canFocusFreeze}
+          captureLabel={canFocusFreeze ? "Freeze" : "Capture"}
+          onCaptureOrFreeze={() =>
+            void (canFocusFreeze ? handleFreezeLive() : handleCaptureFpga())
+          }
+          canResetZoom={canResetPipZoom}
+          onResetZoom={handleResetPipZoom}
+          waveformSlot={pipPanes.showWave ? <ScopeViewport {...scopeViewportProps} pipMode /> : null}
+          metricsSlot={
+            displayCapture ? (
+              <PinnedMetricsBar
+                capture={measurementCapture ?? displayCapture}
+                scale={resolvedScale}
+                plotMode={plotMode}
+                xyData={xyData}
+                fftResult={fftResult}
+                showCh1={showCh1}
+                showCh2={showCh2}
+                useVisibleSlice={settings.useVisibleSlice}
+                eresConfig={eresConfig}
+                theme={effectiveTheme}
+                mathTraces={mathTraces}
+                cursors={cursors}
+                pinnedMetrics={settings.pinnedMetrics ?? DEFAULT_PINNED_METRICS}
+                onToggleMetric={handleTogglePinnedMetric}
+              />
+            ) : null
+          }
+          connected={connected}
+          dmmStreaming={dmmStreaming}
+          dmmEnabledOnScope={miniDmmEnabledOnScope}
+          dmmValid={miniDmmValid}
+          dmmFullscreenOnScope={miniDmmFullscreenOnScope}
+          dmmLatest={dmmLatest}
+          dmmHistory={dmmHistory}
+          dmmUiHold={dmmUiHold}
+          dmmTare={dmmTare}
+          dmmShunt={dmmShunt}
+          onToggleDmmHold={() => setDmmUiHold((v) => !v)}
+          onDmmTareChange={setDmmTare}
+        />,
+        pip.pipContainer,
+      )}
     </>
   );
 }

@@ -29,6 +29,8 @@ Open **Gallery** in the bottom dock to browse and filter saved captures in a mul
 
 Click **Focus** on the waveform or press `Shift+F` to expand the plot. The floating controls include **Fullscreen** when the browser supports it. **Exit Focus** returns to the workbench with your current zoom and cursor settings.
 
+In supported Chromium browsers, click **Pop out** (next to **Focus** or in the DMM toolbar) to open an always-on-top floating Document Picture-in-Picture window with the interactive waveform, optional compact metrics, and a DMM-only mode.
+
 ### Single-capture density (preview)
 
 Enable **More (⋯) → Preview features**, open **Tools → Demo Traces → Digital Phosphor → Load Demo**, then select **Display → View → Density** in the Y-T toolbar. Each column groups samples from a short time interval in one capture. Brighter parts of the trace show where more samples landed. The centre line follows the median by default. It connects neighbouring columns where their bands overlap and breaks at gaps or separate signal levels.

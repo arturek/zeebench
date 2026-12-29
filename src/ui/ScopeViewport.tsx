@@ -126,6 +126,9 @@ export interface ScopeViewportProps {
   fullscreenAvailable: boolean;
   fullscreenError: string;
   onToggleFullscreen: () => void;
+  pipMode?: boolean;
+  pipAvailable?: boolean;
+  onOpenPip?: () => void;
   capture: CaptureItem | null;
   rawCapture: CaptureItem | null;
   measurementCapture: CaptureItem | null;
@@ -343,14 +346,22 @@ export function ScopeViewport(props: ScopeViewportProps) {
   const [hoveredRemoteHandle, setHoveredRemoteHandle] = useState<RemoteHandleKind | null>(null);
   const showHoverProbeRef = useRef(showHoverProbe);
   showHoverProbeRef.current = showHoverProbe;
+  const hoverProbeWinRef = useRef<Window | null>(null);
+  const getViewWindow = (): Window =>
+    stageRef.current?.ownerDocument.defaultView ??
+    scopeCanvasRef.current?.ownerDocument.defaultView ??
+    window;
   const hoverProbeRafRef = useRef<number | null>(null);
   const pendingHoverProbeRef = useRef<HoverProbePoint | null>(null);
 
   const scheduleHoverProbe = (next: HoverProbePoint | null): void => {
     pendingHoverProbeRef.current = next;
     if (hoverProbeRafRef.current !== null) return;
-    hoverProbeRafRef.current = requestAnimationFrame(() => {
+    const viewWin = getViewWindow();
+    hoverProbeWinRef.current = viewWin;
+    hoverProbeRafRef.current = viewWin.requestAnimationFrame(() => {
       hoverProbeRafRef.current = null;
+      hoverProbeWinRef.current = null;
       const target = pendingHoverProbeRef.current;
       setHoverProbe((prev) => {
         if (!target && !prev) return prev;
@@ -365,7 +376,8 @@ export function ScopeViewport(props: ScopeViewportProps) {
   const clearHoverProbeNow = (): void => {
     pendingHoverProbeRef.current = null;
     if (hoverProbeRafRef.current !== null) {
-      cancelAnimationFrame(hoverProbeRafRef.current);
+      (hoverProbeWinRef.current ?? window).cancelAnimationFrame(hoverProbeRafRef.current);
+      hoverProbeWinRef.current = null;
       hoverProbeRafRef.current = null;
     }
     setHoverProbe((prev) => (prev !== null ? null : prev));
@@ -374,7 +386,9 @@ export function ScopeViewport(props: ScopeViewportProps) {
   useEffect(() => {
     return () => {
       if (hoverProbeRafRef.current !== null) {
-        cancelAnimationFrame(hoverProbeRafRef.current);
+        (hoverProbeWinRef.current ?? window).cancelAnimationFrame(hoverProbeRafRef.current);
+        hoverProbeRafRef.current = null;
+        hoverProbeWinRef.current = null;
       }
     };
   }, []);
@@ -551,13 +565,15 @@ export function ScopeViewport(props: ScopeViewportProps) {
   useEffect(() => {
     const el = stageRef.current;
     if (!el) return;
+    const viewWin = el.ownerDocument.defaultView ?? window;
+    const minH = props.pipMode ? 96 : 180;
     let rafId: number | null = null;
     const syncSize = (): void => {
       rafId = null;
       const r = el.getBoundingClientRect();
       const w = r.width > 10 ? Math.round(r.width) : 200;
-      const h = Math.max(180, Math.round(r.height));
-      const dpr = Math.min(window.devicePixelRatio || 1, 3);
+      const h = Math.max(minH, Math.round(r.height));
+      const dpr = Math.min(viewWin.devicePixelRatio || 1, 3);
       setSize((prev) =>
         prev.width === w && prev.height === h && prev.dpr === dpr
           ? prev
@@ -566,18 +582,18 @@ export function ScopeViewport(props: ScopeViewportProps) {
     };
     const scheduleSync = (): void => {
       if (rafId !== null) return;
-      rafId = requestAnimationFrame(syncSize);
+      rafId = viewWin.requestAnimationFrame(syncSize);
     };
     syncSize();
     const obs = new ResizeObserver(scheduleSync);
     obs.observe(el);
-    window.addEventListener("resize", scheduleSync);
+    viewWin.addEventListener("resize", scheduleSync);
     return () => {
-      if (rafId !== null) cancelAnimationFrame(rafId);
+      if (rafId !== null) viewWin.cancelAnimationFrame(rafId);
       obs.disconnect();
-      window.removeEventListener("resize", scheduleSync);
+      viewWin.removeEventListener("resize", scheduleSync);
     };
-  }, []);
+  }, [props.pipMode]);
 
   const waveformHistory = props.waveformHistory ?? null;
   const hasWaveformHistory = Boolean(waveformHistory);
@@ -622,6 +638,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
     if (isLcd) return;
     const canvas = scopeCanvasRef.current;
     if (!canvas) return;
+    const viewWin = canvas.ownerDocument.defaultView ?? window;
 
     let wheelRafId: number | null = null;
     const flushWheelView = (): void => {
@@ -631,7 +648,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
     const scheduleWheelView = (nextView: PlotView): void => {
       viewRef.current = nextView;
       if (wheelRafId === null) {
-        wheelRafId = requestAnimationFrame(flushWheelView);
+        wheelRafId = viewWin.requestAnimationFrame(flushWheelView);
       }
     };
 
@@ -713,7 +730,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
 
     canvas.addEventListener("wheel", handleNativeWheel, { passive: false });
     return () => {
-      if (wheelRafId !== null) cancelAnimationFrame(wheelRafId);
+      if (wheelRafId !== null) viewWin.cancelAnimationFrame(wheelRafId);
       canvas.removeEventListener("wheel", handleNativeWheel);
     };
   }, [isLcd]);
@@ -775,7 +792,8 @@ export function ScopeViewport(props: ScopeViewportProps) {
     const rect = canvas.getBoundingClientRect();
     const cssW = rect.width > 10 ? Math.round(rect.width) : size.width;
     const cssH = rect.height > 10 ? Math.round(rect.height) : size.height;
-    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const viewWin = canvas.ownerDocument.defaultView ?? window;
+    const dpr = Math.min(viewWin.devicePixelRatio || 1, 3);
     const targetW = Math.round(cssW * dpr);
     const targetH = Math.round(cssH * dpr);
     if (canvas.width !== targetW) canvas.width = targetW;
@@ -1390,9 +1408,11 @@ export function ScopeViewport(props: ScopeViewportProps) {
     onActiveViewChangeRef.current(nextView);
   };
 
+  const isPip = Boolean(props.pipMode);
+
   return (
-    <div className="viewport-col" inert={props.inert}>
-      {hasTopStrip && (
+    <div className={`viewport-col ${isPip ? "pip-viewport-col" : ""}`} inert={props.inert}>
+      {!isPip && hasTopStrip && (
         <div className="viewport-top-strip">
           {showPinnedBar && capture ? (
             <PinnedMetricsBar
@@ -1424,7 +1444,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
         </div>
       )}
 
-      {capture && !isLcd && !isXy && !isFft && !isUnitView(view) && (() => {
+      {!isPip && capture && !isLcd && !isXy && !isFft && !isUnitView(view) && (() => {
         const pal = getScopePalette(props.theme, props.ch1Color, props.ch2Color);
         const trigUnitX = captureTriggerUnitX(capture, scale, useVisibleSlice);
         const trigSrc = remoteState
@@ -1453,7 +1473,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
       })()}
 
       <div className="canvas-stage-row">
-        {showRemoteRails && remoteState && (() => {
+        {!isPip && showRemoteRails && remoteState && (() => {
           const pal = getScopePalette(props.theme, props.ch1Color, props.ch2Color);
           return (
             <RemoteAxisRail
@@ -1706,7 +1726,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
             </button>
           </div>
         )}
-        {props.focusMode && (
+        {!isPip && props.focusMode && (
           <div className="focus-controls" role="group" aria-label="Focus controls">
             {props.focusActions}
             {!isLcd && (
@@ -1744,6 +1764,15 @@ export function ScopeViewport(props: ScopeViewportProps) {
                 {props.fullscreen ? "Exit Fullscreen" : "Fullscreen"}
               </button>
             )}
+            {props.pipAvailable && props.onOpenPip && (
+              <button
+                type="button"
+                title="Open floating Picture-in-Picture window"
+                onClick={props.onOpenPip}
+              >
+                Pop out
+              </button>
+            )}
             <button
               type="button"
               title={props.focusShortcut ? `Focus Mode (${props.focusShortcut})` : "Focus Mode"}
@@ -1766,7 +1795,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
           </div>
         )}
         </div>
-        {showRemoteRails && remoteState && (() => {
+        {!isPip && showRemoteRails && remoteState && (() => {
           const pal = getScopePalette(props.theme, props.ch1Color, props.ch2Color);
           return (
             <RemoteAxisRail
@@ -1785,7 +1814,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
         })()}
       </div>
 
-      <div ref={viewportControlsRef} className="viewport-controls" data-tour="viewport-controls" data-help="viewport">
+      {!isPip && <div ref={viewportControlsRef} className="viewport-controls" data-tour="viewport-controls" data-help="viewport">
         {isLcd ? (
           <>
           <div className="viewport-controls-row">
@@ -1841,6 +1870,15 @@ export function ScopeViewport(props: ScopeViewportProps) {
             )
           )}
           <div className="viewport-controls-end" ref={controlsEndRef}>
+            {props.pipAvailable && props.onOpenPip && (
+              <button
+                type="button"
+                title="Open floating Picture-in-Picture window"
+                onClick={props.onOpenPip}
+              >
+                Pop out
+              </button>
+            )}
             <button
               type="button"
               title={props.focusShortcut ? `Focus Mode (${props.focusShortcut})` : "Focus Mode"}
@@ -2434,6 +2472,15 @@ export function ScopeViewport(props: ScopeViewportProps) {
                 </>
               )}
             </ViewportPopover>
+            {props.pipAvailable && props.onOpenPip && (
+              <button
+                type="button"
+                title="Open floating Picture-in-Picture window"
+                onClick={props.onOpenPip}
+              >
+                Pop out
+              </button>
+            )}
             <button
               type="button"
               title={props.focusShortcut ? `Focus Mode (${props.focusShortcut})` : "Focus Mode"}
@@ -2445,8 +2492,8 @@ export function ScopeViewport(props: ScopeViewportProps) {
             </div>
           </>
         )}
-      </div>
-      {waveformHistory && !historyFitsInline && historyExpanded && (
+      </div>}
+      {!isPip && waveformHistory && !historyFitsInline && historyExpanded && (
         <WaveformHistoryBar {...waveformHistory} />
       )}
     </div>
