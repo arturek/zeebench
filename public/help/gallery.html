@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>Gallery &amp; Export — zeebench Help</title>
+    <link rel="stylesheet" href="/help/help.css" />
+    <script src="/help/help.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-left">
+        <a class="brand" href="/help/index.html">zee<span>bench</span></a>
+        <span class="topbar-divider" aria-hidden="true"></span>
+        <span class="topbar-title">Gallery &amp; Export</span>
+      </div>
+      <div class="topbar-right">
+        <button type="button" class="btn" data-theme-toggle>Light theme</button>
+        <a class="btn" href="/">← Workbench</a>
+      </div>
+    </header>
+    <div class="layout">
+      <aside class="sidebar" aria-label="Help topics">
+        <div class="sidebar-group">
+          <h2 class="sidebar-heading">Guides</h2>
+          <nav>
+            <a href="/help/index.html">Overview</a>
+            <a href="/help/connection.html">USB Connection &amp; Link</a>
+            <a href="/help/capture.html">Capture &amp; Live</a>
+            <a href="/help/viewport.html">Stage, Zoom &amp; Display</a>
+            <a href="/help/math.html">Math Channels</a>
+            <a href="/help/protocol-decoder.html">Protocol Decoder</a>
+            <a href="/help/tools.html">Tools</a>
+            <a href="/help/inspector.html">Inspector</a>
+            <a href="/help/gallery.html">Gallery &amp; Export</a>
+            <a href="/help/dmm.html">Multimeter (DMM)</a>
+            <a href="/help/remote.html">Remote Control</a>
+            <a href="/help/more.html">More Menu</a>
+          </nav>
+        </div>
+        <div class="sidebar-group">
+          <h2 class="sidebar-heading">On this page</h2>
+          <nav>
+            <a href="#browse">Browse and search</a>
+            <a href="#folder">Linked folder</a>
+            <a href="#remove">Delete and undo</a>
+            <a href="#export">Open and export</a>
+            <a href="#log">Diagnostic Log</a>
+          </nav>
+        </div>
+      </aside>
+      <main class="content">
+        <h1>Saved Captures Gallery &amp; Export</h1>
+        <p class="lead">
+          The bottom bar selects and manages captures stored in this browser, opens files, and exports waveform data or rendered images.
+        </p>
+        <h2 id="browse">Browse and search</h2>
+        <p>
+          Open the Gallery popover to see saved captures and thumbnails. Filter by capture type or project, or search titles and device models. Select a card to make it active. Use <strong><svg class="inline-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.8h4.5A1.5 1.5 0 0 1 14 6.3v5.2A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z" /><path d="M8 7.5v3.5M6.25 9.25h3.5" /></svg>Project</strong> to create a project (which maps to a subfolder when a folder is linked). When a project is selected in the <strong>Project</strong> dropdown, new traces are saved into it automatically. Hover or focus a capture card to reveal its rename <svg class="inline-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.5 2.5a1.5 1.5 0 0 1 2.1 2.1L5.2 13 2 14l1-3.2z" /></svg>, move <svg class="inline-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.8h4.5A1.5 1.5 0 0 1 14 6.3v5.2A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z" /><path d="M6.5 9h3.5M8.5 7.5 10 9l-1.5 1.5" /></svg>, and delete (×) buttons. The previous and next buttons cycle through saved captures; keyboard shortcuts are configurable in More → Keyboard Shortcuts. The Gallery stays in local IndexedDB browser storage.
+        </p>
+        <h2 id="folder">Linked folder (Google Drive / OneDrive)</h2>
+        <p>
+          In Chromium browsers that support the File System Access API, click <strong><svg class="inline-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2-2a2.6 2.6 0 0 0-3.7-3.7L7.6 4.7" /><path d="M9.2 6.8a2.6 2.6 0 0 0-3.7 0l-2 2a2.6 2.6 0 0 0 3.7 3.7l1.2-1.2" /></svg>Link Folder…</strong> inside the Gallery popover to connect any local folder — including a folder synced by <strong>Google Drive for Desktop</strong>, <strong>Microsoft OneDrive</strong>, <strong>Dropbox</strong>, or ChromeOS Google Drive. All files stay on your device; ZeeBench does not connect to cloud APIs or upload captures.
+        </p>
+        <ul>
+          <li><strong>Auto-save &amp; auto-load:</strong> New waveform captures are saved as <code>.zbs</code> files and LCD screenshots as <code>.zwshot</code> files. Supported capture files in the root folder and one level of project subfolders are loaded into the Gallery automatically, while nested subfolders beyond one level and unrelated files (such as <code>.fls</code>, <code>.png</code>, or <code>.zip</code>) are ignored.</li>
+          <li><strong>Projects, rename &amp; move:</strong> Projects correspond 1-to-1 with subfolders inside your linked folder. Renaming a capture updates its filename (and embedded title in <code>.zbs</code> files); moving a capture moves its file between the root folder and project subfolders.</li>
+          <li><strong>Storage indicator:</strong> Each capture card shows <svg class="inline-icon ok" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.8h4.5A1.5 1.5 0 0 1 14 6.3v5.2A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z" /></svg> when saved in the linked folder, or <svg class="inline-icon muted" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="8" cy="4" rx="5" ry="2" /><path d="M3 4v8c0 1.1 2.24 2 5 2s5-.9 5-2V4" /><path d="M3 8c0 1.1 2.24 2 5 2s5-.9 5-2" /></svg> when stored only in temporary browser memory (IndexedDB).</li>
+          <li><strong><svg class="inline-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 11V3.5M5 6.5 8 3.5l3 3" /><path d="M2.5 11.5v1.2A1.3 1.3 0 0 0 3.8 14h8.4a1.3 1.3 0 0 0 1.3-1.3v-1.2" /></svg>Save N local:</strong> Copies any existing browser-only captures into the linked folder.</li>
+          <li><strong><svg class="inline-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9" /><path d="M13.5 3v3.2h-3.2" /></svg>Refresh:</strong> Re-scans the folder to pick up files added, changed, or removed by another device or sync client.</li>
+          <li><strong><svg class="inline-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2-2a2.6 2.6 0 0 0-3.7-3.7L7.6 4.7" /><path d="M9.2 6.8a2.6 2.6 0 0 0-3.7 0l-2 2a2.6 2.6 0 0 0 3.7 3.7l1.2-1.2" /></svg>Reconnect:</strong> Browsers ask to re-grant folder permission after a restart; click <strong>Reconnect</strong> to resume syncing.</li>
+          <li><strong><svg class="inline-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.8h4.5A1.5 1.5 0 0 1 14 6.3v5.2A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z" /><path d="M6.2 9h3.6M8.3 7.4 10 9l-1.7 1.6" /></svg>Change… / <svg class="inline-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 6.5 11.2 4.8a2.3 2.3 0 1 1 3.3 3.3l-1.7 1.7" /><path d="M6.5 9.5 4.8 11.2a2.3 2.3 0 1 1-3.3-3.3l1.7-1.7" /><path d="M3 3l10 10" /></svg>Unlink:</strong> Switch to a different folder or disconnect the current one without deleting any files on disk.</li>
+        </ul>
+        <p>
+          Deleting a synced capture removes its file from the linked folder (multi-record <code>.zwcap</code> files are kept until their last record is deleted). Click <strong>Undo</strong> to restore the capture and write it back to the folder. Clearing local browser data (via <strong>More → Privacy → Clear Local Browser Data</strong> — not a button in the Gallery popover) unlinks the folder without deleting files on disk.
+        </p>
+        <h2 id="remove">Delete and undo</h2>
+        <p>
+          Use the × button on a capture card to remove it. The confirmation status includes an <strong>Undo</strong> action for restoring the most recent deletion. Clearing browser data also removes locally stored captures.
+        </p>
+        <h2 id="export">Open and export</h2>
+        <p>
+          <strong>Open File…</strong> imports supported capture files. <strong>Save .…</strong> uses the selected default format. Export offers <code>.zbs</code> (Extensible), <code>.sr</code> (sigrok), or <code>.zwcap</code> (wm-tools), plus Save PNG, Copy PNG, and Export CSV. When multiple waveform captures are available, Save All .zwcap puts them in one archive. Some formats are unavailable for captures that do not contain the required waveform data. You can also drag supported files onto the waveform stage.
+        </p>
+        <h2 id="log">Diagnostic Log</h2>
+        <p>
+          <strong>Log</strong> opens the Diagnostic Log drawer for connection and operation messages. The unread count is shown on the button. Use <strong>Hide Log</strong> to close it. Diagnostic entries help explain failures but do not include an upload of your captures.
+        </p>
+        <div class="callout tip">
+          Capture data and exports are processed in the browser. Link a local or cloud-synced folder, or export important captures to disk; browsers may evict temporary local storage.
+        </div>
+        <footer class="page-footer">
+          <a href="/help/capture.html">← Capture &amp; Live</a>
+            <a href="/help/index.html">Help Index</a>
+        </footer>
+      </main>
+    </div>
+  </body>
+</html>

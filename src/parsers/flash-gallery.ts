@@ -117,14 +117,13 @@ export function parseFpgaPreviewTag(
 }
 
 /**
- * Validate and parse a 60 KiB (`0xF000`) ZeeTweak 5.1 flash-stored FPGA
- * waveform slot (`ZWFCAP\0\0` 64-byte header + `ZWDUMP\0\0` payload).
+ * Check for a committed legacy FPGA slot header without reading its payload.
  */
-export function parseFpgaFlashSlot(
+export function parseFpgaFlashSlotHeader(
   slotBytes: Uint8Array,
   expectedSlot?: number,
-): ParsedFpgaFlashSlot | null {
-  if (slotBytes.length < FPGA_SLOT_SIZE) return null;
+): { fpgaSlot: number; sequence: number; captureLen: number; captureCrc: number } | null {
+  if (slotBytes.length < FPGA_SLOT_HEADER_LEN) return null;
   if (
     !asciiMatches(slotBytes, 0, "ZWFCAP") ||
     slotBytes[6] !== 0 ||
@@ -157,6 +156,18 @@ export function parseFpgaFlashSlot(
     if (slotBytes[i] !== 0xff) return null;
   }
   if (crc32(slotBytes.subarray(0, 32)) !== headerCrc) return null;
+  return { fpgaSlot, sequence, captureLen, captureCrc };
+}
+
+/** Validate a legacy FPGA slot and decode the waveform it contains. */
+export function parseFpgaFlashSlot(
+  slotBytes: Uint8Array,
+  expectedSlot?: number,
+): ParsedFpgaFlashSlot | null {
+  if (slotBytes.length < FPGA_SLOT_SIZE) return null;
+  const header = parseFpgaFlashSlotHeader(slotBytes, expectedSlot);
+  if (!header) return null;
+  const { fpgaSlot, sequence, captureLen, captureCrc } = header;
 
   const rawZwDumpBytes = slotBytes.slice(
     FPGA_SLOT_HEADER_LEN,

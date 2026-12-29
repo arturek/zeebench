@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>Protocol Decoder — zeebench Help</title>
+    <link rel="stylesheet" href="/help/help.css" />
+    <script src="/help/help.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-left">
+        <a class="brand" href="/help/index.html">zee<span>bench</span></a>
+        <span class="topbar-divider" aria-hidden="true"></span>
+        <span class="topbar-title">Protocol Decoder</span>
+      </div>
+      <div class="topbar-right">
+        <button type="button" class="btn" data-theme-toggle>Light theme</button>
+        <a class="btn" href="/">← Workbench</a>
+      </div>
+    </header>
+    <div class="layout">
+      <aside class="sidebar" aria-label="Help topics">
+        <div class="sidebar-group">
+          <h2 class="sidebar-heading">Guides</h2>
+          <nav>
+            <a href="/help/index.html">Overview</a>
+            <a href="/help/connection.html">USB Connection &amp; Link</a>
+            <a href="/help/capture.html">Capture &amp; Live</a>
+            <a href="/help/viewport.html">Stage, Zoom &amp; Display</a>
+            <a href="/help/math.html">Math Channels</a>
+            <a href="/help/protocol-decoder.html">Protocol Decoder</a>
+            <a href="/help/tools.html">Tools</a>
+            <a href="/help/inspector.html">Inspector</a>
+            <a href="/help/gallery.html">Gallery &amp; Export</a>
+            <a href="/help/dmm.html">Multimeter (DMM)</a>
+            <a href="/help/remote.html">Remote Control</a>
+            <a href="/help/more.html">More Menu</a>
+          </nav>
+        </div>
+        <div class="sidebar-group">
+          <h2 class="sidebar-heading">On this page</h2>
+          <nav>
+            <a href="#setup">Choose a decoder</a>
+            <a href="#protocols">Protocols</a>
+            <a href="#packets">Decoded packets</a>
+          </nav>
+        </div>
+      </aside>
+      <main class="content">
+        <h1>Protocol Decoder</h1>
+        <p class="lead">
+          Decode digital activity in a captured waveform. Open the Protocol Decoder section in Inspector or use the decoder toggle in the viewport toolbar. Decoding runs locally on the capture.
+        </p>
+        <h2 id="setup">Choose a decoder and source</h2>
+        <p>
+          Select one of UART, I²C, SPI, PWM, 1-Wire, LED, or Modbus. Choose the source channel or channels shown for that decoder, then set its timing, polarity, framing, or threshold options. The available controls change with the selected protocol. If a capture has no useful sample rate or edges, adjust the threshold or capture a clearer waveform.
+        </p>
+        <h2 id="protocols">Protocol options</h2>
+        <ul>
+          <li>
+            <strong>UART:</strong> baud rate (including custom), parity, idle polarity, and signal channel. Inspect asynchronous serial bytes and framing errors.
+          </li>
+          <li>
+            <strong>I²C:</strong> assign SCL and SDA channels to decode start, address, data, ACK/NACK, and stop events.
+          </li>
+          <li>
+            <strong>SPI:</strong> select source channels, SPI mode (clock polarity/phase), and bit order.
+          </li>
+          <li>
+            <strong>PWM:</strong> decode pulse frequency and duty cycle from the selected input.
+          </li>
+          <li>
+            <strong>1-Wire:</strong> choose a device profile (including DS18B20) to interpret reset/presence, ROM, and supported command data.
+          </li>
+          <li>
+            <strong>LED:</strong> decode WS2812/SK6812 pulse timing; choose the LED byte order to interpret pixel colors.
+          </li>
+          <li>
+            <strong>Modbus:</strong> set input channels, baud rate (standard or custom), framing, and idle polarity. Differential input can use the differential threshold; single-ended inputs have per-channel thresholds. RTU frame CRC status is shown with decoded content.
+          </li>
+        </ul>
+        <h2 id="packets">Decoded packets and zoom</h2>
+        <p>
+          Decoded events appear as selectable packet rows. Click a packet to focus the waveform on its time range; click again or use the viewport zoom controls to inspect its edges. Copy buttons copy supported decoded values. Decoder results depend on the visible capture, threshold, sample timing, and selected source channels.
+        </p>
+        <div class="callout tip">
+          <strong>Try examples:</strong> Open <a href="/help/tools.html#demos">Tools → Demo Traces</a> for UART + PWM, I²C, 1-Wire, LED, and Modbus captures.
+        </div>
+        <footer class="page-footer">
+          <a href="/help/inspector.html">← Inspector</a>
+            <a href="/help/index.html">Help Index</a>
+        </footer>
+      </main>
+    </div>
+  </body>
+</html>

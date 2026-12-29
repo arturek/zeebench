@@ -23,6 +23,7 @@ export const FLS_TYPE_APP = 1;
 // DSO3D12 W806 1 MB flash memory map boundaries
 export const DSO_FLASH_BASE = 0x08000000;
 export const DSO_APP_HEADER_ADDR = 0x08010000;
+export const DSO_LEGACY_FPGA_SLOT0_ADDR = 0x08087000;
 export const DSO_PERSIST_START = 0x08096000;
 export const DSO_BOOT_TAIL_ADDR = 0x080ff000;
 export const DSO_FLASH_END = 0x08100000;
@@ -251,6 +252,10 @@ export async function validateFlsFirmware(
     } else if (appRecord.spanEnd > DSO_PERSIST_START) {
       errors.push(
         `App span ends at ${hexAddr(appRecord.spanEnd)}, overlapping persistent calibration & settings at ${hexAddr(DSO_PERSIST_START)}`,
+      );
+    } else if (appRecord.spanEnd > DSO_LEGACY_FPGA_SLOT0_ADDR) {
+      warnings.push(
+        `App span ends at ${hexAddr(appRecord.spanEnd)}, extending past ${hexAddr(DSO_LEGACY_FPGA_SLOT0_ADDR)} into legacy ZeeTweak 5.1 FPGA Slot 0. Boot the scope normally first to check if you need to save or export any capture there before flashing; calibration, settings, screenshots, and upper FPGA slots are unaffected.`,
       );
     }
   }

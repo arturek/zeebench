@@ -3,7 +3,8 @@
  * for the big-readout measurement HUD and Auto-Measurements table.
  */
 
-import { computeChannelStats, type WaveformChannel } from "./capture.ts";
+import { computeCursorGatedMeasurements } from "../dsp/gated.ts";
+import { computeChannelStats, type CaptureItem, type WaveformChannel } from "./capture.ts";
 import type { ChannelMeasurements } from "../parsers/screenshot.ts";
 import {
   formatDuty,
@@ -121,5 +122,51 @@ export function computeFallbackMeasurements(
     negWidthS: Number.NaN,
     posDutyPct: Number.NaN,
     negDutyPct: Number.NaN,
+  };
+}
+
+/**
+ * Compute full auto-measurements from a waveform channel (e.g., when ERES filtering is active
+ * and device-reported measurements no longer reflect the filtered trace).
+ */
+export function computeChannelMeasurements(
+  capture: CaptureItem,
+  ch: WaveformChannel | null,
+  useVisibleSlice: boolean,
+  vPerDiv: number,
+  vOffset: number,
+  totalTimeS: number,
+): ChannelMeasurements | null {
+  if (!ch) return null;
+  const gated = computeCursorGatedMeasurements(
+    capture,
+    ch,
+    0,
+    1,
+    useVisibleSlice,
+    vPerDiv,
+    vOffset,
+    totalTimeS,
+  );
+  if (!gated) {
+    return computeFallbackMeasurements(ch, vPerDiv, vOffset);
+  }
+  const hasDuty = Number.isFinite(gated.dutyPct);
+  const hasPeriod = Number.isFinite(gated.periodS);
+  return {
+    freqHz: gated.freqHz,
+    periodS: gated.periodS,
+    pkPkV: gated.pkPkV,
+    amplitudeV: gated.topV - gated.baseV,
+    maxV: gated.maxV,
+    minV: gated.minV,
+    topV: gated.topV,
+    baseV: gated.baseV,
+    avgV: gated.meanV,
+    rmsV: gated.rmsV,
+    posWidthS: hasPeriod && hasDuty ? (gated.periodS * gated.dutyPct) / 100 : Number.NaN,
+    negWidthS: hasPeriod && hasDuty ? (gated.periodS * (100 - gated.dutyPct)) / 100 : Number.NaN,
+    posDutyPct: gated.dutyPct,
+    negDutyPct: hasDuty ? 100 - gated.dutyPct : Number.NaN,
   };
 }

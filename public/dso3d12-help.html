@@ -2727,6 +2727,25 @@
   modeLayoutObserver.observe(modeTabsEl);
   window.addEventListener("scroll", updateModeVisibility, { passive: true });
 
+  document.querySelectorAll('a[href="/"]').forEach((link) => {
+    link.addEventListener("click", (e) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+        return;
+      }
+      try {
+        if (window.opener && !window.opener.closed && window.opener.name) {
+          const win = window.open("", window.opener.name);
+          if (win) {
+            e.preventDefault();
+            win.focus();
+          }
+        }
+      } catch {
+        // fall back to normal navigation
+      }
+    });
+  });
+
   initTheme();
   renderAll();
   updateTopbarLayout();

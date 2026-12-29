@@ -67,6 +67,8 @@ self.addEventListener("fetch", (event) => {
   let path = url.pathname;
   if (path === "/index.html") path = "/";
   if (path === "/privacy" || path === "/dso3d12-help") path += ".html";
+  else if (path === "/help" || path === "/help/") path = "/help/index.html";
+  else if (path.startsWith("/help/") && !path.includes(".")) path += ".html";
   if (!shell.paths.includes(path)) return;
 
   event.respondWith(

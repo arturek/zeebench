@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   RELEASE_DEVICES,
   featureIds,
@@ -20,6 +20,91 @@ interface WhatsNewProps {
 }
 
 const dateFormat = new Intl.DateTimeFormat("en-GB", { dateStyle: "long", timeZone: "UTC" });
+
+function renderWhatsNewIcon(token: string, key: string): ReactNode | null {
+  const svgProps = {
+    viewBox: "0 0 16 16",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.6,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+    "aria-hidden": true,
+  };
+  switch (token) {
+    case ":folder-ok:":
+      return (
+        <svg key={key} className="whats-new-inline-icon ok" {...svgProps}>
+          <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.8h4.5A1.5 1.5 0 0 1 14 6.3v5.2A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z" />
+        </svg>
+      );
+    case ":db:":
+      return (
+        <svg key={key} className="whats-new-inline-icon muted" {...svgProps}>
+          <ellipse cx="8" cy="4" rx="5" ry="2" />
+          <path d="M3 4v8c0 1.1 2.24 2 5 2s5-.9 5-2V4" />
+          <path d="M3 8c0 1.1 2.24 2 5 2s5-.9 5-2" />
+        </svg>
+      );
+    case ":folder-plus:":
+      return (
+        <svg key={key} className="whats-new-inline-icon" {...svgProps}>
+          <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.8h4.5A1.5 1.5 0 0 1 14 6.3v5.2A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z" />
+          <path d="M8 7.5v3.5M6.25 9.25h3.5" />
+        </svg>
+      );
+    case ":pencil:":
+      return (
+        <svg key={key} className="whats-new-inline-icon" {...svgProps}>
+          <path d="M11.5 2.5a1.5 1.5 0 0 1 2.1 2.1L5.2 13 2 14l1-3.2z" />
+        </svg>
+      );
+    case ":folder-move:":
+      return (
+        <svg key={key} className="whats-new-inline-icon" {...svgProps}>
+          <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.8h4.5A1.5 1.5 0 0 1 14 6.3v5.2A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z" />
+          <path d="M6.5 9h3.5M8.5 7.5 10 9l-1.5 1.5" />
+        </svg>
+      );
+    case ":upload:":
+      return (
+        <svg key={key} className="whats-new-inline-icon" {...svgProps}>
+          <path d="M8 11V3.5M5 6.5 8 3.5l3 3" />
+          <path d="M2.5 11.5v1.2A1.3 1.3 0 0 0 3.8 14h8.4a1.3 1.3 0 0 0 1.3-1.3v-1.2" />
+        </svg>
+      );
+    case ":refresh:":
+      return (
+        <svg key={key} className="whats-new-inline-icon" {...svgProps}>
+          <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9" />
+          <path d="M13.5 3v3.2h-3.2" />
+        </svg>
+      );
+    case ":link:":
+      return (
+        <svg key={key} className="whats-new-inline-icon" {...svgProps}>
+          <path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2-2a2.6 2.6 0 0 0-3.7-3.7L7.6 4.7" />
+          <path d="M9.2 6.8a2.6 2.6 0 0 0-3.7 0l-2 2a2.6 2.6 0 0 0 3.7 3.7l1.2-1.2" />
+        </svg>
+      );
+    case ":unlink:":
+      return (
+        <svg key={key} className="whats-new-inline-icon" {...svgProps}>
+          <path d="M9.5 6.5 11.2 4.8a2.3 2.3 0 1 1 3.3 3.3l-1.7 1.7" />
+          <path d="M6.5 9.5 4.8 11.2a2.3 2.3 0 1 1-3.3-3.3l1.7-1.7" />
+          <path d="M3 3l10 10" />
+        </svg>
+      );
+    default:
+      return null;
+  }
+}
+
+function renderWhatsNewText(text: string): ReactNode {
+  if (!text.includes(":")) return text;
+  const parts = text.split(/(:[a-z-]+:)/g);
+  return parts.map((part, idx) => renderWhatsNewIcon(part, `icon-${idx}`) ?? part);
+}
 
 function streamsSummary(enabledDevices: readonly ReleaseDevice[]): string {
   const active = RELEASE_DEVICES.filter((device) => enabledDevices.includes(device));
@@ -112,7 +197,7 @@ export function WhatsNewModal({
           if (event.target === event.currentTarget) onClose();
         }}
       >
-        <div className="modal-card">
+        <div className="modal-card" data-help="more">
           <div className="modal-header">
             <h2 id="whats-new-title">What's New</h2>
             {hasDeviceUpdates && (
@@ -167,7 +252,7 @@ export function WhatsNewModal({
                         <span className="badge" key={device}>{DEVICE_FAMILY_LABELS[device]}</span>)}
                       {!seenOnOpen.current.includes(feature.id) && <span className="release-new">New</span>}
                     </h3>
-                    <p>{feature.summary}</p>
+                    <p>{renderWhatsNewText(feature.summary)}</p>
                     {availableTours.has(feature.id) && (
                       <button
                         type="button"
@@ -180,11 +265,11 @@ export function WhatsNewModal({
                       </button>
                     )}
                     {feature.tour && !availableTours.has(feature.id) ? (
-                      feature.details?.map((text) => <p key={text}>{text}</p>)
+                      feature.details?.map((text) => <p key={text}>{renderWhatsNewText(text)}</p>)
                     ) : !!feature.details?.length && (
                       <details>
                         <summary>Learn more</summary>
-                        {feature.details.map((text) => <p key={text}>{text}</p>)}
+                        {feature.details.map((text) => <p key={text}>{renderWhatsNewText(text)}</p>)}
                       </details>
                     )}
                   </article>

@@ -3,6 +3,16 @@ import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { DensityRenderer } from "../plot/density-renderer.ts";
 import {
+  ERES_LEVELS,
+  estimateEresCutoffHz,
+  getEresLevel,
+  isEresActive,
+  normalizeEresBits,
+  resolveCaptureSampleRateHz,
+  type EresConfig,
+} from "../dsp/eres.ts";
+import { formatFreq } from "../parsers/units.ts";
+import {
   FFT_WINDOWS,
   type FftConfig,
   type FftResult,
@@ -22,7 +32,14 @@ import {
 } from "../dsp/protocol-decode.ts";
 import type { PlotMode, XyData } from "../dsp/xy.ts";
 import type { TransportMode } from "../transport/platform.ts";
-import { captureZeroOffsetPx, getSampleCount, type CaptureItem, type ResolvedScale } from "../model/capture.ts";
+import {
+  captureTriggerUnitX,
+  captureZeroOffsetPx,
+  getSampleCount,
+  type CaptureItem,
+  type ResolvedScale,
+  type TimeZeroMode,
+} from "../model/capture.ts";
 import type { MetricKey } from "../model/metrics.ts";
 import {
   hasOnlyWaveformEnvelopes,
@@ -73,6 +90,7 @@ import {
   unitYToGridPx,
   type CursorState,
   type EnvelopeStyle,
+  type HoverProbePoint,
   type HoveredCursor,
   type PlotRect,
   type RemoteCanvasOverlay,
@@ -108,7 +126,12 @@ export interface ScopeViewportProps {
   fullscreenAvailable: boolean;
   fullscreenError: string;
   onToggleFullscreen: () => void;
+  pipMode?: boolean;
+  pipAvailable?: boolean;
+  onOpenPip?: () => void;
   capture: CaptureItem | null;
+  rawCapture: CaptureItem | null;
+  measurementCapture: CaptureItem | null;
   scale: ResolvedScale;
   plotMode: PlotMode;
   xySwapAxes: boolean;
@@ -132,16 +155,20 @@ export interface ScopeViewportProps {
   showCh1: boolean;
   showCh2: boolean;
   showScales: boolean;
+  showHoverProbe: boolean;
   showBigReadouts: boolean;
   pinnedMetrics: readonly MetricKey[];
   showDeviceX: boolean;
   showDeviceY: boolean;
   useVisibleSlice: boolean;
+  timeZeroMode: TimeZeroMode;
   theme: "dark" | "light";
   ch1Color: string | null;
   ch2Color: string | null;
   mathChannels: readonly MathChannelConfig[];
   mathTraces: readonly ComputedMathTrace[];
+  eresConfig: EresConfig;
+  eresBadge: string | null;
   protocolConfig: ProtocolDecodeConfig;
   protocolResult: ProtocolDecodeResult | null;
   cursors: CursorState;
@@ -175,6 +202,7 @@ export interface ScopeViewportProps {
   onToggleXySwapAxes: () => void;
   onFftConfigChange: (next: FftConfig) => void;
   onToggleProtocol: (enabled: boolean) => void;
+  onEresConfigChange: (next: EresConfig) => void;
   onViewChange: (next: PlotView) => void;
   onXyViewChange: (next: PlotView) => void;
   onFftViewChange: (next: PlotView) => void;
@@ -196,9 +224,11 @@ export interface ScopeViewportProps {
   onClearPersistence: () => void;
   onCanvasFontScaleChange: (scale: number) => void;
   onToggleScales: (val: boolean) => void;
+  onToggleHoverProbe: (val: boolean) => void;
   onToggleBigReadouts: (val: boolean) => void;
   onTogglePinnedMetric: (key: MetricKey) => void;
   onToggleVisibleSlice: (val: boolean) => void;
+  onTimeZeroModeChange: (mode: TimeZeroMode) => void;
   onFilesDropped: (files: FileList) => void;
 }
 
@@ -259,9 +289,11 @@ export function ScopeViewport(props: ScopeViewportProps) {
     showCh1,
     showCh2,
     showScales,
+    showHoverProbe,
     showDeviceX,
     showDeviceY,
     useVisibleSlice,
+    timeZeroMode,
     cursors,
   } = props;
 
@@ -310,7 +342,56 @@ export function ScopeViewport(props: ScopeViewportProps) {
   const [showVertScaleSlider, setShowVertScaleSlider] = useState(false);
   const [hoverCursorCss, setHoverCursorCss] = useState<string>("crosshair");
   const [hoveredCursor, setHoveredCursor] = useState<HoveredCursor | null>(null);
+  const [hoverProbe, setHoverProbe] = useState<HoverProbePoint | null>(null);
   const [hoveredRemoteHandle, setHoveredRemoteHandle] = useState<RemoteHandleKind | null>(null);
+  const showHoverProbeRef = useRef(showHoverProbe);
+  showHoverProbeRef.current = showHoverProbe;
+  const hoverProbeWinRef = useRef<Window | null>(null);
+  const getViewWindow = (): Window =>
+    stageRef.current?.ownerDocument.defaultView ??
+    scopeCanvasRef.current?.ownerDocument.defaultView ??
+    window;
+  const hoverProbeRafRef = useRef<number | null>(null);
+  const pendingHoverProbeRef = useRef<HoverProbePoint | null>(null);
+
+  const scheduleHoverProbe = (next: HoverProbePoint | null): void => {
+    pendingHoverProbeRef.current = next;
+    if (hoverProbeRafRef.current !== null) return;
+    const viewWin = getViewWindow();
+    hoverProbeWinRef.current = viewWin;
+    hoverProbeRafRef.current = viewWin.requestAnimationFrame(() => {
+      hoverProbeRafRef.current = null;
+      hoverProbeWinRef.current = null;
+      const target = pendingHoverProbeRef.current;
+      setHoverProbe((prev) => {
+        if (!target && !prev) return prev;
+        if (target && prev && Math.abs(target.sx - prev.sx) < 1e-4 && Math.abs(target.sy - prev.sy) < 1e-4) {
+          return prev;
+        }
+        return target;
+      });
+    });
+  };
+
+  const clearHoverProbeNow = (): void => {
+    pendingHoverProbeRef.current = null;
+    if (hoverProbeRafRef.current !== null) {
+      (hoverProbeWinRef.current ?? window).cancelAnimationFrame(hoverProbeRafRef.current);
+      hoverProbeWinRef.current = null;
+      hoverProbeRafRef.current = null;
+    }
+    setHoverProbe((prev) => (prev !== null ? null : prev));
+  };
+
+  useEffect(() => {
+    return () => {
+      if (hoverProbeRafRef.current !== null) {
+        (hoverProbeWinRef.current ?? window).cancelAnimationFrame(hoverProbeRafRef.current);
+        hoverProbeRafRef.current = null;
+        hoverProbeWinRef.current = null;
+      }
+    };
+  }, []);
   const [historyFitsInline, setHistoryFitsInline] = useState(false);
   const [historyExpanded, setHistoryExpanded] = useState(false);
   const prevReviewingHistoryRef = useRef(false);
@@ -428,6 +509,12 @@ export function ScopeViewport(props: ScopeViewportProps) {
   } | null>(null);
 
   const isLcd = capture?.kind === "lcd-screenshot" && capture.lcd !== null;
+
+  useEffect(() => {
+    if (!showHoverProbe || isLcd || !capture) {
+      clearHoverProbeNow();
+    }
+  }, [showHoverProbe, isLcd, capture]);
   const showEmptyWelcome =
     !isLcd &&
     !isXy &&
@@ -478,13 +565,15 @@ export function ScopeViewport(props: ScopeViewportProps) {
   useEffect(() => {
     const el = stageRef.current;
     if (!el) return;
+    const viewWin = el.ownerDocument.defaultView ?? window;
+    const minH = props.pipMode ? 96 : 180;
     let rafId: number | null = null;
     const syncSize = (): void => {
       rafId = null;
       const r = el.getBoundingClientRect();
       const w = r.width > 10 ? Math.round(r.width) : 200;
-      const h = Math.max(180, Math.round(r.height));
-      const dpr = Math.min(window.devicePixelRatio || 1, 3);
+      const h = Math.max(minH, Math.round(r.height));
+      const dpr = Math.min(viewWin.devicePixelRatio || 1, 3);
       setSize((prev) =>
         prev.width === w && prev.height === h && prev.dpr === dpr
           ? prev
@@ -493,18 +582,18 @@ export function ScopeViewport(props: ScopeViewportProps) {
     };
     const scheduleSync = (): void => {
       if (rafId !== null) return;
-      rafId = requestAnimationFrame(syncSize);
+      rafId = viewWin.requestAnimationFrame(syncSize);
     };
     syncSize();
     const obs = new ResizeObserver(scheduleSync);
     obs.observe(el);
-    window.addEventListener("resize", scheduleSync);
+    viewWin.addEventListener("resize", scheduleSync);
     return () => {
-      if (rafId !== null) cancelAnimationFrame(rafId);
+      if (rafId !== null) viewWin.cancelAnimationFrame(rafId);
       obs.disconnect();
-      window.removeEventListener("resize", scheduleSync);
+      viewWin.removeEventListener("resize", scheduleSync);
     };
-  }, []);
+  }, [props.pipMode]);
 
   const waveformHistory = props.waveformHistory ?? null;
   const hasWaveformHistory = Boolean(waveformHistory);
@@ -549,6 +638,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
     if (isLcd) return;
     const canvas = scopeCanvasRef.current;
     if (!canvas) return;
+    const viewWin = canvas.ownerDocument.defaultView ?? window;
 
     let wheelRafId: number | null = null;
     const flushWheelView = (): void => {
@@ -558,7 +648,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
     const scheduleWheelView = (nextView: PlotView): void => {
       viewRef.current = nextView;
       if (wheelRafId === null) {
-        wheelRafId = requestAnimationFrame(flushWheelView);
+        wheelRafId = viewWin.requestAnimationFrame(flushWheelView);
       }
     };
 
@@ -640,7 +730,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
 
     canvas.addEventListener("wheel", handleNativeWheel, { passive: false });
     return () => {
-      if (wheelRafId !== null) cancelAnimationFrame(wheelRafId);
+      if (wheelRafId !== null) viewWin.cancelAnimationFrame(wheelRafId);
       canvas.removeEventListener("wheel", handleNativeWheel);
     };
   }, [isLcd]);
@@ -702,7 +792,8 @@ export function ScopeViewport(props: ScopeViewportProps) {
     const rect = canvas.getBoundingClientRect();
     const cssW = rect.width > 10 ? Math.round(rect.width) : size.width;
     const cssH = rect.height > 10 ? Math.round(rect.height) : size.height;
-    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const viewWin = canvas.ownerDocument.defaultView ?? window;
+    const dpr = Math.min(viewWin.devicePixelRatio || 1, 3);
     const targetW = Math.round(cssW * dpr);
     const targetH = Math.round(cssH * dpr);
     if (canvas.width !== targetW) canvas.width = targetW;
@@ -722,11 +813,13 @@ export function ScopeViewport(props: ScopeViewportProps) {
         useVisibleSlice,
         cursors,
         hoveredCursor,
+        hoverProbe: showHoverProbe ? hoverProbe : null,
         theme: props.theme,
         ch1Color: props.ch1Color,
         ch2Color: props.ch2Color,
         persistence,
         fontScale,
+        eresBadge: props.eresBadge,
       });
     } else if (isFft) {
       plotRectRef.current = renderFftCanvas(ctx, cssW, cssH, {
@@ -741,6 +834,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
         useVisibleSlice,
         cursors,
         hoveredCursor,
+        hoverProbe: showHoverProbe ? hoverProbe : null,
         theme: props.theme,
         ch1Color: props.ch1Color,
         ch2Color: props.ch2Color,
@@ -763,8 +857,10 @@ export function ScopeViewport(props: ScopeViewportProps) {
         showDeviceX,
         showDeviceY,
         useVisibleSlice,
+        timeZeroMode,
         cursors,
         hoveredCursor,
+        hoverProbe: showHoverProbe ? hoverProbe : null,
         remoteOverlay,
         theme: props.theme,
         ch1Color: props.ch1Color,
@@ -774,6 +870,10 @@ export function ScopeViewport(props: ScopeViewportProps) {
         persistence,
         fontScale,
         suppressEmptyHint: !capture || getSampleCount(capture) === 0,
+        rawCapture: props.rawCapture,
+        measurementCapture: props.measurementCapture,
+        showRawGhost: props.eresConfig.showRawGhost,
+        eresBadge: props.eresBadge,
       };
       const draw = () => {
         plotRectRef.current = renderScopeCanvas(ctx, cssW, cssH, options, densityRenderer.current);
@@ -808,11 +908,15 @@ export function ScopeViewport(props: ScopeViewportProps) {
     showCh1,
     showCh2,
     showScales,
+    showHoverProbe,
     showDeviceX,
     showDeviceY,
     useVisibleSlice,
+    timeZeroMode,
     cursors,
     hoveredCursor,
+    hoverProbe,
+    showHoverProbe,
     hoveredRemoteHandle,
     remoteDraft,
     remoteState,
@@ -825,6 +929,10 @@ export function ScopeViewport(props: ScopeViewportProps) {
     props.ch2Color,
     props.mathTraces,
     props.protocolResult,
+    props.rawCapture,
+    props.measurementCapture,
+    props.eresConfig.showRawGhost,
+    props.eresBadge,
   ]);
 
   const localPoint = (clientX: number, clientY: number): { x: number; y: number } => {
@@ -996,6 +1104,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
     if (e.button === 1 || e.button === 2) {
       e.preventDefault();
       e.currentTarget.setPointerCapture(e.pointerId);
+      clearHoverProbeNow();
       dragRef.current = { kind: "pan", startX: pt.x, startY: pt.y, startView: curView };
       setHoverCursorCss("grabbing");
       return;
@@ -1006,6 +1115,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
     // 0. Check direct hit on draggable ground ('1'/'2') or remote trigger ('T') handles
     const remoteHit = hitTestRemoteHandle(pt.x, pt.y);
     if (remoteHit) {
+      clearHoverProbeNow();
       const ro = remoteOverlayRef.current;
       const isLocal = Boolean(ro.localMode);
       const nowHit = performance.now();
@@ -1087,6 +1197,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
     const hit = hitTestCursor(pt.x, pt.y);
     if (hit.xWhich || hit.yWhich) {
       e.currentTarget.setPointerCapture(e.pointerId);
+      clearHoverProbeNow();
       dragRef.current = { kind: "cursor", xWhich: hit.xWhich, yWhich: hit.yWhich };
       setHoveredCursor({ xWhich: hit.xWhich, yWhich: hit.yWhich });
       const next = { ...curCursors };
@@ -1108,6 +1219,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
     // 2. If zoomed in, left-dragging anywhere else pans smoothly
     if (!isUnitView(curView)) {
       e.currentTarget.setPointerCapture(e.pointerId);
+      clearHoverProbeNow();
       dragRef.current = { kind: "pan", startX: pt.x, startY: pt.y, startView: curView };
       setHoverCursorCss("grabbing");
       return;
@@ -1173,6 +1285,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
       if (rHit) {
         setHoveredRemoteHandle(rHit);
         setHoveredCursor(null);
+        scheduleHoverProbe(null);
         setHoverCursorCss("ns-resize");
         return;
       }
@@ -1183,6 +1296,21 @@ export function ScopeViewport(props: ScopeViewportProps) {
         if (prev?.xWhich === hit.xWhich && prev?.yWhich === hit.yWhich) return prev;
         return hit.xWhich || hit.yWhich ? { xWhich: hit.xWhich, yWhich: hit.yWhich } : null;
       });
+      const inPlot = pt.x >= rect.left && pt.x <= rect.right && pt.y >= rect.top && pt.y <= rect.bottom;
+      if (
+        !showHoverProbeRef.current ||
+        !captureRef.current ||
+        !inPlot ||
+        hit.xWhich ||
+        hit.yWhich
+      ) {
+        scheduleHoverProbe(null);
+      } else {
+        scheduleHoverProbe({
+          sx: Math.max(0, Math.min(1, (pt.x - rect.left) / Math.max(1, rect.width))),
+          sy: Math.max(0, Math.min(1, (pt.y - rect.top) / Math.max(1, rect.height))),
+        });
+      }
       return;
     }
 
@@ -1254,6 +1382,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
   };
 
   const handlePointerLeave = (): void => {
+    clearHoverProbeNow();
     if (!dragRef.current) {
       setHoveredCursor(null);
       setHoveredRemoteHandle(null);
@@ -1279,13 +1408,15 @@ export function ScopeViewport(props: ScopeViewportProps) {
     onActiveViewChangeRef.current(nextView);
   };
 
+  const isPip = Boolean(props.pipMode);
+
   return (
-    <div className="viewport-col" inert={props.inert}>
-      {hasTopStrip && (
+    <div className={`viewport-col ${isPip ? "pip-viewport-col" : ""}`} inert={props.inert}>
+      {!isPip && hasTopStrip && (
         <div className="viewport-top-strip">
           {showPinnedBar && capture ? (
             <PinnedMetricsBar
-              capture={capture}
+              capture={props.measurementCapture ?? capture}
               scale={scale}
               plotMode={plotMode}
               xyData={xyData}
@@ -1293,6 +1424,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
               showCh1={showCh1}
               showCh2={showCh2}
               useVisibleSlice={useVisibleSlice}
+              eresConfig={props.eresConfig}
               theme={props.theme}
               mathTraces={props.mathTraces}
               cursors={cursors}
@@ -1312,24 +1444,36 @@ export function ScopeViewport(props: ScopeViewportProps) {
         </div>
       )}
 
-      {capture && !isLcd && !isXy && !isFft && !isUnitView(view) && (
-        <ZoomMinimap
-          capture={capture}
-          view={view}
-          showCh1={showCh1}
-          showCh2={showCh2}
-          useVisibleSlice={useVisibleSlice}
-          cursors={cursors}
-          theme={props.theme}
-          ch1Color={props.ch1Color}
-          ch2Color={props.ch2Color}
-          mathTraces={props.mathTraces}
-          onViewChange={props.onViewChange}
-        />
-      )}
+      {!isPip && capture && !isLcd && !isXy && !isFft && !isUnitView(view) && (() => {
+        const pal = getScopePalette(props.theme, props.ch1Color, props.ch2Color);
+        const trigUnitX = captureTriggerUnitX(capture, scale, useVisibleSlice);
+        const trigSrc = remoteState
+          ? remoteOverlay.trigSource
+          : capture.scopeState?.triggerSource === "CH2"
+            ? 1
+            : 0;
+        const trigColor = trigSrc === 1 ? pal.ch2 : pal.ch1;
+        return (
+          <ZoomMinimap
+            capture={capture}
+            view={view}
+            showCh1={showCh1}
+            showCh2={showCh2}
+            useVisibleSlice={useVisibleSlice}
+            cursors={cursors}
+            theme={props.theme}
+            ch1Color={props.ch1Color}
+            ch2Color={props.ch2Color}
+            mathTraces={props.mathTraces}
+            triggerUnitX={trigUnitX}
+            triggerColor={trigColor}
+            onViewChange={props.onViewChange}
+          />
+        );
+      })()}
 
       <div className="canvas-stage-row">
-        {showRemoteRails && remoteState && (() => {
+        {!isPip && showRemoteRails && remoteState && (() => {
           const pal = getScopePalette(props.theme, props.ch1Color, props.ch2Color);
           return (
             <RemoteAxisRail
@@ -1350,6 +1494,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
           ref={stageRef}
           className={`canvas-stage ${dragOver ? "drag-over" : ""}`}
         data-tour="stage"
+        data-help="viewport-gestures"
         onDragOver={(e) => {
           e.preventDefault();
           setDragOver(true);
@@ -1581,7 +1726,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
             </button>
           </div>
         )}
-        {props.focusMode && (
+        {!isPip && props.focusMode && (
           <div className="focus-controls" role="group" aria-label="Focus controls">
             {props.focusActions}
             {!isLcd && (
@@ -1619,6 +1764,16 @@ export function ScopeViewport(props: ScopeViewportProps) {
                 {props.fullscreen ? "Exit Fullscreen" : "Fullscreen"}
               </button>
             )}
+            {props.pipAvailable && props.onOpenPip && (
+              <button
+                type="button"
+                title="Open floating Picture-in-Picture window"
+                data-tour="pip-pop-out"
+                onClick={props.onOpenPip}
+              >
+                Pop out
+              </button>
+            )}
             <button
               type="button"
               title={props.focusShortcut ? `Focus Mode (${props.focusShortcut})` : "Focus Mode"}
@@ -1641,7 +1796,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
           </div>
         )}
         </div>
-        {showRemoteRails && remoteState && (() => {
+        {!isPip && showRemoteRails && remoteState && (() => {
           const pal = getScopePalette(props.theme, props.ch1Color, props.ch2Color);
           return (
             <RemoteAxisRail
@@ -1660,7 +1815,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
         })()}
       </div>
 
-      <div ref={viewportControlsRef} className="viewport-controls" data-tour="viewport-controls">
+      {!isPip && <div ref={viewportControlsRef} className="viewport-controls" data-tour="viewport-controls" data-help="viewport">
         {isLcd ? (
           <>
           <div className="viewport-controls-row">
@@ -1716,6 +1871,16 @@ export function ScopeViewport(props: ScopeViewportProps) {
             )
           )}
           <div className="viewport-controls-end" ref={controlsEndRef}>
+            {props.pipAvailable && props.onOpenPip && (
+              <button
+                type="button"
+                title="Open floating Picture-in-Picture window"
+                data-tour={props.focusMode ? undefined : "pip-pop-out"}
+                onClick={props.onOpenPip}
+              >
+                Pop out
+              </button>
+            )}
             <button
               type="button"
               title={props.focusShortcut ? `Focus Mode (${props.focusShortcut})` : "Focus Mode"}
@@ -1730,7 +1895,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
           <>
             <div className="viewport-controls-row" role="group" aria-label="Quick waveform controls">
               <div className="viewport-controls-row-inner" ref={controlsContentRef}>
-              <div className="ch-toggle-group">
+              <div className="ch-toggle-group" data-help="viewport-channels">
                 <label className="check-label">
                   <input
                     type="checkbox"
@@ -1746,7 +1911,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
                   onChange={props.onCh1ColorChange}
                 />
               </div>
-              <div className="ch-toggle-group">
+              <div className="ch-toggle-group" data-help="viewport-channels">
                 <label className={`check-label ${!capture?.ch2 ? "disabled" : ""}`}>
                   <input
                     type="checkbox"
@@ -1768,7 +1933,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
                 const effHex = mc.color ?? defHex;
                 const displayName = props.mathChannels.length === 1 ? "Math" : mc.name;
                 return (
-                  <div key={mc.id} className="ch-toggle-group">
+                  <div key={mc.id} className="ch-toggle-group" data-help="math">
                     <label
                       className="check-label"
                       title={`Toggle ${mc.name} (${getMathOpDef(mc.op).label}) — configure in right sidebar`}
@@ -1793,7 +1958,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
                 );
               })}
 
-              <div className="plot-mode-group" role="group" aria-label="Plot mode">
+              <div className="plot-mode-group" role="group" aria-label="Plot mode" data-help="viewport-modes">
                 <button
                   type="button"
                   className={plotMode === "yt" ? "primary" : ""}
@@ -1826,6 +1991,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
 
               <ViewportPopover
                 label="Cursors"
+                help="viewport-cursors"
                 trigger={<>Cursors <span aria-hidden="true">▾</span></>}
                 buttonClassName={cursors.xEnabled || cursors.yEnabled ? "primary" : undefined}
               >
@@ -1847,6 +2013,23 @@ export function ScopeViewport(props: ScopeViewportProps) {
                       />
                       <span className="pink-dot">{isFft ? "Level Y" : "Cursor Y"}</span>
                     </label>
+                    <label
+                      className="check-label"
+                      title={
+                        isFft
+                          ? "Show live frequency & amplitude readout under the pointer"
+                          : isXy
+                            ? "Show live X/Y voltage readout under the pointer"
+                            : "Show live time & voltage readout under the pointer"
+                      }
+                    >
+                      <input
+                        type="checkbox"
+                        checked={showHoverProbe}
+                        onChange={(e) => props.onToggleHoverProbe(e.target.checked)}
+                      />
+                      Hover Probe
+                    </label>
                   </>
                 )}
               </ViewportPopover>
@@ -1857,6 +2040,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
                   className={props.protocolConfig.enabled ? "primary" : ""}
                   aria-pressed={props.protocolConfig.enabled}
                   title={`Toggle Protocol Decoder (${PROTOCOL_LABELS[props.protocolConfig.protocol]}) — configure in right sidebar`}
+                  data-help="protocol-decoder"
                   onClick={() => props.onToggleProtocol(!props.protocolConfig.enabled)}
                 >
                   {props.protocolConfig.enabled
@@ -1864,6 +2048,142 @@ export function ScopeViewport(props: ScopeViewportProps) {
                     : "Decode"}
                 </button>
               )}
+
+              {!envelopeOnly && (() => {
+                const eresActive = isEresActive(props.eresConfig);
+                const srHz = resolveCaptureSampleRateHz(props.rawCapture, scale);
+                const fc1 = estimateEresCutoffHz(props.eresConfig.ch1Bits, srHz);
+                const fc2 = estimateEresCutoffHz(props.eresConfig.ch2Bits, srHz);
+                const hasRawCh1 = props.rawCapture?.ch1?.kind === "raw";
+                const hasRawCh2 = props.rawCapture?.ch2?.kind === "raw";
+                const triggerTag =
+                  props.eresConfig.ch1Bits > 0 && props.eresConfig.ch2Bits > 0
+                    ? props.eresConfig.ch1Bits === props.eresConfig.ch2Bits
+                      ? getEresLevel(props.eresConfig.ch1Bits).shortLabel
+                      : `${getEresLevel(props.eresConfig.ch1Bits).shortLabel}/${getEresLevel(props.eresConfig.ch2Bits).shortLabel}`
+                    : props.eresConfig.ch1Bits > 0
+                      ? `CH1 ${getEresLevel(props.eresConfig.ch1Bits).shortLabel}`
+                      : props.eresConfig.ch2Bits > 0
+                        ? `CH2 ${getEresLevel(props.eresConfig.ch2Bits).shortLabel}`
+                        : null;
+                return (
+                  <ViewportPopover
+                    label="Resolution Enhancement (ERES)"
+                    tour="eres-filter"
+                    help="viewport-display"
+                    trigger={<>{triggerTag ? `Filter: ${triggerTag}` : "Filter"} <span aria-hidden="true">▾</span></>}
+                    buttonClassName={eresActive ? "primary" : undefined}
+                    panelClassName="display-popover filter-popover"
+                  >
+                    {() => (
+                      <>
+                        <div className="filter-popover-head">
+                          <strong>Resolution Enhancement (ERES)</strong>
+                          <span className="display-note">Zero-phase low-pass smoothing</span>
+                        </div>
+                        <div className="filter-row">
+                          <span className="ch1-dot">CH1</span>
+                          <select
+                            aria-label="CH1 ERES filter level"
+                            value={props.eresConfig.ch1Bits}
+                            disabled={Boolean(props.rawCapture && !hasRawCh1)}
+                            onChange={(e) =>
+                              props.onEresConfigChange({
+                                ...props.eresConfig,
+                                ch1Bits: normalizeEresBits(Number(e.target.value)),
+                              })
+                            }
+                          >
+                            {ERES_LEVELS.map((lvl) => (
+                              <option key={lvl.bits} value={lvl.bits}>
+                                {lvl.label}
+                              </option>
+                            ))}
+                          </select>
+                          {fc1 !== null && (
+                            <span className="filter-cutoff" title="Estimated -3 dB cutoff frequency">
+                              −3dB {formatFreq(fc1)}
+                            </span>
+                          )}
+                        </div>
+                        <div className="filter-row">
+                          <span className="ch2-dot">CH2</span>
+                          <select
+                            aria-label="CH2 ERES filter level"
+                            value={props.eresConfig.ch2Bits}
+                            disabled={!hasRawCh2}
+                            onChange={(e) =>
+                              props.onEresConfigChange({
+                                ...props.eresConfig,
+                                ch2Bits: normalizeEresBits(Number(e.target.value)),
+                              })
+                            }
+                          >
+                            {ERES_LEVELS.map((lvl) => (
+                              <option key={lvl.bits} value={lvl.bits}>
+                                {lvl.label}
+                              </option>
+                            ))}
+                          </select>
+                          {fc2 !== null && (
+                            <span className="filter-cutoff" title="Estimated -3 dB cutoff frequency">
+                              −3dB {formatFreq(fc2)}
+                            </span>
+                          )}
+                        </div>
+                        <label
+                          className="check-label"
+                          title="When enabled, cursors, auto-measurements, XY, FFT, Math, Decode, and CSV export use the filtered waveform"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={props.eresConfig.applyToMeasurements}
+                            onChange={(e) =>
+                              props.onEresConfigChange({
+                                ...props.eresConfig,
+                                applyToMeasurements: e.target.checked,
+                              })
+                            }
+                          />
+                          Apply to measurements &amp; cursors
+                        </label>
+                        <label
+                          className="check-label"
+                          title="Draw the unfiltered raw trace faintly underneath the filtered trace"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={props.eresConfig.showRawGhost}
+                            onChange={(e) =>
+                              props.onEresConfigChange({
+                                ...props.eresConfig,
+                                showRawGhost: e.target.checked,
+                              })
+                            }
+                          />
+                          Show faint raw trace
+                        </label>
+                        {eresActive && (
+                          <div className="display-option-row">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                props.onEresConfigChange({
+                                  ...props.eresConfig,
+                                  ch1Bits: 0,
+                                  ch2Bits: 0,
+                                })
+                              }
+                            >
+                              Reset Filter
+                            </button>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </ViewportPopover>
+                );
+              })()}
 
               <button
                 type="button"
@@ -1907,6 +2227,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
             <div className="viewport-controls-end" ref={controlsEndRef}>
             <ViewportPopover
               label="Display"
+              help="viewport-display"
               trigger={<>Display <span aria-hidden="true">▾</span></>}
               panelClassName="display-popover"
               tour={previewFeaturesEnabled && plotMode === "yt" ? "density-view" : undefined}
@@ -2103,6 +2424,18 @@ export function ScopeViewport(props: ScopeViewportProps) {
                     ))}
                   </select>
 
+                  {!isXy && !isFft && !isLcd && (
+                    <select
+                      aria-label="Time zero reference"
+                      value={timeZeroMode}
+                      title="Set t=0 reference to the trigger point or the start of the trace"
+                      onChange={(e) => props.onTimeZeroModeChange(e.target.value === "start" ? "start" : "trigger")}
+                    >
+                      <option value="trigger">t=0: Trigger</option>
+                      <option value="start">t=0: Start</option>
+                    </select>
+                  )}
+
                   {hasFullRange && capture?.visibleRange && (
                     <label
                       className="check-label"
@@ -2118,7 +2451,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
                   )}
 
                   {!isFft && (
-                    <div className="ctrl-group" role="group" aria-label="Device cursors">
+                    <div className="ctrl-group" role="group" aria-label="Device cursors" data-help="viewport-cursors">
                       <label className={`check-label ${!hasDeviceX ? "disabled" : ""}`}>
                         <input
                           type="checkbox"
@@ -2142,6 +2475,16 @@ export function ScopeViewport(props: ScopeViewportProps) {
                 </>
               )}
             </ViewportPopover>
+            {props.pipAvailable && props.onOpenPip && (
+              <button
+                type="button"
+                title="Open floating Picture-in-Picture window"
+                data-tour={props.focusMode ? undefined : "pip-pop-out"}
+                onClick={props.onOpenPip}
+              >
+                Pop out
+              </button>
+            )}
             <button
               type="button"
               title={props.focusShortcut ? `Focus Mode (${props.focusShortcut})` : "Focus Mode"}
@@ -2153,8 +2496,8 @@ export function ScopeViewport(props: ScopeViewportProps) {
             </div>
           </>
         )}
-      </div>
-      {waveformHistory && !historyFitsInline && historyExpanded && (
+      </div>}
+      {!isPip && waveformHistory && !historyFitsInline && historyExpanded && (
         <WaveformHistoryBar {...waveformHistory} />
       )}
     </div>

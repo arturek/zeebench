@@ -8,19 +8,60 @@
  */
 
 import {
+  captureTimeAtUnitX,
+  captureTimeSpanS,
+  captureTriggerUnitX,
+  getSampleCount,
   sampleCodeToVolts,
   type CaptureItem,
   type ResolvedScale,
   type WaveformChannel,
 } from "../model/capture.ts";
+import { compileFormula, getFormulaError } from "./formula.ts";
 import { SCREEN_CENTER_ADC, VERTICAL_DIVS, formatFreq, formatVolts } from "../parsers/units.ts";
 
-export type MathOp = "sub" | "add" | "mul" | "ch1" | "ch2";
+export type MathOp = "sub" | "add" | "mul" | "ch1" | "ch2" | "func";
 export type MathFilter = "none" | "moving-avg" | "lowpass";
 export type MathUnit = "V" | "V²";
 export type MathScaleMode = "auto" | "match-ch1" | "match-ch2" | "manual";
 
 export const MAX_MATH_CHANNELS = 6;
+
+export const MATH_FORMULA_DEFAULT = "sin(tau*f*t)";
+export const DEFAULT_MATH_FREQ_HZ = 1000;
+
+/** Variables available to a formula Math Channel (value order matches evaluation env). */
+export const MATH_FORMULA_VARS: readonly string[] = [
+  "t",
+  "x",
+  "i",
+  "n",
+  "dt",
+  "f",
+  "ch1",
+  "ch2",
+  ...Array.from({ length: MAX_MATH_CHANNELS }, (_, k) => `m${k + 1}`),
+];
+
+export interface MathFormulaExample {
+  readonly label: string;
+  readonly expr: string;
+}
+
+export const MATH_FORMULA_EXAMPLES: readonly MathFormulaExample[] = [
+  { label: "Sine", expr: "sin(tau*f*t)" },
+  { label: "Square", expr: "pulse(f*t, 0.5)" },
+  { label: "Triangle", expr: "2/pi*asin(sin(tau*f*t))" },
+  { label: "Sawtooth", expr: "2*(f*t - floor(f*t)) - 1" },
+  { label: "3.3V PWM 25%", expr: "1.65 + 1.65*pulse(f*t, 0.25)" },
+  { label: "Damped sine", expr: "exp(-abs(t)*f/2)*sin(tau*f*t)" },
+  { label: "CH1 − M1 error", expr: "ch1 - m1" },
+];
+
+/** Returns null when `formula` is valid for a Math Channel, otherwise a readable error. */
+export function getMathFormulaError(formula: string): string | null {
+  return getFormulaError(formula, MATH_FORMULA_VARS);
+}
 
 export interface MathChannelConfig {
   id: string;
@@ -37,6 +78,10 @@ export interface MathChannelConfig {
   offset: number;
   /** Custom hex trace color, or null to use the channel slot's theme default. */
   color: string | null;
+  /** Expression used when op === "func" (variables: t, x, i, n, dt, f, ch1, ch2, m1..m6). */
+  formula: string;
+  /** Value of the `f` variable in formula channels. */
+  freqHz: number;
 }
 
 /** Legacy single-channel config shape kept for transparent localStorage migration. */
@@ -91,6 +136,8 @@ export function createMathChannelConfig(
     scalePerDiv: 1.0,
     offset: 0.0,
     color: null,
+    formula: MATH_FORMULA_DEFAULT,
+    freqHz: DEFAULT_MATH_FREQ_HZ,
     ...overrides,
   };
 }
@@ -155,7 +202,8 @@ export function normalizeMathChannel(
     raw.op === "add" ||
     raw.op === "mul" ||
     raw.op === "ch1" ||
-    raw.op === "ch2"
+    raw.op === "ch2" ||
+    raw.op === "func"
       ? raw.op
       : fallback.op;
   const filter: MathFilter =
@@ -197,6 +245,14 @@ export function normalizeMathChannel(
     offset:
       typeof raw.offset === "number" && Number.isFinite(raw.offset) ? raw.offset : fallback.offset,
     color: typeof raw.color === "string" && raw.color.length > 0 ? raw.color : null,
+    formula:
+      typeof raw.formula === "string" && raw.formula.trim().length > 0
+        ? raw.formula.slice(0, 512)
+        : fallback.formula,
+    freqHz:
+      typeof raw.freqHz === "number" && Number.isFinite(raw.freqHz) && raw.freqHz > 0
+        ? raw.freqHz
+        : fallback.freqHz,
   };
 }
 
@@ -255,6 +311,15 @@ export const MATH_OPS: readonly MathOpDef[] = [
     needsCh1: false,
     needsCh2: true,
     csvSuffix: "ch2_filtered_V",
+  },
+  {
+    op: "func",
+    label: "Formula f(t, ch1, ch2, m1…)",
+    shortLabel: "f(t)",
+    unit: "V",
+    needsCh1: false,
+    needsCh2: false,
+    csvSuffix: "formula_V",
   },
 ];
 
@@ -511,6 +576,75 @@ export function computeFloatStats(samples: Float32Array): MathStats | null {
   };
 }
 
+export interface MathComputeContext {
+  /** Time-zero position in unit X; undefined falls back to the trigger position. */
+  timeZeroUnitX?: number | null;
+  /** Already computed Math channel samples keyed by lower-cased channel id. */
+  refs?: ReadonlyMap<string, Float32Array>;
+}
+
+function computeFormulaSamples(
+  capture: CaptureItem,
+  scale: ResolvedScale,
+  config: MathChannelConfig,
+  useVisibleSlice: boolean,
+  ctx: MathComputeContext,
+): Float32Array | null {
+  let compiled;
+  try {
+    compiled = compileFormula(config.formula, MATH_FORMULA_VARS);
+  } catch {
+    return null;
+  }
+  const n =
+    useVisibleSlice && capture.visibleRange
+      ? capture.visibleRange.end - capture.visibleRange.start
+      : getSampleCount(capture);
+  if (n <= 0) return null;
+
+  const used = compiled.usedVars;
+  const sources: { slot: number; data: Float32Array }[] = [];
+  for (const [name, ch, vDiv, vOff] of [
+    ["ch1", capture.ch1, scale.vPerDivCh1, scale.vOffCh1],
+    ["ch2", capture.ch2, scale.vPerDivCh2, scale.vOffCh2],
+  ] as const) {
+    if (!used.has(name)) continue;
+    if (!ch) return null;
+    const data = extractVolts(capture, ch, vDiv, vOff, useVisibleSlice);
+    if (data.length !== n) return null;
+    sources.push({ slot: MATH_FORMULA_VARS.indexOf(name), data });
+  }
+  for (let k = 1; k <= MAX_MATH_CHANNELS; k++) {
+    const name = `m${k}`;
+    if (!used.has(name)) continue;
+    const data = ctx.refs?.get(name);
+    if (!data || data.length !== n) return null;
+    sources.push({ slot: MATH_FORMULA_VARS.indexOf(name), data });
+  }
+
+  const tz =
+    ctx.timeZeroUnitX !== undefined
+      ? ctx.timeZeroUnitX
+      : captureTriggerUnitX(capture, scale, useVisibleSlice);
+  const spanS = captureTimeSpanS(capture, scale);
+  const dt = n > 1 ? spanS / (n - 1) : 0;
+  const env = new Float64Array(MATH_FORMULA_VARS.length);
+  env[3] = n;
+  env[4] = dt;
+  env[5] = config.freqHz;
+  const out = new Float32Array(n);
+  for (let k = 0; k < n; k++) {
+    const ux = n > 1 ? k / (n - 1) : 0;
+    env[0] = captureTimeAtUnitX(capture, scale, ux, tz);
+    env[1] = ux;
+    env[2] = k;
+    for (const s of sources) env[s.slot] = s.data[k]!;
+    const v = compiled.evaluate(env);
+    out[k] = Number.isFinite(v) ? v : 0;
+  }
+  return out;
+}
+
 /**
  * Evaluate a single Math Channel configuration for `capture`.
  * Returns `null` if disabled, capture is an LCD screenshot, or required channel(s) are absent.
@@ -521,6 +655,7 @@ export function computeMathTrace(
   config: MathChannelConfig,
   useVisibleSlice: boolean,
   slotIndex = 0,
+  ctx: MathComputeContext = {},
 ): ComputedMathTrace | null {
   if (!config.enabled || !capture || capture.kind === "lcd-screenshot") {
     return null;
@@ -532,7 +667,11 @@ export function computeMathTrace(
   if (opDef.needsCh2 && !capture.ch2) return null;
 
   let rawOut: Float32Array;
-  if (config.op === "ch1") {
+  if (config.op === "func") {
+    const f = computeFormulaSamples(capture, scale, config, useVisibleSlice, ctx);
+    if (!f) return null;
+    rawOut = f;
+  } else if (config.op === "ch1") {
     rawOut = extractVolts(capture, capture.ch1!, scale.vPerDivCh1, scale.vOffCh1, useVisibleSlice);
   } else if (config.op === "ch2") {
     rawOut = extractVolts(capture, capture.ch2!, scale.vPerDivCh2, scale.vOffCh2, useVisibleSlice);
@@ -621,7 +760,11 @@ export function computeMathTrace(
           : `LPF(${filterWindow})`
         : "";
 
-  const label = filterTag ? `${opDef.shortLabel} · ${filterTag}` : opDef.shortLabel;
+  const baseLabel =
+    config.op === "func"
+      ? `f(t)= ${config.formula.length > 28 ? `${config.formula.slice(0, 27)}…` : config.formula}`
+      : opDef.shortLabel;
+  const label = filterTag ? `${baseLabel} · ${filterTag}` : baseLabel;
 
   return {
     id: config.id,
@@ -632,7 +775,7 @@ export function computeMathTrace(
     filter: config.filter,
     filterWindow,
     label,
-    shortLabel: opDef.shortLabel,
+    shortLabel: config.op === "func" ? config.name : opDef.shortLabel,
     unit: opDef.unit,
     csvColumn: `${config.id}_${opDef.csvSuffix}`,
     samples,
@@ -653,15 +796,29 @@ export function computeMathTraces(
   scale: ResolvedScale,
   configs: readonly MathChannelConfig[],
   useVisibleSlice: boolean,
+  timeZeroUnitX?: number | null,
 ): ComputedMathTrace[] {
-  const out: ComputedMathTrace[] = [];
-  for (let i = 0; i < configs.length; i++) {
-    const cfg = configs[i];
-    if (!cfg) continue;
-    const trace = computeMathTrace(capture, scale, cfg, useVisibleSlice, i);
-    if (trace) out.push(trace);
+  const results: (ComputedMathTrace | null)[] = configs.map(() => null);
+  const refs = new Map<string, Float32Array>();
+  const ctx: MathComputeContext = { refs };
+  if (timeZeroUnitX !== undefined) ctx.timeZeroUnitX = timeZeroUnitX;
+
+  // Multi-pass so formula channels can reference later-listed channels (m1..m6).
+  let progress = true;
+  while (progress) {
+    progress = false;
+    for (let i = 0; i < configs.length; i++) {
+      const cfg = configs[i];
+      if (!cfg || results[i]) continue;
+      const trace = computeMathTrace(capture, scale, cfg, useVisibleSlice, i, ctx);
+      if (trace) {
+        results[i] = trace;
+        refs.set(cfg.id.toLowerCase(), trace.samples);
+        progress = true;
+      }
+    }
   }
-  return out;
+  return results.filter((t): t is ComputedMathTrace => t !== null);
 }
 
 /** Sample a computed Math trace at unit horizontal coordinate `unitX` in [0, 1]. */

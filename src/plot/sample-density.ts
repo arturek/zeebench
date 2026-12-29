@@ -111,23 +111,23 @@ export function buildSampleDensity(
   return histogram;
 }
 
-export function getSampleDensityCenter(
-  histogram: SampleDensityHistogram,
-  column: number,
+function computeCenterFromCounts(
+  counts: Uint32Array,
+  offset: number,
+  total: number,
+  sum: number,
+  min: number,
+  max: number,
   center: DensityCenter,
 ): number | null {
-  const total = histogram.totals[column];
   if (!total || center === "off") return null;
-  if (center === "average") return histogram.sums[column]! / total;
+  if (center === "average") return sum / total;
 
-  const offset = column * CODE_COUNT;
-  const min = histogram.minima[column]!;
-  const max = histogram.maxima[column]!;
   if (center === "mode") {
     let mode: number | null = null;
     let modeCount = 0;
     for (let code = min; code <= max; code++) {
-      const count = histogram.counts[offset + code]!;
+      const count = counts[offset + code]!;
       if (count > modeCount) {
         mode = code;
         modeCount = count;
@@ -143,11 +143,88 @@ export function getSampleDensityCenter(
   let cumulative = 0;
   let lowCode = -1;
   for (let code = min; code <= max; code++) {
-    cumulative += histogram.counts[offset + code]!;
+    cumulative += counts[offset + code]!;
     if (lowCode < 0 && cumulative > lowRank) lowCode = code;
     if (cumulative > highRank) return (lowCode + code) / 2;
   }
   return null;
+}
+
+export function getSampleDensityCenter(
+  histogram: SampleDensityHistogram,
+  column: number,
+  center: DensityCenter,
+): number | null {
+  const total = histogram.totals[column]!;
+  if (!total || center === "off") return null;
+  return computeCenterFromCounts(
+    histogram.counts,
+    column * CODE_COUNT,
+    total,
+    histogram.sums[column]!,
+    histogram.minima[column]!,
+    histogram.maxima[column]!,
+    center,
+  );
+}
+
+export interface DensityColumnSample {
+  readonly column: number;
+  readonly count: number;
+  readonly minCode: number;
+  readonly maxCode: number;
+  readonly centerCode: number | null;
+}
+
+/** Sample one Density bin at normalized plot X `screenX` in [0, 1]. */
+export function sampleDensityColumnAtScreenX(
+  samples: Uint8Array,
+  xView: AxisView,
+  bins: number,
+  screenX: number,
+  center: DensityCenter,
+): DensityColumnSample | null {
+  const width = logicalColumns(bins);
+  const clampedX = Math.max(0, Math.min(1, screenX));
+  const column = Math.max(0, Math.min(width - 1, Math.floor(clampedX * width)));
+  const { start, end, denom } = getVisibleSampleBounds(samples.length, xView);
+  if (start >= end) return null;
+
+  const span = axisSpan(xView);
+  let i = Math.max(start, Math.floor((xView.lo + (column / width) * span) * denom) - 1);
+  while (i < end) {
+    const x = axisToScreen(xView, i / denom);
+    const col = Math.min(width - 1, Math.floor(x * width));
+    if (col >= column) break;
+    i++;
+  }
+
+  const counts = new Uint32Array(CODE_COUNT);
+  let total = 0;
+  let sum = 0;
+  let minCode = CODE_COUNT - 1;
+  let maxCode = 0;
+  while (i < end) {
+    const x = axisToScreen(xView, i / denom);
+    const col = Math.min(width - 1, Math.floor(x * width));
+    if (col !== column) break;
+    const code = samples[i]!;
+    counts[code] = counts[code]! + 1;
+    total++;
+    sum += code;
+    if (code < minCode) minCode = code;
+    if (code > maxCode) maxCode = code;
+    i++;
+  }
+  if (total === 0) return null;
+
+  return {
+    column,
+    count: total,
+    minCode,
+    maxCode,
+    centerCode: computeCenterFromCounts(counts, 0, total, sum, minCode, maxCode, center),
+  };
 }
 
 /** Work space shared across columns and redraws of the same plot size. */

@@ -308,7 +308,10 @@
           and IDs of announcements already seen).
         </li>
         <li>
-          <code>IndexedDB ("zeebench-v1")</code> — Waveform and LCD captures saved to your local gallery.
+          <code>IndexedDB ("zeebench-v1")</code> — Waveform and LCD captures saved to your local gallery,
+          and — if you link a gallery folder — the browser-local folder permission handle (files stay in
+          your chosen folder on disk and are never uploaded; clearing local browser data unlinks the
+          folder without deleting files on disk).
         </li>
         <li>
           <code>Cache Storage (zeebench-shell-*)</code> — The service worker saves app files, icons,

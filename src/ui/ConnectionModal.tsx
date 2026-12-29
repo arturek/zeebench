@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { HELP_TOPICS, openHelpTopic } from "../help/topics.ts";
 import {
   DEVICE_VARIANT_LABELS,
   type DeviceVariant,
@@ -135,7 +136,7 @@ export function ConnectionModal(props: ConnectionModalProps) {
           </select>
         </label>
 
-        <label className="conn-field">
+        <label className="conn-field" data-help="transfer-window">
           <span className="conn-field-label">Transfer window</span>
           <select
             aria-label="Transfer window size"
@@ -194,7 +195,7 @@ export function ConnectionModal(props: ConnectionModalProps) {
         if (e.target === e.currentTarget && !busy) props.onClose();
       }}
     >
-      <div className="modal-card conn-modal-card">
+      <div className="modal-card conn-modal-card" data-help="connection">
         <div className="modal-header">
           <div className="ctrl-group">
             <strong className="conn-modal-title">
@@ -206,9 +207,20 @@ export function ConnectionModal(props: ConnectionModalProps) {
                 : "Disconnected"}
             </span>
           </div>
-          <button type="button" disabled={busy} onClick={props.onClose}>
-            Close
-          </button>
+          <div className="modal-header-actions">
+            <button
+              type="button"
+              className="help-icon-btn"
+              title={`Open ${HELP_TOPICS.connection.title} help`}
+              aria-label={`Open ${HELP_TOPICS.connection.title} help`}
+              onClick={() => openHelpTopic(HELP_TOPICS.connection)}
+            >
+              ?
+            </button>
+            <button type="button" disabled={busy} onClick={props.onClose}>
+              Close
+            </button>
+          </div>
         </div>
 
         <div className="modal-body conn-modal-body">

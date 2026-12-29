@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>Digital Multimeter — zeebench Help</title>
+    <link rel="stylesheet" href="/help/help.css" />
+    <script src="/help/help.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-left">
+        <a class="brand" href="/help/index.html">zee<span>bench</span></a>
+        <span class="topbar-divider" aria-hidden="true"></span>
+        <span class="topbar-title">Digital Multimeter</span>
+      </div>
+      <div class="topbar-right">
+        <button type="button" class="btn" data-theme-toggle>Light theme</button>
+        <a class="btn" href="/">← Workbench</a>
+      </div>
+    </header>
+    <div class="layout">
+      <aside class="sidebar" aria-label="Help topics">
+        <div class="sidebar-group">
+          <h2 class="sidebar-heading">Guides</h2>
+          <nav>
+            <a href="/help/index.html">Overview</a>
+            <a href="/help/connection.html">USB Connection &amp; Link</a>
+            <a href="/help/capture.html">Capture &amp; Live</a>
+            <a href="/help/viewport.html">Stage, Zoom &amp; Display</a>
+            <a href="/help/math.html">Math Channels</a>
+            <a href="/help/protocol-decoder.html">Protocol Decoder</a>
+            <a href="/help/tools.html">Tools</a>
+            <a href="/help/inspector.html">Inspector</a>
+            <a href="/help/gallery.html">Gallery &amp; Export</a>
+            <a href="/help/dmm.html">Multimeter (DMM)</a>
+            <a href="/help/remote.html">Remote Control</a>
+            <a href="/help/more.html">More Menu</a>
+          </nav>
+        </div>
+        <div class="sidebar-group">
+          <h2 class="sidebar-heading">On this page</h2>
+          <nav>
+            <a href="#dmm-view">Full DMM</a>
+            <a href="#mini-dmm">Mini-DMM</a>
+            <a href="#tare">Relative / Tare</a>
+            <a href="#shunt">Shunt and power</a>
+          </nav>
+        </div>
+      </aside>
+      <main class="content">
+        <h1>Digital Multimeter</h1>
+        <p class="lead">
+          Supported firmware can stream FS9922 multimeter readings to ZeeBench. Choose the full DMM view or keep a compact Mini-DMM strip visible with the oscilloscope.
+        </p>
+        <h2 id="dmm-view">Full DMM view</h2>
+        <p>
+          Use the top-bar <strong>DMM</strong> button to switch views. Select the measurement function on the meter. For a scope sending serial meter readings, <strong>Listen @ 2400</strong> starts listening at the DMM link baud rate. <strong>← Back to Scope</strong> returns to the scope view.
+        </p>
+        <p>
+          The display shows the live reading, unit, mode and meter flags, with an analog bar and trend chart. <strong>Hold</strong> freezes the displayed value and trend logging without pausing the meter. <strong>Clear Log</strong> clears session history; <strong>Export CSV</strong> downloads logged readings. In supported Chromium browsers, <strong>Pop out</strong> opens the multimeter in a compact, always-on-top floating Picture-in-Picture window with <strong>Hold</strong>, <strong>Δ Zero</strong>, session Min/Avg/Max, and toggles to show the waveform or metrics.
+        </p>
+        <h2 id="mini-dmm">Mini-DMM</h2>
+        <a class="firmware-tag" href="/help/index.html#experimental-firmware">Requires experimental firmware</a>
+        <p>The patch lets ZeeBench read the meter while the oscilloscope stays active, including in the full DMM view.
+          Standard ZeeTweak can still send readings in the scope’s dedicated DMM mode at 2400 baud.</p>
+        <p>
+          Toggle <strong>Mini-DMM</strong> in the top bar to show or hide the compact live strip while remaining in scope mode. It displays the latest reading and status flags, plus session MIN/AVG/MAX when available. <strong>Hold</strong> pauses the displayed value and history logging; <strong>Resume</strong> continues them. <strong>CSV</strong> exports the history, and <strong>Trend ↗</strong> opens the full view.
+        </p>
+        <h2 id="tare">Software Relative (Δ / Tare)</h2>
+        <p>
+          <strong>Δ Zero</strong> captures the current numeric reading as a reference and shows subsequent values relative to it. <strong>Δ Re-Zero</strong> replaces that reference; <strong>Clear Δ</strong> or <strong>Clear Tare</strong> removes it. In full view, the bench-math card also lets you enter a manual tare offset and unit. Tare applies only to readings with a matching base unit; a mismatch is shown as standby.
+        </p>
+        <h2 id="shunt">Shunt / Load and power</h2>
+        <p>
+          <strong>Shunt / P</strong> opens the compact calculator; the full view has a Shunt and Power Calculator card. Enable <strong>Shunt / Load Calc</strong>, enter resistance and choose mΩ, Ω, or kΩ. Presets and a currently measured resistance can fill the value. For voltage readings, the tool derives current (I = V/R) and power (P = V²/R); for current readings, it derives voltage and power. This is a software estimate based on the entered resistance.
+        </p>
+        <footer class="page-footer">
+          <a href="/help/remote.html">Remote Control →</a>
+            <a href="/help/index.html">Help Index</a>
+        </footer>
+      </main>
+    </div>
+  </body>
+</html>
