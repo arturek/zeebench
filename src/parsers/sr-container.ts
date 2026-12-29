@@ -124,8 +124,15 @@ export function serializeCaptureContainer(
     entries.push({ name: `analog-1-${index}-1`, data });
     // Voltage floats alone lose ADC codes and the two edges of an envelope.
     if (include) {
-      if (channel.kind === "raw") entries.push({ name: `native/${id}.raw`, data: channel.samples });
-      else entries.push({ name: `native/${id}.min`, data: channel.min }, { name: `native/${id}.max`, data: channel.max });
+      if (channel.kind === "raw") {
+        const rawBytes =
+          channel.samples instanceof Uint8Array
+            ? channel.samples
+            : Uint8Array.from(channel.samples, (v) => Math.max(0, Math.min(255, Math.round(v))));
+        entries.push({ name: `native/${id}.raw`, data: rawBytes });
+      } else {
+        entries.push({ name: `native/${id}.min`, data: channel.min }, { name: `native/${id}.max`, data: channel.max });
+      }
     }
   }
   const metadata = [

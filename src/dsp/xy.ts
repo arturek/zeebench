@@ -11,6 +11,7 @@ import {
   toScreenChannel,
   type CaptureItem,
   type ResolvedScale,
+  type SampleArray,
   type WaveformChannel,
 } from "../model/capture.ts";
 import { SCREEN_CENTER_ADC, VERTICAL_DIVS } from "../parsers/units.ts";
@@ -19,8 +20,8 @@ import { screenByteToUnitY } from "../plot/decimate.ts";
 export type PlotMode = "yt" | "xy" | "fft";
 
 export interface XyData {
-  xBytes: Uint8Array;
-  yBytes: Uint8Array;
+  xBytes: SampleArray;
+  yBytes: SampleArray;
   xVolts: Float32Array;
   yVolts: Float32Array;
   xLabel: "CH1" | "CH2";
@@ -62,7 +63,7 @@ function extractScreenBytes(
   capture: CaptureItem,
   ch: WaveformChannel,
   useVisibleSlice: boolean,
-): Uint8Array {
+): SampleArray {
   ch = toScreenChannel(ch);
   if (ch.kind === "envelope") {
     const n = Math.min(ch.min.length, ch.max.length);

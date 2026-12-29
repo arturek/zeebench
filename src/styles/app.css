@@ -768,6 +768,38 @@ button.ghost:hover:not(:disabled) {
   width: 21rem;
 }
 
+.filter-popover {
+  width: 22.5rem;
+}
+
+.filter-popover-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex-basis: 100%;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.filter-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-basis: 100%;
+}
+
+.filter-row select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.filter-cutoff {
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
 .display-option-row,
 .display-density,
 .display-popover .display-note {

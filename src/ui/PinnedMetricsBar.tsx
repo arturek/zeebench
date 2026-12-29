@@ -9,6 +9,7 @@ import {
 } from "../dsp/fft.ts";
 import { computeCursorGatedMeasurements } from "../dsp/gated.ts";
 import { formatMathValue, type ComputedMathTrace } from "../dsp/math.ts";
+import type { EresConfig } from "../dsp/eres.ts";
 import {
   formatPhaseRelation,
   xyUnitXToVolts,
@@ -18,6 +19,7 @@ import {
 import { captureTimeSpanS, type CaptureItem, type ResolvedScale } from "../model/capture.ts";
 import {
   ALL_METRICS,
+  computeChannelMeasurements,
   computeFallbackMeasurements,
   formatMetricValue,
   type MetricKey,
@@ -40,6 +42,7 @@ export interface PinnedMetricsBarProps {
   showCh1: boolean;
   showCh2: boolean;
   useVisibleSlice?: boolean;
+  eresConfig?: EresConfig;
   theme: "dark" | "light";
   mathTraces?: readonly ComputedMathTrace[];
   cursors: CursorState;
@@ -57,6 +60,7 @@ export function PinnedMetricsBar({
   showCh1,
   showCh2,
   useVisibleSlice = true,
+  eresConfig,
   theme,
   mathTraces = [],
   cursors,
@@ -69,27 +73,51 @@ export function PinnedMetricsBar({
   const st = capture.scopeState;
   const hasCh2 = Boolean(capture.ch2 && showCh2);
 
+  const totalTimeS = captureTimeSpanS(capture, scale);
+  const ch1EresMeas = Boolean(
+    eresConfig?.applyToMeasurements && eresConfig.ch1Bits > 0 && capture.ch1?.kind === "raw",
+  );
+  const ch2EresMeas = Boolean(
+    eresConfig?.applyToMeasurements && eresConfig.ch2Bits > 0 && capture.ch2?.kind === "raw",
+  );
+
   const m1 = useMemo(
     () =>
-      st?.ch1?.measurements ??
-      computeFallbackMeasurements(capture.ch1, scale.vPerDivCh1, scale.vOffCh1),
-    [st, capture.ch1, scale.vPerDivCh1, scale.vOffCh1],
+      ch1EresMeas
+        ? computeChannelMeasurements(
+            capture,
+            capture.ch1,
+            useVisibleSlice,
+            scale.vPerDivCh1,
+            scale.vOffCh1,
+            totalTimeS,
+          )
+        : (st?.ch1?.measurements ??
+          computeFallbackMeasurements(capture.ch1, scale.vPerDivCh1, scale.vOffCh1)),
+    [ch1EresMeas, capture, useVisibleSlice, st, scale.vPerDivCh1, scale.vOffCh1, totalTimeS],
   );
   const m2 = useMemo(
     () =>
       hasCh2
-        ? (st?.ch2?.measurements ??
-          computeFallbackMeasurements(capture.ch2, scale.vPerDivCh2, scale.vOffCh2))
+        ? ch2EresMeas
+          ? computeChannelMeasurements(
+              capture,
+              capture.ch2,
+              useVisibleSlice,
+              scale.vPerDivCh2,
+              scale.vOffCh2,
+              totalTimeS,
+            )
+          : (st?.ch2?.measurements ??
+            computeFallbackMeasurements(capture.ch2, scale.vPerDivCh2, scale.vOffCh2))
         : null,
-    [hasCh2, st, capture.ch2, scale.vPerDivCh2, scale.vOffCh2],
+    [hasCh2, ch2EresMeas, capture, useVisibleSlice, st, scale.vPerDivCh2, scale.vOffCh2, totalTimeS],
   );
 
   const pinnedDefs = useMemo(
     () => ALL_METRICS.filter((def) => pinnedMetrics.includes(def.key)),
     [pinnedMetrics],
   );
-
-  const totalTimeS = captureTimeSpanS(capture, scale);
   const dtS = Math.abs(cursors.x2 - cursors.x1) * totalTimeS;
   const cursorFreqHz = dtS > 0 ? 1 / dtS : Number.NaN;
   const primaryIsCh2 = (!showCh1 || !capture.ch1) && hasCh2;

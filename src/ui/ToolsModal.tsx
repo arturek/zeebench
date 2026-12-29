@@ -228,8 +228,8 @@ function GallerySlotThumbnail({
     ctx.stroke();
 
     const drawEnvelope = (
-      minArr: Uint8Array,
-      maxArr: Uint8Array,
+      minArr: ArrayLike<number>,
+      maxArr: ArrayLike<number>,
       color: string,
       rgb: readonly [number, number, number],
     ): void => {

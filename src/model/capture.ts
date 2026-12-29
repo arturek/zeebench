@@ -26,6 +26,8 @@ export type CaptureKind =
   | "ascii-dump"
   | "lcd-screenshot";
 
+export type SampleArray = Uint8Array | Float32Array;
+
 export type WaveformChannel = {
   label?: string;
   /** ADC-code calibration. Legacy captures contain screen-coordinate bytes. */
@@ -33,8 +35,8 @@ export type WaveformChannel = {
 } & (
   | {
       kind: "raw";
-      /** Calibrated ADC codes or legacy inverted screen-coordinate bytes. */
-      samples: Uint8Array;
+      /** Calibrated ADC codes or legacy inverted screen-coordinate bytes (Float32Array when ERES-filtered). */
+      samples: SampleArray;
     }
   | {
       kind: "envelope";
@@ -194,10 +196,13 @@ export function toScreenChannel(ch: WaveformChannel): WaveformChannel {
   if (!ch.calibration) return ch;
   const existing = screenChannels.get(ch);
   if (existing) return existing;
-  const invert = (codes: Uint8Array) => codes.map((code) => sampleCodeToScreenByte(ch, code));
+  const invert = (codes: SampleArray): SampleArray =>
+    codes instanceof Float32Array
+      ? codes.map((code) => sampleCodeToScreenByte(ch, code))
+      : codes.map((code) => sampleCodeToScreenByte(ch, code));
   const screen: WaveformChannel = ch.kind === "raw"
     ? { kind: "raw", samples: invert(ch.samples) }
-    : { kind: "envelope", min: invert(ch.max), max: invert(ch.min) };
+    : { kind: "envelope", min: invert(ch.max) as Uint8Array, max: invert(ch.min) as Uint8Array };
   screenChannels.set(ch, screen);
   return screen;
 }
@@ -544,10 +549,14 @@ export function capturesToZwCapRecords(captures: readonly CaptureItem[]): ZwCapR
     const waveforms: ZwCapWaveform[] = [];
     const pushChannel = (ch: WaveformChannel, num: 1 | 2): void => {
       if (ch.kind === "raw") {
+        const rawBytes =
+          ch.samples instanceof Uint8Array
+            ? ch.samples
+            : Uint8Array.from(ch.samples, (v) => Math.max(0, Math.min(255, Math.round(v))));
         waveforms.push({
           kind: "raw",
           channel: num,
-          samples: ch.samples,
+          samples: rawBytes,
           sampleIntervalS:
             cap.scopeState && cap.scopeState.sampleRateHz > 0
               ? 1 / cap.scopeState.sampleRateHz

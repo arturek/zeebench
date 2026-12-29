@@ -47,6 +47,7 @@ import {
   toScreenChannel,
   type CaptureItem,
   type ResolvedScale,
+  type SampleArray,
   type TimeZeroMode,
   type WaveformChannel,
 } from "../model/capture.ts";
@@ -215,6 +216,10 @@ export interface ScopeRenderOptions {
   persistence?: PersistenceRenderData | null;
   fontScale?: number;
   suppressEmptyHint?: boolean;
+  rawCapture?: CaptureItem | null;
+  measurementCapture?: CaptureItem | null;
+  showRawGhost?: boolean;
+  eresBadge?: string | null;
 }
 
 export const CH1_COLOR = "#e8e800";
@@ -578,9 +583,13 @@ export function computeFftPlotRect(
   };
 }
 
-function getVisibleSamples(samples: Uint8Array, capture: CaptureItem, useVisibleSlice: boolean): Uint8Array {
+function getVisibleSamples<T extends SampleArray>(
+  samples: T,
+  capture: CaptureItem,
+  useVisibleSlice: boolean,
+): T {
   const range = useVisibleSlice ? capture.visibleRange : null;
-  return range ? samples.subarray(range.start, range.end) : samples;
+  return (range ? samples.subarray(range.start, range.end) : samples) as T;
 }
 
 export function isChannelDensityEligible(
@@ -591,7 +600,7 @@ export function isChannelDensityEligible(
   plotWidth: number,
   resolution?: DensityXResolution,
 ): boolean {
-  if (channel?.kind !== "raw") return false;
+  if (channel?.kind !== "raw" || !(channel.samples instanceof Uint8Array)) return false;
   const samples = getVisibleSamples(channel.samples, capture, useVisibleSlice);
   return isSampleDensityEligible(samples.length, xView, densityBinCount(plotWidth, resolution));
 }
@@ -796,11 +805,14 @@ function drawTrace(
   const denom = Math.max(1, n - 1);
   const startIdx = Math.max(0, Math.floor(view.x.lo * denom) - 1);
   const endIdx = Math.min(n, Math.ceil(view.x.hi * denom) + 2);
-  let visible: Uint8Array;
+  const isFloat = rawSamples instanceof Float32Array;
+  let visible: SampleArray;
   if (viewMode === "smooth") {
     const padStart = Math.max(0, startIdx - 3);
     const padEnd = Math.min(n, endIdx + 3);
-    const smoothedWindow = smoothSamples(rawSamples.subarray(padStart, padEnd), 3);
+    const smoothedWindow = isFloat
+      ? smoothFloatSamples(rawSamples.subarray(padStart, padEnd), 3)
+      : smoothSamples(rawSamples.subarray(padStart, padEnd), 3);
     visible = smoothedWindow.subarray(startIdx - padStart, endIdx - padStart);
   } else {
     visible = rawSamples.subarray(startIdx, endIdx);
@@ -812,7 +824,9 @@ function drawTrace(
   if (viewMode === "phosphor") {
     const pw = Math.max(1, Math.floor(rect.width));
     const ph = Math.max(1, Math.floor(rect.height));
-    const density = buildPhosphorDensity(rawSamples, view, pw, ph);
+    const density = isFloat
+      ? buildPhosphorDensityFloat(rawSamples, screenByteToUnitY, view, pw, ph)
+      : buildPhosphorDensity(rawSamples, view, pw, ph);
     if (density.maxCount > 0) {
       const rgba = shadePhosphorRgba(density, rgb);
       const off = getSharedPhosphorCanvas(pw, ph);
@@ -828,7 +842,9 @@ function drawTrace(
   }
 
   if (viewMode === "sinc" && visible.length < pixelCols) {
-    const curve = interpolateSincCurve(rawSamples, view.x.lo, view.x.hi, pixelCols, 7);
+    const curve = isFloat
+      ? interpolateSincFloatCurve(rawSamples, view.x.lo, view.x.hi, pixelCols, 7)
+      : interpolateSincCurve(rawSamples, view.x.lo, view.x.hi, pixelCols, 7);
     ctx.lineWidth = 1.6;
     ctx.beginPath();
     for (let i = 0; i < curve.length; i++) {
@@ -860,6 +876,19 @@ function drawTrace(
         const y = mapY(visible[i] ?? 127);
         ctx.fillRect(x - dotSize / 2, y - dotSize / 2, dotSize, dotSize);
       }
+    } else if (visible instanceof Float32Array) {
+      const spans = columnSpansFloat(visible, pixelCols);
+      for (let c = 0; c < spans.length; c++) {
+        const span = spans[c];
+        if (!span) continue;
+        const x = mapX((startIdx + (span.start + span.end) / 2) / denom);
+        const yMin = mapY(span.min);
+        const yMax = mapY(span.max);
+        ctx.fillRect(x - dotSize / 2, yMin - dotSize / 2, dotSize, dotSize);
+        if (Math.abs(yMax - yMin) >= 0.75) {
+          ctx.fillRect(x - dotSize / 2, yMax - dotSize / 2, dotSize, dotSize);
+        }
+      }
     } else {
       const spans = columnSpans(visible, pixelCols);
       for (let c = 0; c < spans.length; c++) {
@@ -886,7 +915,10 @@ function drawTrace(
       else ctx.lineTo(x, y);
     }
   } else {
-    const spans = columnSpans(visible, pixelCols);
+    const spans =
+      visible instanceof Float32Array
+        ? columnSpansFloat(visible, pixelCols)
+        : columnSpans(visible, pixelCols);
     let started = false;
     for (let c = 0; c < spans.length; c++) {
       const span = spans[c];
@@ -1318,24 +1350,35 @@ export function renderScopeCanvas(
     // Request both channels together, then draw their layers in trace order.
     const traces: DensityTrace[] = [];
     const channels = [
-      { channel: 2, source: showCh2 && capture.ch2, plane: ytPersist?.ch2, view: ch2View, color: pal.ch2, rgb: pal.ch2Rgb },
-      { channel: 1, source: showCh1 && capture.ch1, plane: ytPersist?.ch1, view: ch1View, color: pal.ch1, rgb: pal.ch1Rgb },
+      { channel: 2, source: showCh2 && capture.ch2, rawSource: showCh2 ? opts.rawCapture?.ch2 : null, plane: ytPersist?.ch2, view: ch2View, color: pal.ch2, rgb: pal.ch2Rgb },
+      { channel: 1, source: showCh1 && capture.ch1, rawSource: showCh1 ? opts.rawCapture?.ch1 : null, plane: ytPersist?.ch1, view: ch1View, color: pal.ch1, rgb: pal.ch1Rgb },
     ] as const;
-    const layers = channels.map(({ channel, source, plane, view, color, rgb }) => {
+    const layers = channels.map(({ channel, source, rawSource, plane, view, color, rgb }) => {
       const slice = source && !plane ? getSlice(source, capture, opts.useVisibleSlice) : null;
-      const eligible = density && slice?.kind === "raw" && isSampleDensityEligible(slice.samples.length, view.x, density.bins);
-      if (eligible) traces.push({ channel, samples: slice.samples, view, rgb });
-      return { channel, slice, plane: source && plane, view, color, rgb, eligible };
+      const eligible = density && slice?.kind === "raw" && slice.samples instanceof Uint8Array && isSampleDensityEligible(slice.samples.length, view.x, density.bins);
+      if (eligible && slice.kind === "raw" && slice.samples instanceof Uint8Array) {
+        traces.push({ channel, samples: slice.samples, view, rgb });
+      }
+      return { channel, slice, rawSource, plane: source && plane, view, color, rgb, eligible };
     });
     const images = density && densityRenderer?.request({
       ...density, ...rect, dpr: ctx.getTransform().a, theme, traces,
     });
-    for (const { channel, slice, plane, view, color, rgb, eligible } of layers) {
+    for (const { channel, slice, rawSource, plane, view, color, rgb, eligible } of layers) {
       if (plane && ytPersist) {
         drawPersistenceYtPlane(ctx, rect, plane, view, rgb, ytPersist.mode, theme);
         continue;
       }
       if (!slice) continue;
+      if (opts.showRawGhost && opts.rawCapture && rawSource && rawSource.kind === "raw" && slice.kind === "raw") {
+        const rawSlice = getSlice(rawSource, opts.rawCapture, opts.useVisibleSlice);
+        if (rawSlice.kind === "raw" && rawSlice.samples !== slice.samples) {
+          ctx.save();
+          ctx.globalAlpha *= theme === "light" ? 0.30 : 0.25;
+          drawTrace(ctx, rect, rawSlice, view, "line", envelopeStyle, color, rgb);
+          ctx.restore();
+        }
+      }
       if (eligible && images !== undefined) {
         const image = images?.[channel];
         const preview = () => {
@@ -1349,7 +1392,7 @@ export function renderScopeCanvas(
         else preview();
         continue;
       }
-      if (eligible && density && slice.kind === "raw" &&
+      if (eligible && density && slice.kind === "raw" && slice.samples instanceof Uint8Array &&
           drawSampleDensity(ctx, channel, rect, slice.samples, view, rgb, density, theme)) continue;
       drawTrace(ctx, rect, slice, view, density ? "line" : viewMode, envelopeStyle, color, rgb);
     }
@@ -1491,7 +1534,8 @@ export function renderScopeCanvas(
       ctx.fillText(tag, hx + tw / 2, rect.top + 2 + pillH / 2 + 0.5);
 
       // Trace intersection markers on CH1 / CH2
-      if (capture) {
+      const measCap = opts.measurementCapture ?? capture;
+      if (measCap) {
         const drawMarker = (
           ch: WaveformChannel | null,
           visible: boolean,
@@ -1501,7 +1545,7 @@ export function renderScopeCanvas(
           fill: string,
         ): void => {
           if (!visible || !ch) return;
-          const pt = sampleChannelAtUnitX(capture, ch, unitX, opts.useVisibleSlice, vDiv, vOff);
+          const pt = sampleChannelAtUnitX(measCap, ch, unitX, opts.useVisibleSlice, vDiv, vOff);
           if (!pt) return;
           const sy = axisToScreen(chView.y, screenByteToUnitY(pt.screenByte));
           if (sy < 0 || sy > 1) return;
@@ -1514,8 +1558,8 @@ export function renderScopeCanvas(
           ctx.fill();
           ctx.stroke();
         };
-        drawMarker(capture.ch2, showCh2, scale.vPerDivCh2, scale.vOffCh2, ch2View, pal.ch2);
-        drawMarker(capture.ch1, showCh1, scale.vPerDivCh1, scale.vOffCh1, ch1View, pal.ch1);
+        drawMarker(measCap.ch2, showCh2, scale.vPerDivCh2, scale.vOffCh2, ch2View, pal.ch2);
+        drawMarker(measCap.ch1, showCh1, scale.vPerDivCh1, scale.vOffCh1, ch1View, pal.ch1);
         for (const mt of mathTraces) {
           const mpt = sampleMathAtUnitX(mt, unitX);
           if (!mpt) continue;
@@ -1620,6 +1664,7 @@ export function renderScopeCanvas(
         if (
           density &&
           slice?.kind === "raw" &&
+          slice.samples instanceof Uint8Array &&
           isSampleDensityEligible(slice.samples.length, chView.x, density.bins)
         ) {
           const col = sampleDensityColumnAtScreenX(
@@ -1672,7 +1717,9 @@ export function renderScopeCanvas(
           return;
         }
 
-        const pt = sampleChannelAtUnitX(capture, ch, unitX, opts.useVisibleSlice, vDiv, vOff);
+        const measCap = opts.measurementCapture ?? capture;
+        const measCh = label === "CH1" ? measCap.ch1 : measCap.ch2;
+        const pt = sampleChannelAtUnitX(measCap, measCh, unitX, opts.useVisibleSlice, vDiv, vOff);
         if (!pt) return;
         const value =
           pt.minVolts !== undefined && pt.maxVolts !== undefined && Math.abs(pt.maxVolts - pt.minVolts) > 1e-6
@@ -2044,6 +2091,26 @@ export function renderScopeCanvas(
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
     ctx.fillText(label, bx + 6, by + topRightBadgeH / 2);
+    topRightBadgeY += topRightBadgeH + 4;
+  }
+
+  if (opts.eresBadge) {
+    const label = opts.eresBadge;
+    ctx.font = monoFont(11, fs, 600);
+    const tw = ctx.measureText(label).width;
+    const bx = rect.right - tw - 18;
+    const by = topRightBadgeY;
+    ctx.fillStyle = pal.pillBg;
+    ctx.strokeStyle = pal.zoomBorder;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, tw + 12, topRightBadgeH, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = pal.zoomText;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, bx + 6, by + topRightBadgeH / 2);
   }
 
   // Math channel legend & vertical scale badges (stacked bottom-left inside plot)
@@ -2086,12 +2153,13 @@ export function renderScopeCanvas(
       const dt = Math.abs(cursors.x2 - cursors.x1) * totalTimeS;
       const freq = dt > 0 ? formatFreq(1 / dt) : "—";
       let xLine = `Δt ${formatTime(dt)} (${freq})`;
-      if (capture && primary) {
-        const ch = primary === 1 ? capture.ch1 : capture.ch2;
+      const measCap = opts.measurementCapture ?? capture;
+      if (measCap && primary) {
+        const ch = primary === 1 ? measCap.ch1 : measCap.ch2;
         const vDiv = primary === 1 ? scale.vPerDivCh1 : scale.vPerDivCh2;
         const vOff = primary === 1 ? scale.vOffCh1 : scale.vOffCh2;
         const p1 = sampleChannelAtUnitX(
-          capture,
+          measCap,
           ch,
           cursors.x1,
           opts.useVisibleSlice,
@@ -2099,7 +2167,7 @@ export function renderScopeCanvas(
           vOff,
         );
         const p2 = sampleChannelAtUnitX(
-          capture,
+          measCap,
           ch,
           cursors.x2,
           opts.useVisibleSlice,
@@ -2231,6 +2299,7 @@ export interface XyRenderOptions {
   ch2Color?: string | null;
   persistence?: PersistenceRenderData | null;
   fontScale?: number;
+  eresBadge?: string | null;
 }
 
 /**
@@ -2395,8 +2464,18 @@ export function renderXyCanvas(
         }
       }
     } else {
-      const xs = viewMode === "smooth" ? smoothSamples(xy.xBytes, 3) : xy.xBytes;
-      const ys = viewMode === "smooth" ? smoothSamples(xy.yBytes, 3) : xy.yBytes;
+      const xs =
+        viewMode === "smooth"
+          ? xy.xBytes instanceof Float32Array
+            ? smoothFloatSamples(xy.xBytes, 3)
+            : smoothSamples(xy.xBytes, 3)
+          : xy.xBytes;
+      const ys =
+        viewMode === "smooth"
+          ? xy.yBytes instanceof Float32Array
+            ? smoothFloatSamples(xy.yBytes, 3)
+            : smoothSamples(xy.yBytes, 3)
+          : xy.yBytes;
       ctx.save();
       ctx.strokeStyle = traceColor;
       ctx.lineWidth = 1.4;
@@ -2621,6 +2700,26 @@ export function renderXyCanvas(
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = pal.ch1;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, bx + 6, by + topRightBadgeH / 2);
+    topRightBadgeY += topRightBadgeH + 4;
+  }
+
+  if (opts.eresBadge) {
+    const label = opts.eresBadge;
+    ctx.font = monoFont(11, fs, 600);
+    const tw = ctx.measureText(label).width;
+    const bx = rect.right - tw - 18;
+    const by = topRightBadgeY;
+    ctx.fillStyle = pal.pillBg;
+    ctx.strokeStyle = pal.zoomBorder;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, tw + 12, topRightBadgeH, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = pal.zoomText;
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
     ctx.fillText(label, bx + 6, by + topRightBadgeH / 2);
@@ -3542,6 +3641,7 @@ export async function renderCapturePngBlob(
       ch2Color: opts.ch2Color,
       persistence: opts.persistence,
       fontScale: opts.fontScale,
+      eresBadge: opts.eresBadge,
     });
   } else if (opts.plotMode === "fft") {
     canvas.width = 1200;

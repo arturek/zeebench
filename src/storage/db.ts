@@ -3,6 +3,11 @@
  */
 
 import {
+  DEFAULT_ERES_CONFIG,
+  normalizeEresConfig,
+  type EresConfig,
+} from "../dsp/eres.ts";
+import {
   DEFAULT_FFT_CONFIG,
   normalizeFftConfig,
   type FftConfig,
@@ -93,6 +98,7 @@ export interface AppSettings {
   ch1Color: string | null;
   ch2Color: string | null;
   mathChannels: MathChannelConfig[];
+  eres: EresConfig;
   protocol: ProtocolDecodeConfig;
   fft: FftConfig;
   deviceVariant: DeviceVariant;
@@ -137,6 +143,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   ch1Color: null,
   ch2Color: null,
   mathChannels: DEFAULT_MATH_CHANNELS.map((c) => ({ ...c })),
+  eres: { ...DEFAULT_ERES_CONFIG },
   protocol: { ...DEFAULT_PROTOCOL_CONFIG },
   fft: { ...DEFAULT_FFT_CONFIG },
   deviceVariant: "dso3d12",
@@ -250,6 +257,7 @@ export function loadSettings(): AppSettings {
       inspectorOpen: typeof parsed.inspectorOpen === "boolean" ? parsed.inspectorOpen : DEFAULT_SETTINGS.inspectorOpen,
       remoteControlOpen: parsed.remoteControlOpen ?? DEFAULT_SETTINGS.remoteControlOpen,
       mathChannels,
+      eres: normalizeEresConfig(parsed.eres),
       protocol: normalizeProtocolConfig(parsed.protocol),
       fft: normalizeFftConfig(parsed.fft),
       dmmShunt: normalizeDmmShuntConfig(parsed.dmmShunt),

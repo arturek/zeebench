@@ -20,6 +20,7 @@ import {
   type FftWindowKind,
 } from "../dsp/fft.ts";
 import { computeCursorGatedMeasurements } from "../dsp/gated.ts";
+import type { EresConfig } from "../dsp/eres.ts";
 import {
   MATH_FILTERS,
   MATH_FILTER_WINDOWS,
@@ -75,6 +76,7 @@ import {
 } from "../model/capture.ts";
 import {
   ALL_METRICS,
+  computeChannelMeasurements,
   formatMetricValue,
   type MetricKey,
 } from "../model/metrics.ts";
@@ -104,6 +106,7 @@ export interface MeasurementPanelProps {
   fftConfig: FftConfig;
   fftResult: FftResult | null;
   useVisibleSlice: boolean;
+  eresConfig?: EresConfig;
   timeZeroMode?: TimeZeroMode;
   theme: "dark" | "light";
   mathChannels: readonly MathChannelConfig[];
@@ -220,6 +223,7 @@ export function MeasurementPanel({
   fftConfig,
   fftResult,
   useVisibleSlice,
+  eresConfig,
   timeZeroMode = "trigger",
   theme,
   mathChannels,
@@ -431,8 +435,40 @@ export function MeasurementPanel({
     : null;
 
   const st = capture?.scopeState ?? null;
-  const m1 = st?.ch1?.measurements ?? null;
-  const m2 = st?.ch2?.measurements ?? null;
+  const ch1EresMeas = Boolean(
+    capture && eresConfig?.applyToMeasurements && eresConfig.ch1Bits > 0 && capture.ch1?.kind === "raw",
+  );
+  const ch2EresMeas = Boolean(
+    capture && eresConfig?.applyToMeasurements && eresConfig.ch2Bits > 0 && capture.ch2?.kind === "raw",
+  );
+  const m1 = useMemo(
+    () =>
+      capture && ch1EresMeas
+        ? computeChannelMeasurements(
+            capture,
+            capture.ch1,
+            useVisibleSlice,
+            scale.vPerDivCh1,
+            scale.vOffCh1,
+            totalTimeS,
+          )
+        : (st?.ch1?.measurements ?? null),
+    [capture, ch1EresMeas, useVisibleSlice, scale.vPerDivCh1, scale.vOffCh1, totalTimeS, st],
+  );
+  const m2 = useMemo(
+    () =>
+      capture && ch2EresMeas
+        ? computeChannelMeasurements(
+            capture,
+            capture.ch2,
+            useVisibleSlice,
+            scale.vPerDivCh2,
+            scale.vOffCh2,
+            totalTimeS,
+          )
+        : (st?.ch2?.measurements ?? null),
+    [capture, ch2EresMeas, useVisibleSlice, scale.vPerDivCh2, scale.vOffCh2, totalTimeS, st],
+  );
 
   const updateNum = (field: keyof ManualScale, raw: string): void => {
     const val = Number.parseFloat(raw);
@@ -2149,8 +2185,8 @@ export function MeasurementPanel({
             <thead>
               <tr>
                 <th>Metric</th>
-                <th className="ch1">CH1</th>
-                {m2 && <th className="ch2">CH2</th>}
+                <th className="ch1">CH1{ch1EresMeas ? " (ERES)" : ""}</th>
+                {m2 && <th className="ch2">CH2{ch2EresMeas ? " (ERES)" : ""}</th>}
               </tr>
             </thead>
             <tbody>

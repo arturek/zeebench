@@ -1,3 +1,4 @@
+import { applyEresToCapture, formatEresBadge, normalizeEresConfig, type EresConfig } from "./dsp/eres.ts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAppUpdate } from "./useAppUpdate.ts";
 import { UpdateWindowsDialog } from "./ui/UpdateWindowsDialog.tsx";
@@ -1051,19 +1052,35 @@ export function App() {
     [activeCapture, settings.manualScale],
   );
 
+  const eresConfig = useMemo(
+    () => normalizeEresConfig(settings.eres),
+    [settings.eres],
+  );
+
+  const filteredCapture = useMemo(
+    () => applyEresToCapture(activeCapture, eresConfig),
+    [activeCapture, eresConfig],
+  );
+  const displayCapture = filteredCapture;
+  const measurementCapture = eresConfig.applyToMeasurements ? filteredCapture : activeCapture;
+  const eresBadge = useMemo(
+    () => formatEresBadge(eresConfig, activeCapture, resolvedScale, showCh1, showCh2),
+    [eresConfig, activeCapture, resolvedScale, showCh1, showCh2],
+  );
+
   const xyData = useMemo(
     () =>
       plotMode === "xy"
-        ? extractXyData(activeCapture, resolvedScale, settings.useVisibleSlice, xySwapAxes)
+        ? extractXyData(measurementCapture, resolvedScale, settings.useVisibleSlice, xySwapAxes)
         : null,
-    [plotMode, activeCapture, resolvedScale, settings.useVisibleSlice, xySwapAxes],
+    [plotMode, measurementCapture, resolvedScale, settings.useVisibleSlice, xySwapAxes],
   );
 
   const fftResult = useMemo(
     () =>
       plotMode === "fft"
         ? computeCaptureFft(
-            activeCapture,
+            measurementCapture,
             resolvedScale,
             fftConfig,
             settings.useVisibleSlice,
@@ -1071,25 +1088,25 @@ export function App() {
             showCh2,
           )
         : null,
-    [plotMode, activeCapture, resolvedScale, fftConfig, settings.useVisibleSlice, showCh1, showCh2],
+    [plotMode, measurementCapture, resolvedScale, fftConfig, settings.useVisibleSlice, showCh1, showCh2],
   );
 
   const mathTraces = useMemo(
-    () => computeMathTraces(activeCapture, resolvedScale, mathChannels, settings.useVisibleSlice),
-    [activeCapture, resolvedScale, mathChannels, settings.useVisibleSlice],
+    () => computeMathTraces(measurementCapture, resolvedScale, mathChannels, settings.useVisibleSlice),
+    [measurementCapture, resolvedScale, mathChannels, settings.useVisibleSlice],
   );
 
   const protocolResult = useMemo(
     () =>
       plotMode === "yt"
         ? decodeCaptureProtocol(
-            activeCapture,
+            measurementCapture,
             resolvedScale,
             protocolConfig,
             settings.useVisibleSlice,
           )
         : null,
-    [plotMode, activeCapture, resolvedScale, protocolConfig, settings.useVisibleSlice],
+    [plotMode, measurementCapture, resolvedScale, protocolConfig, settings.useVisibleSlice],
   );
 
   const handleFocusFftFreq = useCallback(
@@ -2891,8 +2908,12 @@ export function App() {
   };
 
   const buildPngBlob = (): Promise<Blob> => {
-    if (!activeCapture) throw new Error("No active capture");
-    return renderCapturePngBlob(activeCapture, {
+    if (!activeCapture || !displayCapture) throw new Error("No active capture");
+    return renderCapturePngBlob(displayCapture, {
+      rawCapture: activeCapture,
+      measurementCapture,
+      showRawGhost: eresConfig.showRawGhost,
+      eresBadge,
       scale: resolvedScale,
       plotMode,
       xySwapAxes,
@@ -2980,15 +3001,16 @@ export function App() {
   };
 
   const handleExportCsv = (): void => {
-    if (!activeCapture || activeCapture.kind === "lcd-screenshot") return;
-    const fullMath = computeMathTraces(activeCapture, resolvedScale, mathChannels, false);
+    const csvCapture = measurementCapture ?? activeCapture;
+    if (!csvCapture || csvCapture.kind === "lcd-screenshot") return;
+    const fullMath = computeMathTraces(csvCapture, resolvedScale, mathChannels, false);
     const timeZeroUnitX = resolveTimeZeroUnitX(
-      activeCapture,
+      csvCapture,
       resolvedScale,
       false,
       settings.timeZeroMode ?? "trigger",
     );
-    const csv = exportCaptureCsv(activeCapture, resolvedScale, fullMath, timeZeroUnitX);
+    const csv = exportCaptureCsv(csvCapture, resolvedScale, fullMath, timeZeroUnitX);
     if (!csv) return;
     downloadBlob(new Blob([csv], { type: "text/csv;charset=utf-8" }), `zeebench_${timestampSlug()}.csv`);
     appendLog(
@@ -4327,7 +4349,11 @@ export function App() {
             onRemoteRunAction={(act) =>
               void runRemoteControl((l) => l.runScopeAction(act), "Scope action", true)
             }
-            capture={activeCapture}
+            capture={displayCapture}
+            rawCapture={activeCapture}
+            measurementCapture={measurementCapture}
+            eresConfig={eresConfig}
+            eresBadge={eresBadge}
             scale={resolvedScale}
             plotMode={plotMode}
             xySwapAxes={xySwapAxes}
@@ -4388,6 +4414,9 @@ export function App() {
                 protocol: { ...normalizeProtocolConfig(s.protocol), enabled },
               }))
             }
+            onEresConfigChange={(eres: EresConfig) =>
+              setSettings((s) => ({ ...s, eres }))
+            }
             onViewChange={(view) => handlePlotViewChange("yt", view)}
             onXyViewChange={(view) => handlePlotViewChange("xy", view)}
             onFftViewChange={(view) => handlePlotViewChange("fft", view)}
@@ -4443,7 +4472,7 @@ export function App() {
             open={inspectorOpen && !showFocusMode}
             drawer={narrow}
             onClose={closeDrawer}
-            capture={activeCapture}
+            capture={measurementCapture}
             scale={resolvedScale}
             manualScale={settings.manualScale}
             plotMode={plotMode}
@@ -4452,6 +4481,7 @@ export function App() {
             fftConfig={fftConfig}
             fftResult={fftResult}
             useVisibleSlice={settings.useVisibleSlice}
+            eresConfig={eresConfig}
             timeZeroMode={settings.timeZeroMode ?? "trigger"}
             theme={effectiveTheme}
             mathChannels={mathChannels}

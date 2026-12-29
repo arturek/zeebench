@@ -20,7 +20,7 @@ export interface ColumnSpan {
  * Split `samples` into `columns` consecutive non-empty groups and return the
  * min/max span of each so single-sample spikes are never dropped.
  */
-export function columnSpans(samples: Uint8Array, columns: number): ColumnSpan[] {
+export function columnSpans(samples: ArrayLike<number>, columns: number): ColumnSpan[] {
   const n = samples.length;
   if (n === 0 || columns <= 0) return [];
   const cols = Math.min(Math.floor(columns), n);

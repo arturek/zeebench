@@ -3,6 +3,16 @@ import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { DensityRenderer } from "../plot/density-renderer.ts";
 import {
+  ERES_LEVELS,
+  estimateEresCutoffHz,
+  getEresLevel,
+  isEresActive,
+  normalizeEresBits,
+  resolveCaptureSampleRateHz,
+  type EresConfig,
+} from "../dsp/eres.ts";
+import { formatFreq } from "../parsers/units.ts";
+import {
   FFT_WINDOWS,
   type FftConfig,
   type FftResult,
@@ -117,6 +127,8 @@ export interface ScopeViewportProps {
   fullscreenError: string;
   onToggleFullscreen: () => void;
   capture: CaptureItem | null;
+  rawCapture: CaptureItem | null;
+  measurementCapture: CaptureItem | null;
   scale: ResolvedScale;
   plotMode: PlotMode;
   xySwapAxes: boolean;
@@ -152,6 +164,8 @@ export interface ScopeViewportProps {
   ch2Color: string | null;
   mathChannels: readonly MathChannelConfig[];
   mathTraces: readonly ComputedMathTrace[];
+  eresConfig: EresConfig;
+  eresBadge: string | null;
   protocolConfig: ProtocolDecodeConfig;
   protocolResult: ProtocolDecodeResult | null;
   cursors: CursorState;
@@ -185,6 +199,7 @@ export interface ScopeViewportProps {
   onToggleXySwapAxes: () => void;
   onFftConfigChange: (next: FftConfig) => void;
   onToggleProtocol: (enabled: boolean) => void;
+  onEresConfigChange: (next: EresConfig) => void;
   onViewChange: (next: PlotView) => void;
   onXyViewChange: (next: PlotView) => void;
   onFftViewChange: (next: PlotView) => void;
@@ -786,6 +801,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
         ch2Color: props.ch2Color,
         persistence,
         fontScale,
+        eresBadge: props.eresBadge,
       });
     } else if (isFft) {
       plotRectRef.current = renderFftCanvas(ctx, cssW, cssH, {
@@ -836,6 +852,10 @@ export function ScopeViewport(props: ScopeViewportProps) {
         persistence,
         fontScale,
         suppressEmptyHint: !capture || getSampleCount(capture) === 0,
+        rawCapture: props.rawCapture,
+        measurementCapture: props.measurementCapture,
+        showRawGhost: props.eresConfig.showRawGhost,
+        eresBadge: props.eresBadge,
       };
       const draw = () => {
         plotRectRef.current = renderScopeCanvas(ctx, cssW, cssH, options, densityRenderer.current);
@@ -891,6 +911,10 @@ export function ScopeViewport(props: ScopeViewportProps) {
     props.ch2Color,
     props.mathTraces,
     props.protocolResult,
+    props.rawCapture,
+    props.measurementCapture,
+    props.eresConfig.showRawGhost,
+    props.eresBadge,
   ]);
 
   const localPoint = (clientX: number, clientY: number): { x: number; y: number } => {
@@ -1372,7 +1396,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
         <div className="viewport-top-strip">
           {showPinnedBar && capture ? (
             <PinnedMetricsBar
-              capture={capture}
+              capture={props.measurementCapture ?? capture}
               scale={scale}
               plotMode={plotMode}
               xyData={xyData}
@@ -1380,6 +1404,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
               showCh1={showCh1}
               showCh2={showCh2}
               useVisibleSlice={useVisibleSlice}
+              eresConfig={props.eresConfig}
               theme={props.theme}
               mathTraces={props.mathTraces}
               cursors={cursors}
@@ -1980,6 +2005,140 @@ export function ScopeViewport(props: ScopeViewportProps) {
                     : "Decode"}
                 </button>
               )}
+
+              {!envelopeOnly && (() => {
+                const eresActive = isEresActive(props.eresConfig);
+                const srHz = resolveCaptureSampleRateHz(props.rawCapture, scale);
+                const fc1 = estimateEresCutoffHz(props.eresConfig.ch1Bits, srHz);
+                const fc2 = estimateEresCutoffHz(props.eresConfig.ch2Bits, srHz);
+                const hasRawCh1 = props.rawCapture?.ch1?.kind === "raw";
+                const hasRawCh2 = props.rawCapture?.ch2?.kind === "raw";
+                const triggerTag =
+                  props.eresConfig.ch1Bits > 0 && props.eresConfig.ch2Bits > 0
+                    ? props.eresConfig.ch1Bits === props.eresConfig.ch2Bits
+                      ? getEresLevel(props.eresConfig.ch1Bits).shortLabel
+                      : `${getEresLevel(props.eresConfig.ch1Bits).shortLabel}/${getEresLevel(props.eresConfig.ch2Bits).shortLabel}`
+                    : props.eresConfig.ch1Bits > 0
+                      ? `CH1 ${getEresLevel(props.eresConfig.ch1Bits).shortLabel}`
+                      : props.eresConfig.ch2Bits > 0
+                        ? `CH2 ${getEresLevel(props.eresConfig.ch2Bits).shortLabel}`
+                        : null;
+                return (
+                  <ViewportPopover
+                    label="Resolution Enhancement (ERES)"
+                    trigger={<>{triggerTag ? `Filter: ${triggerTag}` : "Filter"} <span aria-hidden="true">▾</span></>}
+                    buttonClassName={eresActive ? "primary" : undefined}
+                    panelClassName="display-popover filter-popover"
+                  >
+                    {() => (
+                      <>
+                        <div className="filter-popover-head">
+                          <strong>Resolution Enhancement (ERES)</strong>
+                          <span className="display-note">Zero-phase low-pass smoothing</span>
+                        </div>
+                        <div className="filter-row">
+                          <span className="ch1-dot">CH1</span>
+                          <select
+                            aria-label="CH1 ERES filter level"
+                            value={props.eresConfig.ch1Bits}
+                            disabled={Boolean(props.rawCapture && !hasRawCh1)}
+                            onChange={(e) =>
+                              props.onEresConfigChange({
+                                ...props.eresConfig,
+                                ch1Bits: normalizeEresBits(Number(e.target.value)),
+                              })
+                            }
+                          >
+                            {ERES_LEVELS.map((lvl) => (
+                              <option key={lvl.bits} value={lvl.bits}>
+                                {lvl.label}
+                              </option>
+                            ))}
+                          </select>
+                          {fc1 !== null && (
+                            <span className="filter-cutoff" title="Estimated -3 dB cutoff frequency">
+                              −3dB {formatFreq(fc1)}
+                            </span>
+                          )}
+                        </div>
+                        <div className="filter-row">
+                          <span className="ch2-dot">CH2</span>
+                          <select
+                            aria-label="CH2 ERES filter level"
+                            value={props.eresConfig.ch2Bits}
+                            disabled={!hasRawCh2}
+                            onChange={(e) =>
+                              props.onEresConfigChange({
+                                ...props.eresConfig,
+                                ch2Bits: normalizeEresBits(Number(e.target.value)),
+                              })
+                            }
+                          >
+                            {ERES_LEVELS.map((lvl) => (
+                              <option key={lvl.bits} value={lvl.bits}>
+                                {lvl.label}
+                              </option>
+                            ))}
+                          </select>
+                          {fc2 !== null && (
+                            <span className="filter-cutoff" title="Estimated -3 dB cutoff frequency">
+                              −3dB {formatFreq(fc2)}
+                            </span>
+                          )}
+                        </div>
+                        <label
+                          className="check-label"
+                          title="When enabled, cursors, auto-measurements, XY, FFT, Math, Decode, and CSV export use the filtered waveform"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={props.eresConfig.applyToMeasurements}
+                            onChange={(e) =>
+                              props.onEresConfigChange({
+                                ...props.eresConfig,
+                                applyToMeasurements: e.target.checked,
+                              })
+                            }
+                          />
+                          Apply to measurements &amp; cursors
+                        </label>
+                        <label
+                          className="check-label"
+                          title="Draw the unfiltered raw trace faintly underneath the filtered trace"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={props.eresConfig.showRawGhost}
+                            onChange={(e) =>
+                              props.onEresConfigChange({
+                                ...props.eresConfig,
+                                showRawGhost: e.target.checked,
+                              })
+                            }
+                          />
+                          Show faint raw trace
+                        </label>
+                        {eresActive && (
+                          <div className="display-option-row">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                props.onEresConfigChange({
+                                  ...props.eresConfig,
+                                  ch1Bits: 0,
+                                  ch2Bits: 0,
+                                })
+                              }
+                            >
+                              Reset Filter
+                            </button>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </ViewportPopover>
+                );
+              })()}
 
               <button
                 type="button"
