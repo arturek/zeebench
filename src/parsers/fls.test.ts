@@ -3,6 +3,7 @@ import { concatBytes } from "../protocol/bytes.ts";
 import { jamCrc32 } from "../protocol/crc.ts";
 import {
   DSO_APP_HEADER_ADDR,
+  DSO_LEGACY_FPGA_SLOT0_ADDR,
   DSO_PERSIST_START,
   FLS_HEADER_LEN,
   FLS_MAGIC,
@@ -67,6 +68,30 @@ describe("W806 .fls firmware validator", () => {
     expect(report.appRecord?.version).toBe("v5.0-custom");
     expect(report.appRecord?.stream.length).toBe(FLS_HEADER_LEN + appBody.length);
     expect(report.warnings.some((w) => /secboot/i.test(w))).toBe(true);
+  });
+
+  it("warns without blocking when an app image extends past 0x08087000 into legacy FPGA Slot 0", async () => {
+    const bodyAtLimit = new Uint8Array(DSO_LEGACY_FPGA_SLOT0_ADDR - (DSO_APP_HEADER_ADDR + 0x400));
+    const appAtLimit = buildFlsRecord({
+      imageType: FLS_TYPE_APP,
+      headerAddr: DSO_APP_HEADER_ADDR,
+      runAddr: DSO_APP_HEADER_ADDR + 0x400,
+      body: bodyAtLimit,
+    });
+    const reportAtLimit = await validateFlsFirmware(appAtLimit, "at-slot0.fls");
+    expect(reportAtLimit.safeToFlash).toBe(true);
+    expect(reportAtLimit.warnings.some((w) => /0x08087000/i.test(w))).toBe(false);
+
+    const bodyPastLimit = new Uint8Array(DSO_LEGACY_FPGA_SLOT0_ADDR - (DSO_APP_HEADER_ADDR + 0x400) + 0x1000);
+    const appPastLimit = buildFlsRecord({
+      imageType: FLS_TYPE_APP,
+      headerAddr: DSO_APP_HEADER_ADDR,
+      runAddr: DSO_APP_HEADER_ADDR + 0x400,
+      body: bodyPastLimit,
+    });
+    const reportPastLimit = await validateFlsFirmware(appPastLimit, "past-slot0.fls");
+    expect(reportPastLimit.safeToFlash).toBe(true);
+    expect(reportPastLimit.warnings.some((w) => /0x08087000/i.test(w) && /boot the scope normally/i.test(w))).toBe(true);
   });
 
   it("refuses an app image overlapping persistent calibration storage (>= 0x08096000)", async () => {

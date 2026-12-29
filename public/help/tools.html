@@ -130,6 +130,7 @@
         <p>
           Read the scope flash into a backup container and export the binary, container, or manifest. You can also inspect an existing offline flash backup. Keep the scope connected while a read is in progress and store important backups somewhere outside browser storage.
         </p>
+        <p>Persistent backups omit legacy FPGA Slot 0. If an image overlaps this slot, check the scope Gallery before flashing. On compatible firmware, use <strong>Download legacy FPGA Slot 0</strong> in the validation report to save a verified waveform separately.</p>
         <h2 id="firmware">Firmware (.fls)</h2>
         <p>
           Select or drop a firmware <code>.fls</code> file (or ZIP containing one) for validation. A valid image can be flashed to a connected supported scope; select a hardware revision when requested and review the backup and flashing risk confirmation before starting. The firmware workflow may change the link baud rate and attempts to restore it afterward. The separate patch workflow can inspect a compatible base firmware file.

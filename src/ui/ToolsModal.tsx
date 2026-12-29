@@ -66,6 +66,8 @@ export interface ToolsModalProps {
   onSelectFirmwareEntry: (name: string) => void;
   firmwareConnection: number;
   firmwareTransportBlock: string | null;
+  legacySlotStatus: string | null;
+  downloadLegacySlot?: () => void;
   firmwareBaudRestoreFailed: boolean;
   onRetryFirmwareBaudRestore: () => void;
   suspended: boolean;
@@ -1165,6 +1167,13 @@ export function ToolsModal(props: ToolsModalProps) {
                   </div>
                 ))}
 
+                {props.legacySlotStatus && <p role="status">{props.legacySlotStatus}</p>}
+                {props.downloadLegacySlot && (
+                  <div role="alert">
+                    <p><strong>Flashing will overwrite a saved Slot 0 waveform.</strong> The persistent backup omits this slot.</p>
+                    <button type="button" onClick={props.downloadLegacySlot}>Download legacy FPGA Slot 0</button>
+                  </div>
+                )}
                 {flsReport.warnings.map((warn, i) => (
                   <div key={i} className="notice-banner" style={{ marginBottom: 6 }}>
                     <span>{warn}</span>
@@ -1281,7 +1290,7 @@ export function ToolsModal(props: ToolsModalProps) {
                   disabled={!canConfirmFlash}
                   onChange={(e) => updateConfirmation({ confirmedRisk: e.target.checked })}
                 />
-                I have backed up persistent flash and understand this flasher is experimental.
+                I have backed up persistent flash and any legacy Slot 0 waveform I want to keep. I understand this flasher is experimental.
               </label>
 
               <div className="ctrl-group">

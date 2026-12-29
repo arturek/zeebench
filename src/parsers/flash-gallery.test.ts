@@ -19,6 +19,7 @@ import {
   gallerySlotFilename,
   isValidGallerySlot,
   parseFpgaFlashSlot,
+  parseFpgaFlashSlotHeader,
   parseFpgaPreviewTag,
 } from "./flash-gallery.ts";
 import { SETTINGS_OFFSET } from "./screenshot.ts";
@@ -219,6 +220,19 @@ describe("Bulk Flash Gallery extractor & ZIP Store exporter", () => {
     // Central directory starts with PK\x01\x02
     const cdOffset = dv.getUint32(eocd + 16, true);
     expect(dv.getUint32(cdOffset, true)).toBe(0x02014b50);
+  });
+
+  it("checks legacy Slot 0 headers before fetching or offering a full backup", () => {
+    const dump = makeTestZwDump(18, 1_000_000);
+    const slot = makeFpgaFlashSlot(0, 42, dump);
+    const header = slot.subarray(0, FPGA_SLOT_HEADER_LEN);
+    expect(parseFpgaFlashSlotHeader(header, 0)?.captureLen).toBe(dump.length);
+    expect(parseFpgaFlashSlotHeader(header, 1)).toBeNull();
+    expect(parseFpgaFlashSlotHeader(header.subarray(1), 0)).toBeNull();
+    slot[FPGA_SLOT_HEADER_LEN] = slot[FPGA_SLOT_HEADER_LEN]! ^ 1;
+    expect(parseFpgaFlashSlot(slot, 0)).toBeNull();
+    header[16] = header[16]! ^ 1;
+    expect(parseFpgaFlashSlotHeader(header, 0)).toBeNull();
   });
 
   it("validates ZWFCAP FPGA flash slots and ZWFP preview tags", () => {

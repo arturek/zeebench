@@ -93,6 +93,9 @@ import { FirmwareWorkflow, isFirmwareEntry, type FirmwareConfirmation, type Firm
 import {
   FPGA_SLOT_ADDRS,
   FPGA_SLOT_SIZE,
+  FPGA_SLOT_HEADER_LEN,
+  parseFpgaFlashSlot,
+  parseFpgaFlashSlotHeader,
   GALLERY_WITH_FPGA_REGION_ADDR,
   GALLERY_WITH_FPGA_REGION_LEN,
   extractGallerySlotsFromBytes,
@@ -652,6 +655,10 @@ export function App() {
   const [galleryExporting, setGalleryExporting] = useState(false);
   const [firmwareState, setFirmwareState] = useState<FirmwareState>({ status: "idle" });
   const [firmware] = useState(() => new FirmwareWorkflow(setFirmwareState, firmwarePatchCatalog));
+  const [legacySlot, setLegacySlot] = useState<Uint8Array | string | null>(null);
+  const targetApp = firmwareState.status === "ready" ? firmwareState.report.appRecord : null;
+  const overlapsSlot = !!targetApp && targetApp.spanStart < FPGA_SLOT_ADDRS[0] + FPGA_SLOT_SIZE &&
+    targetApp.spanEnd > FPGA_SLOT_ADDRS[0];
   const [firmwareTransportBlock, setFirmwareTransportBlock] = useState<string | null>(null);
   const getFirmwareTransportBlock = useCallback((): string | null => {
     if (busyRef.current) return "Wait for the current scope operation to finish.";
@@ -666,17 +673,60 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    setLegacySlot(null);
     if (!firmwarePanelOpen || firmwareState.status !== "ready" || !connected || openOscSession) {
       setFirmwareTransportBlock(null);
       return;
     }
     // Link activity can change without an App render, including a request draining
     // after the polling effects have been cancelled.
-    const update = () => setFirmwareTransportBlock(getFirmwareTransportBlock());
+    const link = linkRef.current;
+    let cancelled = false;
+    let checking = false;
+    let checked = false;
+    const current = () => !cancelled && link === linkRef.current &&
+      firmware.state === firmwareState && isFirmwareTab(toolsTabRef.current);
+    const probe = async (device: ZeeTweakLink) => {
+      const start = FPGA_SLOT_ADDRS[0];
+      try {
+        const header = parseZwFlash((await device.readPersistFlash(start, FPGA_SLOT_HEADER_LEN)).data);
+        if (!current()) return;
+        if (header.addr !== start || header.length !== FPGA_SLOT_HEADER_LEN ||
+            !parseFpgaFlashSlotHeader(header.payload, 0)) {
+          setLegacySlot("No valid Slot 0 header detected.");
+          return;
+        }
+        const region = parseZwFlash((await device.readPersistFlash(start, FPGA_SLOT_SIZE)).data);
+        if (!current()) return;
+        const slot = region.addr === start && region.length === FPGA_SLOT_SIZE
+          ? parseFpgaFlashSlot(region.payload, 0) : null;
+        setLegacySlot(slot?.rawZwDumpBytes ?? "Slot 0 contains data but the waveform could not be verified.");
+      } catch {
+        if (current()) setLegacySlot("Could not read Slot 0. Check the scope Gallery before flashing.");
+      } finally {
+        checking = false;
+        if (current()) setFirmwareTransportBlock(getFirmwareTransportBlock());
+      }
+    };
+    const update = () => {
+      if (!current() || checking) return;
+      const blocked = getFirmwareTransportBlock();
+      if (!blocked && link && !checked && supportsFlashBackup && overlapsSlot) {
+        checked = checking = true;
+        setFirmwareTransportBlock("Checking legacy FPGA Slot 0…");
+        void probe(link);
+      } else {
+        setFirmwareTransportBlock(blocked);
+      }
+    };
     update();
     const timer = setInterval(update, 100);
-    return () => clearInterval(timer);
-  }, [connected, firmwarePanelOpen, firmwareState, getFirmwareTransportBlock, openOscSession]);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [connected, firmware, firmwarePanelOpen, firmwareState, getFirmwareTransportBlock,
+    openOscSession, overlapsSlot, supportsFlashBackup]);
   const [flsFlashProgress, setFlsFlashProgress] = useState<FlashProgress | null>(null);
   const [flsFlashError, setFlsFlashError] = useState<string | null>(null);
   const flashingActive = firmwareState.status === "flashing";
@@ -5252,6 +5302,10 @@ export function App() {
           }}
           firmwareConnection={firmwareConnectionRef.current}
           firmwareTransportBlock={firmwareTransportBlock}
+          legacySlotStatus={overlapsSlot && typeof legacySlot === "string" ? legacySlot : null}
+          downloadLegacySlot={overlapsSlot && legacySlot instanceof Uint8Array ? () =>
+            downloadBlob(new Blob([new Uint8Array(legacySlot)], { type: "application/octet-stream" }),
+              `fpga_legacy_slot_0_${timestampSlug()}.zwdump`) : undefined}
           firmwareBaudRestoreFailed={!!linkRef.current?.dmmBaudRestoreError}
           onRetryFirmwareBaudRestore={() => void handleRetryFirmwareBaudRestore()}
           suspended={connectionModalMode !== null}
