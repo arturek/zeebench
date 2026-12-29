@@ -76,6 +76,8 @@ export interface CaptureItem {
   triggerSample?: number | null;
   /** True when captured in Roll mode (no fixed trigger point). */
   rollMode?: boolean;
+  /** Filename inside the linked gallery folder when synced. */
+  folderFilename?: string;
   scopeState: ScopeState | null;
   lcd: LcdImageData | null;
 }

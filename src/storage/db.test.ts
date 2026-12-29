@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_SETTINGS,
+  clearGalleryFolderHandle,
+  loadGalleryFolderHandle,
   loadSettings,
   requestPersistentStorage,
   saveCaptureToDb,
+  saveGalleryFolderHandle,
   saveSettings,
 } from "./db.ts";
 
@@ -160,5 +163,27 @@ describe("workbench settings", () => {
       storage: { persisted: async () => false, persist: async () => false },
     });
     expect(await requestPersistentStorage()).toBe("denied");
+  });
+
+  it("handles gallery folder handle helpers gracefully when IndexedDB is unavailable", async () => {
+    vi.stubGlobal("indexedDB", undefined);
+    expect(await loadGalleryFolderHandle()).toBeNull();
+    const dummyHandle = {
+      kind: "directory" as const,
+      name: "Test",
+      async *values() {},
+      getFileHandle: async () => {
+        throw new Error("unused");
+      },
+      removeEntry: async () => {},
+    };
+    expect(await saveGalleryFolderHandle(dummyHandle)).toEqual({
+      ok: false,
+      error: "IndexedDB unavailable",
+    });
+    expect(await clearGalleryFolderHandle()).toEqual({
+      ok: false,
+      error: "IndexedDB unavailable",
+    });
   });
 });

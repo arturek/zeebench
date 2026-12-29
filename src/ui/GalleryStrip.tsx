@@ -1,6 +1,7 @@
 import { CAPTURE_FILE_ACCEPT } from "../parsers/detect.ts";
 import { useEffect, useRef, useState } from "react";
 import { normalizeSaveFormat, type SaveFormat } from "../storage/db.ts";
+import type { GalleryFolderStatus } from "../storage/gallery-folder.ts";
 import { ViewportPopover } from "./ViewportPopover.tsx";
 import { GalleryWaveformPreview } from "./GalleryWaveformPreview.tsx";
 import { getSampleCount, type CaptureItem } from "../model/capture.ts";
@@ -36,6 +37,16 @@ export interface GalleryStripProps {
   onCopyPng: () => void;
   onExportCsv: () => void;
   onToggleLog: () => void;
+  folderSupported: boolean;
+  folderStatus: GalleryFolderStatus;
+  folderName: string | null;
+  folderError: string | null;
+  unsyncedLocalCount: number;
+  onLinkFolder: () => void;
+  onReconnectFolder: () => void;
+  onRefreshFolder: () => void;
+  onPushLocalToFolder: () => void;
+  onUnlinkFolder: () => void;
 }
 
 const galleryFilters = ["All", "FPGA", "LCD", "Other"] as const;
@@ -67,6 +78,29 @@ function tagFor(cap: CaptureItem): { label: string; cls: string; detail: string 
     return { label: "ASC", cls: "ascii", detail: `${getSampleCount(cap).toLocaleString()} pts` };
   }
   return { label: "FPGA", cls: "", detail: `${getSampleCount(cap).toLocaleString()} pts` };
+}
+
+function StorageLocationIcon({ folderFilename }: { folderFilename?: string }) {
+  if (folderFilename) {
+    const label = `Saved in linked folder (${folderFilename})`;
+    return (
+      <span className="gallery-storage-icon folder" title={label} aria-label={label}>
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.8h4.5A1.5 1.5 0 0 1 14 6.3v5.2A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z" />
+        </svg>
+      </span>
+    );
+  }
+  const label = "Stored in temporary browser memory (IndexedDB)";
+  return (
+    <span className="gallery-storage-icon browser" title={label} aria-label={label}>
+      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <ellipse cx="8" cy="4" rx="5" ry="2" />
+        <path d="M3 4v8c0 1.1 2.24 2 5 2s5-.9 5-2V4" />
+        <path d="M3 8c0 1.1 2.24 2 5 2s5-.9 5-2" />
+      </svg>
+    </span>
+  );
 }
 
 export function GalleryStrip(props: GalleryStripProps) {
@@ -110,6 +144,7 @@ export function GalleryStrip(props: GalleryStripProps) {
           <ViewportPopover
             label={galleryLabel}
             help="gallery"
+            tour={props.folderSupported || props.folderStatus !== "unlinked" ? "gallery-folder" : undefined}
             trigger={<>{galleryLabel} <span aria-hidden="true">▴</span></>}
             panelClassName="gallery-popover"
             align="left"
@@ -175,8 +210,9 @@ export function GalleryStrip(props: GalleryStripProps) {
                           <span className="gallery-card-text">
                             <span className="gallery-card-title">
                               <span className={`thumb-tag ${tag.cls}`}>{tag.label}</span>
+                              <StorageLocationIcon folderFilename={cap.folderFilename} />
                               <span>#{index + 1}</span>
-                              <span title={cap.title}>{cap.title}</span>
+                              <span title={cap.folderFilename ? `${cap.title} (${cap.folderFilename})` : cap.title}>{cap.title}</span>
                             </span>
                             <span className="gallery-card-detail">
                               {tag.detail}
@@ -198,9 +234,69 @@ export function GalleryStrip(props: GalleryStripProps) {
                     );
                   })}
                 </div>
-                <p className="gallery-storage-note" role="note">
-                  Temporary browser storage — captures are stored locally in IndexedDB and may be evicted or cleared by the browser. Export important captures to disk.
-                </p>
+                {props.folderStatus === "connected" || props.folderStatus === "syncing" ? (
+                  <div className="gallery-folder-bar connected" role="status">
+                    <span className="gallery-folder-label">
+                      Folder: <strong title={props.folderName ?? undefined}>{props.folderName ?? "Linked"}</strong>
+                      {props.folderStatus === "syncing" && " · Syncing…"}
+                    </span>
+                    <div className="gallery-folder-actions">
+                      {props.unsyncedLocalCount > 0 && (
+                        <button
+                          type="button"
+                          disabled={props.folderStatus === "syncing"}
+                          onClick={props.onPushLocalToFolder}
+                          title="Save browser-only captures into the linked folder"
+                        >
+                          Save {props.unsyncedLocalCount} local
+                        </button>
+                      )}
+                      <button type="button" disabled={props.folderStatus === "syncing"} onClick={props.onRefreshFolder}>
+                        Refresh
+                      </button>
+                      <button type="button" disabled={props.folderStatus === "syncing"} onClick={props.onLinkFolder}>
+                        Change…
+                      </button>
+                      <button type="button" disabled={props.folderStatus === "syncing"} onClick={props.onUnlinkFolder}>
+                        Unlink
+                      </button>
+                    </div>
+                    {props.folderError && (
+                      <p className="gallery-folder-error" role="alert">{props.folderError}</p>
+                    )}
+                  </div>
+                ) : props.folderStatus === "needs-permission" ? (
+                  <div className="gallery-folder-bar pending" role="status">
+                    <span className="gallery-folder-label">
+                      Folder: <strong title={props.folderName ?? undefined}>{props.folderName ?? "Linked"}</strong> — reconnect to sync
+                    </span>
+                    <div className="gallery-folder-actions">
+                      <button type="button" onClick={props.onReconnectFolder}>Reconnect</button>
+                      <button type="button" onClick={props.onUnlinkFolder}>Unlink</button>
+                    </div>
+                    {props.folderError && (
+                      <p className="gallery-folder-error" role="alert">{props.folderError}</p>
+                    )}
+                  </div>
+                ) : (
+                  <div className="gallery-storage-row">
+                    <p className="gallery-storage-note" role="note">
+                      Temporary browser storage — captures are stored locally in IndexedDB and may be evicted or cleared by the browser. Export important captures to disk.
+                    </p>
+                    {props.folderSupported && (
+                      <button
+                        type="button"
+                        onClick={props.onLinkFolder}
+                        title="Link a local, Google Drive, or OneDrive folder to save and load gallery captures"
+                      >
+                        Link Folder…
+                      </button>
+                    )}
+                    {props.folderError && (
+                      <p className="gallery-folder-error" role="alert">{props.folderError}</p>
+                    )}
+                  </div>
+                )}
               </>
             )}
           </ViewportPopover>

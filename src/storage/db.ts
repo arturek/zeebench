@@ -68,8 +68,13 @@ import {
   type TransportMode,
 } from "../transport/platform.ts";
 
+import type { GalleryDirectoryHandle } from "./gallery-folder.ts";
+
 const DB_NAME = "zeebench-v1";
+const DB_VERSION = 2;
 const STORE_CAPTURES = "captures";
+const STORE_META = "meta";
+const GALLERY_FOLDER_HANDLE_KEY = "galleryFolderHandle";
 const SETTINGS_KEY = "zeebench:settings:v1";
 const catalogueFeatureIds = featureIds(releases);
 
@@ -312,11 +317,14 @@ function openDb(): Promise<IDBDatabase> {
       reject(new Error("IndexedDB unavailable"));
       return;
     }
-    const req = indexedDB.open(DB_NAME, 1);
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE_CAPTURES)) {
         db.createObjectStore(STORE_CAPTURES, { keyPath: "id" });
+      }
+      if (!db.objectStoreNames.contains(STORE_META)) {
+        db.createObjectStore(STORE_META);
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -382,6 +390,52 @@ export async function clearAllCapturesFromDb(): Promise<StorageWriteResult> {
       tx.objectStore(STORE_CAPTURES).clear();
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error ?? new Error("Failed clearing captures"));
+    });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: formatStorageError(err) };
+  }
+}
+
+export async function loadGalleryFolderHandle(): Promise<GalleryDirectoryHandle | null> {
+  try {
+    const db = await openDb();
+    return await new Promise<GalleryDirectoryHandle | null>((resolve, reject) => {
+      const tx = db.transaction(STORE_META, "readonly");
+      const req = tx.objectStore(STORE_META).get(GALLERY_FOLDER_HANDLE_KEY);
+      req.onsuccess = () => resolve((req.result as GalleryDirectoryHandle | undefined) ?? null);
+      req.onerror = () => reject(req.error ?? new Error("Failed reading gallery folder handle"));
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function saveGalleryFolderHandle(
+  handle: GalleryDirectoryHandle,
+): Promise<StorageWriteResult> {
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_META, "readwrite");
+      tx.objectStore(STORE_META).put(handle, GALLERY_FOLDER_HANDLE_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error("Failed saving gallery folder handle"));
+    });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: formatStorageError(err) };
+  }
+}
+
+export async function clearGalleryFolderHandle(): Promise<StorageWriteResult> {
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_META, "readwrite");
+      tx.objectStore(STORE_META).delete(GALLERY_FOLDER_HANDLE_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error("Failed clearing gallery folder handle"));
     });
     return { ok: true };
   } catch (err) {

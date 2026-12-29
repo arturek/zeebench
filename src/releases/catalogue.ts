@@ -23,6 +23,30 @@ export interface Release {
 // Newest first. This ships in the same offline bundle as the controls it describes.
 export const releases: readonly Release[] = [
   {
+    date: "2026-12-26",
+    features: [
+      {
+        id: "gallery-linked-folder",
+        title: "Link a local, Google Drive, or OneDrive folder to the Gallery",
+        summary: "Open the Gallery popover and click Link Folder… to save and load captures directly in any local or cloud-synced folder (Google Drive for Desktop, Microsoft OneDrive, Dropbox, or ChromeOS Drive).",
+        details: [
+          "New waveform captures are automatically saved as .zbs files and LCD screenshots as .zwshot files, while supported capture files already in the folder load into the Gallery.",
+          "Each capture card shows a green folder icon when saved on disk or a muted database icon when stored only in temporary browser memory. Use Save N local to copy existing browser captures into the folder, or Refresh to pull in newly synced files.",
+          "All files stay on your device with no cloud APIs or uploads. Use Reconnect after a browser restart to re-grant folder access, or Unlink to disconnect without deleting files on disk.",
+        ],
+        tour: [
+          {
+            id: "gallery-folder",
+            targetId: "gallery-folder",
+            placement: "top",
+            title: "Linked Gallery Folder",
+            summary: "Open Gallery and click Link Folder… at the bottom to sync captures with a local, Google Drive, or OneDrive folder (or use Save local, Refresh, Change…, and Unlink once linked).",
+          },
+        ],
+      },
+    ],
+  },
+  {
     date: "2026-12-14",
     features: [
       {

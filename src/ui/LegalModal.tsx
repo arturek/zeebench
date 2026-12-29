@@ -238,7 +238,10 @@ export function LegalModal(props: LegalModalProps) {
                     <code>IndexedDB (&quot;zeebench-v1&quot;)</code> — Captures you choose to save
                     in your local gallery (currently{" "}
                     <strong>{props.savedCaptureCount}</strong> saved capture
-                    {props.savedCaptureCount === 1 ? "" : "s"}).
+                    {props.savedCaptureCount === 1 ? "" : "s"}), and — if you link a gallery folder —
+                    the browser-local folder permission handle (files stay in your chosen folder on
+                    disk and are never uploaded; clearing local browser data unlinks the folder
+                    without deleting files on disk).
                   </li>
                   <li>
                     <code>Cache Storage (zeebench-shell-*)</code> — The service worker saves app

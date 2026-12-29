@@ -1687,7 +1687,7 @@ button.ghost:hover:not(:disabled) {
 }
 
 .gallery-storage-note {
-  flex: none;
+  flex: 1 1 260px;
   margin: 0;
   padding: 5px 8px;
   border: 1px solid var(--border);
@@ -1696,6 +1696,61 @@ button.ghost:hover:not(:disabled) {
   color: var(--notice-text);
   font-size: 11px;
   line-height: 1.35;
+}
+
+.gallery-storage-row {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.gallery-folder-bar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.gallery-folder-bar.connected {
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--border));
+}
+
+.gallery-folder-bar.pending {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: var(--notice-bg);
+  color: var(--notice-text);
+}
+
+.gallery-folder-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gallery-folder-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.gallery-folder-error {
+  flex: 1 0 100%;
+  margin: 0;
+  color: var(--err);
+  font-size: 11px;
 }
 
 .gallery-card {
@@ -1748,6 +1803,20 @@ button.gallery-card-select:hover {
   display: flex;
   align-items: center;
   gap: 5px;
+}
+
+.gallery-storage-icon {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.gallery-storage-icon.folder {
+  color: var(--ok);
+}
+
+.gallery-storage-icon.browser {
+  color: var(--muted);
 }
 
 .gallery-card-title > :last-child,

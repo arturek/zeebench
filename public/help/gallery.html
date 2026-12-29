@@ -43,6 +43,7 @@
           <h2 class="sidebar-heading">On this page</h2>
           <nav>
             <a href="#browse">Browse and search</a>
+            <a href="#folder">Linked folder</a>
             <a href="#remove">Delete and undo</a>
             <a href="#export">Open and export</a>
             <a href="#log">Diagnostic Log</a>
@@ -58,6 +59,21 @@
         <p>
           Open the Gallery popover to see saved captures and thumbnails. Filter by capture type using the type buttons, or search titles and device models. Select a card to make it active. The previous and next buttons cycle through saved captures; keyboard shortcuts are configurable in More → Keyboard Shortcuts. The Gallery stays in local IndexedDB browser storage.
         </p>
+        <h2 id="folder">Linked folder (Google Drive / OneDrive)</h2>
+        <p>
+          In Chromium browsers that support the File System Access API, click <strong>Link Folder…</strong> inside the Gallery popover to connect any local folder — including a folder synced by <strong>Google Drive for Desktop</strong>, <strong>Microsoft OneDrive</strong>, <strong>Dropbox</strong>, or ChromeOS Google Drive. All files stay on your device; ZeeBench does not connect to cloud APIs or upload captures.
+        </p>
+        <ul>
+          <li><strong>Auto-save &amp; auto-load:</strong> New waveform captures are saved as <code>.zbs</code> files and LCD screenshots as <code>.zwshot</code> files. Supported capture files in the folder are loaded into the Gallery automatically, while subfolders and unrelated files (such as <code>.fls</code>, <code>.png</code>, or <code>.zip</code>) are ignored.</li>
+          <li><strong>Storage indicator:</strong> Each capture card shows a green folder icon when saved in the linked folder, or a muted database icon when stored only in temporary browser memory (IndexedDB).</li>
+          <li><strong>Save N local:</strong> Copies any existing browser-only captures into the linked folder.</li>
+          <li><strong>Refresh:</strong> Re-scans the folder to pick up files added, changed, or removed by another device or sync client.</li>
+          <li><strong>Reconnect:</strong> Browsers ask to re-grant folder permission after a restart; click <strong>Reconnect</strong> to resume syncing.</li>
+          <li><strong>Change… / Unlink:</strong> Switch to a different folder or disconnect the current one without deleting any files on disk.</li>
+        </ul>
+        <p>
+          Deleting a synced capture removes its file from the linked folder (multi-record <code>.zwcap</code> files are kept until their last record is deleted). Click <strong>Undo</strong> to restore the capture and write it back to the folder. Clearing local browser data (via <strong>More → Privacy → Clear Local Browser Data</strong> — not a button in the Gallery popover) unlinks the folder without deleting files on disk.
+        </p>
         <h2 id="remove">Delete and undo</h2>
         <p>
           Use the × button on a capture card to remove it. The confirmation status includes an <strong>Undo</strong> action for restoring the most recent deletion. Clearing browser data also removes locally stored captures.
@@ -71,7 +87,7 @@
           <strong>Log</strong> opens the Diagnostic Log drawer for connection and operation messages. The unread count is shown on the button. Use <strong>Hide Log</strong> to close it. Diagnostic entries help explain failures but do not include an upload of your captures.
         </p>
         <div class="callout tip">
-          Capture data and exports are processed in the browser. Export important captures to disk; browsers may evict temporary local storage.
+          Capture data and exports are processed in the browser. Link a local or cloud-synced folder, or export important captures to disk; browsers may evict temporary local storage.
         </div>
         <footer class="page-footer">
           <a href="/help/capture.html">← Capture &amp; Live</a>

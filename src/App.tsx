@@ -139,18 +139,33 @@ import { playCaptureBeep } from "./storage/audio.ts";
 import {
   DEFAULT_SETTINGS,
   clearAllCapturesFromDb,
+  clearGalleryFolderHandle,
   clearSavedSettings,
   deleteCaptureFromDb,
   loadCapturesFromDb,
+  loadGalleryFolderHandle,
   loadSettings,
   requestPersistentStorage,
   saveCaptureToDb,
+  saveGalleryFolderHandle,
   saveSettings,
   type AppSettings,
   type SaveFormat,
   type LiveWaveformMode,
   type ThemeMode,
 } from "./storage/db.ts";
+import {
+  deleteCaptureFromFolder,
+  isGalleryFolderSupported,
+  pickGalleryFolder,
+  queryFolderPermission,
+  reconcileFolderCaptures,
+  requestFolderPermission,
+  scanGalleryFolder,
+  writeCaptureToFolder,
+  type GalleryDirectoryHandle,
+  type GalleryFolderStatus,
+} from "./storage/gallery-folder.ts";
 import {
   type ByteTransport,
   Ch340WebUsbTransport,
@@ -279,7 +294,16 @@ export function App() {
   const [fullscreenError, setFullscreenError] = useState("");
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [captures, setCaptures] = useState<CaptureItem[]>([]);
+  const capturesRef = useRef<CaptureItem[]>(captures);
+  capturesRef.current = captures;
   const [capturesLoaded, setCapturesLoaded] = useState(false);
+  const galleryFolderSupported = useMemo(() => isGalleryFolderSupported(), []);
+  const galleryFolderHandleRef = useRef<GalleryDirectoryHandle | null>(null);
+  const [galleryFolderStatus, setGalleryFolderStatus] = useState<GalleryFolderStatus>("unlinked");
+  const galleryFolderStatusRef = useRef<GalleryFolderStatus>("unlinked");
+  galleryFolderStatusRef.current = galleryFolderStatus;
+  const [galleryFolderName, setGalleryFolderName] = useState<string | null>(null);
+  const [galleryFolderError, setGalleryFolderError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [livePreview, setLivePreview] = useState<CaptureItem | null>(null);
   const livePreviewRef = useRef<CaptureItem | null>(null);
@@ -882,7 +906,105 @@ export function App() {
     }
   }, [settings, appendLog]);
 
-  // Hydrate captures from IndexedDB on mount
+  const syncFromLinkedFolder = useCallback(
+    async (handle: GalleryDirectoryHandle): Promise<void> => {
+      galleryFolderStatusRef.current = "syncing";
+      setGalleryFolderStatus("syncing");
+      setGalleryFolderError(null);
+      try {
+        const existingByFilename = new Map<string, CaptureItem[]>();
+        for (const item of capturesRef.current) {
+          if (!item.folderFilename) continue;
+          const bucket = existingByFilename.get(item.folderFilename);
+          if (bucket) bucket.push(item);
+          else existingByFilename.set(item.folderFilename, [item]);
+        }
+        const scan = await scanGalleryFolder(handle, {
+          deviceVariant: settingsRef.current.deviceVariant,
+          existingByFilename,
+        });
+        const { next, added, removedIds } = reconcileFolderCaptures(capturesRef.current, scan);
+        capturesRef.current = next;
+        setCaptures(next);
+        if (removedIds.length > 0) {
+          const removedSet = new Set(removedIds);
+          setSelectedId((prev) =>
+            prev && removedSet.has(prev) ? (next[next.length - 1]?.id ?? null) : prev,
+          );
+          for (const id of removedIds) {
+            void deleteCaptureFromDb(id).then((res) => {
+              if (!res.ok) appendLog(`Failed to delete removed capture from IndexedDB: ${res.error ?? "unknown error"}`, "err");
+            });
+          }
+        } else if (next.length > 0) {
+          setSelectedId((prev) => prev ?? next[next.length - 1]?.id ?? null);
+        }
+        if (added.length > 0) {
+          ensurePersistentStorage();
+          for (const item of added) {
+            void saveCaptureToDb(item).then((res) => {
+              if (!res.ok) appendLog(`Failed to cache "${item.title}" in IndexedDB: ${res.error ?? "unknown error"}`, "err");
+            });
+          }
+        }
+        for (const warning of scan.warnings) {
+          appendLog(warning, "warn");
+        }
+        const parts: string[] = [];
+        if (added.length > 0) parts.push(`${added.length} added`);
+        if (removedIds.length > 0) parts.push(`${removedIds.length} removed`);
+        const summary = parts.length > 0
+          ? `Synced folder "${handle.name}" (${parts.join(", ")}).`
+          : `Synced folder "${handle.name}" (${scan.captures.length} file(s)).`;
+        setStatusText(summary);
+        appendLog(summary, "ok");
+        galleryFolderStatusRef.current = "connected";
+        setGalleryFolderStatus("connected");
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setGalleryFolderError(msg);
+        appendLog(`Failed to sync gallery folder "${handle.name}": ${msg}`, "err");
+        const isPermissionErr =
+          err && typeof err === "object" && "name" in err && err.name === "NotAllowedError";
+        const nextStatus: GalleryFolderStatus = isPermissionErr ? "needs-permission" : "connected";
+        galleryFolderStatusRef.current = nextStatus;
+        setGalleryFolderStatus(nextStatus);
+      }
+    },
+    [appendLog, ensurePersistentStorage],
+  );
+
+  const mirrorCaptureToFolder = useCallback(
+    (item: CaptureItem): void => {
+      const handle = galleryFolderHandleRef.current;
+      if (galleryFolderStatusRef.current !== "connected" || !handle || item.folderFilename) {
+        return;
+      }
+      void writeCaptureToFolder(handle, item, settingsRef.current.manualScale).then((res) => {
+        if (!res.ok) {
+          const msg = `Failed to save "${item.title}" to folder "${handle.name}": ${res.error ?? "unknown error"}`;
+          setGalleryFolderError(msg);
+          appendLog(msg, "err");
+          return;
+        }
+        if (res.skipped || !res.filename) return;
+        const filename = res.filename;
+        setCaptures((prev) => {
+          const next = prev.map((c) => (c.id === item.id ? { ...c, folderFilename: filename } : c));
+          capturesRef.current = next;
+          return next;
+        });
+        void saveCaptureToDb({ ...item, folderFilename: filename }).then((dbRes) => {
+          if (!dbRes.ok) {
+            appendLog(`Failed to update folder metadata for "${item.title}" in IndexedDB: ${dbRes.error ?? "unknown error"}`, "err");
+          }
+        });
+      });
+    },
+    [appendLog],
+  );
+
+  // Hydrate captures and linked gallery folder handle from IndexedDB on mount
   useEffect(() => {
     let active = true;
     void loadCapturesFromDb((err) => {
@@ -890,15 +1012,29 @@ export function App() {
       const msg = `Failed to load saved captures from IndexedDB: ${err}`;
       setStatusText(msg);
       appendLog(msg, "err");
-    }).then((loaded) => {
+    }).then(async (loaded) => {
       if (!active) return;
       if (loaded.length > 0) {
+        capturesRef.current = loaded;
         setCaptures(loaded);
         const last = loaded[loaded.length - 1];
         if (last) setSelectedId(last.id);
         ensurePersistentStorage();
       }
       setCapturesLoaded(true);
+
+      const handle = await loadGalleryFolderHandle();
+      if (!active || !handle) return;
+      galleryFolderHandleRef.current = handle;
+      setGalleryFolderName(handle.name);
+      const perm = await queryFolderPermission(handle);
+      if (!active) return;
+      if (perm === "granted") {
+        await syncFromLinkedFolder(handle);
+      } else {
+        galleryFolderStatusRef.current = "needs-permission";
+        setGalleryFolderStatus("needs-permission");
+      }
     });
     if (!initLoggedRef.current) {
       initLoggedRef.current = true;
@@ -1200,7 +1336,11 @@ export function App() {
   }, []);
 
   const storeCapture = useCallback((item: CaptureItem, beep = false) => {
-    setCaptures((prev) => [...prev, item]);
+    setCaptures((prev) => {
+      const next = [...prev, item];
+      capturesRef.current = next;
+      return next;
+    });
     ensurePersistentStorage();
     void saveCaptureToDb(item).then((res) => {
       if (!res.ok) {
@@ -1209,10 +1349,11 @@ export function App() {
         appendLog(msg, "err");
       }
     });
+    mirrorCaptureToFolder(item);
     if (beep && settingsRef.current.beepOnCapture) {
       playCaptureBeep();
     }
-  }, [appendLog, ensurePersistentStorage]);
+  }, [appendLog, ensurePersistentStorage, mirrorCaptureToFolder]);
 
   const addCapture = useCallback(
     (item: CaptureItem, beep = false) => {
@@ -2872,7 +3013,15 @@ export function App() {
   const handleDeleteCapture = (id: string): void => {
     const target = captures.find((c) => c.id === id) ?? null;
     if (!target) return;
-    setCaptures((prev) => prev.filter((c) => c.id !== id));
+    const isUniqueFolderFile = Boolean(
+      target.folderFilename &&
+      captures.filter((c) => c.folderFilename === target.folderFilename).length === 1,
+    );
+    setCaptures((prev) => {
+      const next = prev.filter((c) => c.id !== id);
+      capturesRef.current = next;
+      return next;
+    });
     if (selectedId === id) setSelectedId(null);
     setDeletedUndo(target);
     void deleteCaptureFromDb(id).then((res) => {
@@ -2882,13 +3031,141 @@ export function App() {
         appendLog(msg, "err");
       }
     });
+    const handle = galleryFolderHandleRef.current;
+    if (isUniqueFolderFile && target.folderFilename && galleryFolderStatusRef.current === "connected" && handle) {
+      void deleteCaptureFromFolder(handle, target.folderFilename).then((res) => {
+        if (!res.ok) {
+          const msg = `Failed to remove "${target.folderFilename}" from folder "${handle.name}": ${res.error ?? "unknown error"}`;
+          setGalleryFolderError(msg);
+          appendLog(msg, "err");
+        }
+      });
+    }
   };
 
   const handleUndoDelete = (): void => {
     if (!deletedUndo) return;
-    addCapture(deletedUndo, false);
+    addCapture({ ...deletedUndo, folderFilename: undefined }, false);
     setDeletedUndo(null);
   };
+
+  const handleLinkGalleryFolder = useCallback(async (): Promise<void> => {
+    setGalleryFolderError(null);
+    try {
+      const handle = await pickGalleryFolder();
+      if (!handle) return;
+      const saved = await saveGalleryFolderHandle(handle);
+      if (!saved.ok) {
+        appendLog(`Failed to persist gallery folder handle: ${saved.error ?? "unknown error"}`, "warn");
+      }
+      galleryFolderHandleRef.current = handle;
+      setGalleryFolderName(handle.name);
+      await syncFromLinkedFolder(handle);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setGalleryFolderError(msg);
+      appendLog(`Failed to link gallery folder: ${msg}`, "err");
+    }
+  }, [appendLog, syncFromLinkedFolder]);
+
+  const handleReconnectGalleryFolder = useCallback(async (): Promise<void> => {
+    const handle = galleryFolderHandleRef.current;
+    if (!handle) return;
+    setGalleryFolderError(null);
+    const perm = await requestFolderPermission(handle);
+    if (perm === "granted") {
+      await syncFromLinkedFolder(handle);
+    } else {
+      setGalleryFolderError("Folder permission was denied.");
+      galleryFolderStatusRef.current = "needs-permission";
+      setGalleryFolderStatus("needs-permission");
+    }
+  }, [syncFromLinkedFolder]);
+
+  const handleRefreshGalleryFolder = useCallback(async (): Promise<void> => {
+    const handle = galleryFolderHandleRef.current;
+    if (!handle) return;
+    setGalleryFolderError(null);
+    const perm = await queryFolderPermission(handle);
+    if (perm !== "granted") {
+      const requested = await requestFolderPermission(handle);
+      if (requested !== "granted") {
+        setGalleryFolderError("Folder permission was denied.");
+        galleryFolderStatusRef.current = "needs-permission";
+        setGalleryFolderStatus("needs-permission");
+        return;
+      }
+    }
+    await syncFromLinkedFolder(handle);
+  }, [syncFromLinkedFolder]);
+
+  const handlePushLocalToFolder = useCallback(async (): Promise<void> => {
+    const handle = galleryFolderHandleRef.current;
+    if (!handle || galleryFolderStatusRef.current !== "connected") return;
+    const localItems = capturesRef.current.filter((c) => !c.folderFilename);
+    if (localItems.length === 0) return;
+    galleryFolderStatusRef.current = "syncing";
+    setGalleryFolderStatus("syncing");
+    setGalleryFolderError(null);
+    let savedCount = 0;
+    let failedCount = 0;
+    const updatedMap = new Map<string, string>();
+    for (const item of localItems) {
+      const res = await writeCaptureToFolder(handle, item, settingsRef.current.manualScale);
+      if (!res.ok) {
+        failedCount++;
+        appendLog(`Failed to save "${item.title}" to folder "${handle.name}": ${res.error ?? "unknown error"}`, "err");
+      } else if (!res.skipped && res.filename) {
+        savedCount++;
+        updatedMap.set(item.id, res.filename);
+        void saveCaptureToDb({ ...item, folderFilename: res.filename });
+      }
+    }
+    if (updatedMap.size > 0) {
+      setCaptures((prev) => {
+        const next = prev.map((c) => {
+          const filename = updatedMap.get(c.id);
+          return filename ? { ...c, folderFilename: filename } : c;
+        });
+        capturesRef.current = next;
+        return next;
+      });
+    }
+    const summary = failedCount > 0
+      ? `Saved ${savedCount} capture(s) to "${handle.name}" (${failedCount} failed).`
+      : `Saved ${savedCount} local capture(s) to "${handle.name}".`;
+    setStatusText(summary);
+    appendLog(summary, failedCount > 0 ? "warn" : "ok");
+    if (failedCount > 0) {
+      setGalleryFolderError(`${failedCount} capture(s) failed to save to folder.`);
+    }
+    galleryFolderStatusRef.current = "connected";
+    setGalleryFolderStatus("connected");
+  }, [appendLog]);
+
+  const handleUnlinkGalleryFolder = useCallback(async (): Promise<void> => {
+    const prevName = galleryFolderHandleRef.current?.name;
+    await clearGalleryFolderHandle();
+    galleryFolderHandleRef.current = null;
+    galleryFolderStatusRef.current = "unlinked";
+    setGalleryFolderStatus("unlinked");
+    setGalleryFolderName(null);
+    setGalleryFolderError(null);
+    const hadLinked = capturesRef.current.some((c) => c.folderFilename !== undefined);
+    if (hadLinked) {
+      const cleared = capturesRef.current.map((c) =>
+        c.folderFilename === undefined ? c : { ...c, folderFilename: undefined },
+      );
+      capturesRef.current = cleared;
+      setCaptures(cleared);
+      for (const item of cleared) {
+        void saveCaptureToDb(item);
+      }
+    }
+    const msg = prevName ? `Unlinked gallery folder "${prevName}". Files on disk were kept.` : "Unlinked gallery folder.";
+    setStatusText(msg);
+    appendLog(msg, "ok");
+  }, [appendLog]);
 
   const handleSaveCapture = (format: SaveFormat): void => {
     if (!activeCapture || activeCapture.kind === "lcd-screenshot") return;
@@ -3347,7 +3624,11 @@ export function App() {
     }));
     setReviewFrames(null);
     setLivePreview(null);
-    setCaptures((prev) => [...prev, ...created]);
+    setCaptures((prev) => {
+      const next = [...prev, ...created];
+      capturesRef.current = next;
+      return next;
+    });
     const first = created[0];
     if (first) setSelectedId(first.id);
     ensurePersistentStorage();
@@ -3359,6 +3640,7 @@ export function App() {
           appendLog(msg, "err");
         }
       });
+      mirrorCaptureToFolder(item);
     }
     setPlotMode("yt");
     setToolsTab(null);
@@ -3741,6 +4023,12 @@ export function App() {
       setStatusText(msg);
       appendLog(msg, "err");
     }
+    await clearGalleryFolderHandle();
+    galleryFolderHandleRef.current = null;
+    galleryFolderStatusRef.current = "unlinked";
+    setGalleryFolderStatus("unlinked");
+    setGalleryFolderName(null);
+    setGalleryFolderError(null);
     clearSavedSettings();
     cancelPendingLivePreview();
     resetWaveformHistory();
@@ -4653,6 +4941,16 @@ export function App() {
         onCopyPng={() => void handleCopyPng()}
         onExportCsv={handleExportCsv}
         onToggleLog={() => toggleDiagnosticLog()}
+        folderSupported={galleryFolderSupported}
+        folderStatus={galleryFolderStatus}
+        folderName={galleryFolderName}
+        folderError={galleryFolderError}
+        unsyncedLocalCount={captures.filter((c) => !c.folderFilename).length}
+        onLinkFolder={() => void handleLinkGalleryFolder()}
+        onReconnectFolder={() => void handleReconnectGalleryFolder()}
+        onRefreshFolder={() => void handleRefreshGalleryFolder()}
+        onPushLocalToFolder={() => void handlePushLocalToFolder()}
+        onUnlinkFolder={() => void handleUnlinkGalleryFolder()}
       />
 
       {logOpen && !showFocusMode && (
