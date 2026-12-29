@@ -1768,6 +1768,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
               <button
                 type="button"
                 title="Open floating Picture-in-Picture window"
+                data-tour="pip-pop-out"
                 onClick={props.onOpenPip}
               >
                 Pop out
@@ -1874,6 +1875,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
               <button
                 type="button"
                 title="Open floating Picture-in-Picture window"
+                data-tour={props.focusMode ? undefined : "pip-pop-out"}
                 onClick={props.onOpenPip}
               >
                 Pop out
@@ -2067,6 +2069,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
                 return (
                   <ViewportPopover
                     label="Resolution Enhancement (ERES)"
+                    tour="eres-filter"
                     help="viewport-display"
                     trigger={<>{triggerTag ? `Filter: ${triggerTag}` : "Filter"} <span aria-hidden="true">▾</span></>}
                     buttonClassName={eresActive ? "primary" : undefined}
@@ -2476,6 +2479,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
               <button
                 type="button"
                 title="Open floating Picture-in-Picture window"
+                data-tour={props.focusMode ? undefined : "pip-pop-out"}
                 onClick={props.onOpenPip}
               >
                 Pop out

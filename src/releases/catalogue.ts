@@ -45,6 +45,59 @@ export const releases: readonly Release[] = [
           },
         ],
       },
+      {
+        id: "picture-in-picture",
+        title: "Pop out the waveform or multimeter with Picture-in-Picture",
+        summary: "In supported Chromium browsers, click Pop out on the waveform or multimeter to open an always-on-top window.",
+        details: [
+          "Use Wave, Metrics, and DMM to choose which panes to show. The waveform stays interactive with zoom, pan, cursors, and capture controls.",
+          "Choose Return to bring the view back to the main workbench.",
+        ],
+        tour: [
+          {
+            id: "pip-pop-out",
+            targetId: "pip-pop-out",
+            placement: "top",
+            title: "Pop out",
+            summary: "Click Pop out to open the current view in an always-on-top window. Use Wave, Metrics, and DMM to choose what it shows.",
+          },
+        ],
+      },
+      {
+        id: "formula-math-channels",
+        title: "Create and chain formula math channels",
+        summary: "In the Inspector, open Math Channel and choose Formula to calculate a new trace from CH1, CH2, or other math channels.",
+        details: [
+          "Try sin(tau*f*t) to generate a reference sine wave at your chosen frequency. If the reference is M1, add another math channel with ch1 - m1 to see the difference from CH1.",
+        ],
+        tour: [
+          {
+            id: "math-formula",
+            targetId: "math-channels",
+            placement: "left",
+            title: "Math Channel",
+            summary: "In Y-T view, open the Inspector if needed. Expand Math Channel, set Op to Formula, and enter an expression.",
+          },
+        ],
+      },
+      {
+        id: "enhanced-resolution",
+        title: "Smooth raw waveforms with Resolution Enhancement (ERES)",
+        summary: "Open Filter on a raw waveform to set the smoothing level independently for CH1 and CH2. Stronger filtering reduces noise and lowers bandwidth.",
+        details: [
+          "Use the estimated cutoff frequency to choose a level. Turn on Show faint raw trace to compare the filtered waveform with the original.",
+          "Enable Apply to measurements & cursors to use the filtered waveform for analysis and CSV export.",
+        ],
+        tour: [
+          {
+            id: "eres-filter",
+            targetId: "eres-filter",
+            placement: "top",
+            title: "Filter (ERES)",
+            summary: "Open Filter in the waveform toolbar to choose a level for CH1 or CH2. Load or capture a raw waveform to see the result and estimated cutoff.",
+          },
+        ],
+      },
     ],
   },
   {

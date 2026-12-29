@@ -969,6 +969,8 @@ export function MeasurementPanel({
             type="button"
             className="panel-toggle-btn"
             aria-expanded={mathOpen}
+            data-tour="math-channels"
+            data-tour-anchor={open ? undefined : "inspector-toggle"}
             title={mathOpen ? "Collapse Math panel" : "Expand Math panel"}
             onClick={() => setMathOpen((v) => !v)}
           >

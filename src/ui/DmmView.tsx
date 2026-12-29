@@ -720,6 +720,7 @@ export function DmmView({
               type="button"
               onClick={onOpenPip}
               title="Open floating Picture-in-Picture window"
+              data-tour="pip-pop-out"
             >
               Pop out
             </button>
