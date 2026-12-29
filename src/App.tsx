@@ -1092,8 +1092,20 @@ export function App() {
   );
 
   const mathTraces = useMemo(
-    () => computeMathTraces(measurementCapture, resolvedScale, mathChannels, settings.useVisibleSlice),
-    [measurementCapture, resolvedScale, mathChannels, settings.useVisibleSlice],
+    () =>
+      computeMathTraces(
+        measurementCapture,
+        resolvedScale,
+        mathChannels,
+        settings.useVisibleSlice,
+        resolveTimeZeroUnitX(
+          measurementCapture,
+          resolvedScale,
+          settings.useVisibleSlice,
+          settings.timeZeroMode ?? "trigger",
+        ),
+      ),
+    [measurementCapture, resolvedScale, mathChannels, settings.useVisibleSlice, settings.timeZeroMode],
   );
 
   const protocolResult = useMemo(
@@ -3003,13 +3015,13 @@ export function App() {
   const handleExportCsv = (): void => {
     const csvCapture = measurementCapture ?? activeCapture;
     if (!csvCapture || csvCapture.kind === "lcd-screenshot") return;
-    const fullMath = computeMathTraces(csvCapture, resolvedScale, mathChannels, false);
     const timeZeroUnitX = resolveTimeZeroUnitX(
       csvCapture,
       resolvedScale,
       false,
       settings.timeZeroMode ?? "trigger",
     );
+    const fullMath = computeMathTraces(csvCapture, resolvedScale, mathChannels, false, timeZeroUnitX);
     const csv = exportCaptureCsv(csvCapture, resolvedScale, fullMath, timeZeroUnitX);
     if (!csv) return;
     downloadBlob(new Blob([csv], { type: "text/csv;charset=utf-8" }), `zeebench_${timestampSlug()}.csv`);

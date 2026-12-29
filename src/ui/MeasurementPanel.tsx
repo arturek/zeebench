@@ -24,10 +24,12 @@ import type { EresConfig } from "../dsp/eres.ts";
 import {
   MATH_FILTERS,
   MATH_FILTER_WINDOWS,
+  MATH_FORMULA_EXAMPLES,
   MATH_OPS,
   MAX_MATH_CHANNELS,
   estimateFilterCutoffHz,
   formatMathValue,
+  getMathFormulaError,
   getMathOpDef,
   sampleMathAtUnitX,
   unitYToMathValue,
@@ -1002,6 +1004,8 @@ export function MeasurementPanel({
             const missingCh2 = Boolean(
               capture && capture.kind !== "lcd-screenshot" && opDef.needsCh2 && !capture.ch2,
             );
+            const isFormula = mc.op === "func";
+            const formulaError = isFormula ? getMathFormulaError(mc.formula) : null;
             const cutoffHz = estimateFilterCutoffHz(
               mc.filter,
               mc.filterWindow,
@@ -1059,7 +1063,9 @@ export function MeasurementPanel({
                           ? "lowpass"
                           : mc.filter;
                       let nextScaleMode: MathScaleMode = mc.scaleMode;
-                      if (op === "ch1" && mc.scaleMode !== "manual") {
+                      if (op === "func" && mc.scaleMode !== "manual") {
+                        nextScaleMode = "match-ch1";
+                      } else if (op === "ch1" && mc.scaleMode !== "manual") {
                         nextScaleMode = "match-ch1";
                       } else if (op === "ch2" && mc.scaleMode !== "manual") {
                         nextScaleMode = "match-ch2";
@@ -1084,6 +1090,52 @@ export function MeasurementPanel({
                       </option>
                     ))}
                   </select>
+
+                  {isFormula && (
+                    <>
+                      <span>Formula</span>
+                      <input
+                        type="text"
+                        className="status-mono math-formula-input"
+                        spellCheck={false}
+                        autoComplete="off"
+                        aria-label={`${mc.name} formula`}
+                        value={mc.formula}
+                        onChange={(e) => onUpdateMathChannel(mc.id, { ...mc, formula: e.target.value })}
+                      />
+                      <span>Preset</span>
+                      <select
+                        aria-label={`${mc.name} formula examples`}
+                        value=""
+                        onChange={(e) => {
+                          if (e.target.value) {
+                            onUpdateMathChannel(mc.id, { ...mc, enabled: true, formula: e.target.value });
+                          }
+                        }}
+                      >
+                        <option value="">Insert example…</option>
+                        {MATH_FORMULA_EXAMPLES.map((ex) => (
+                          <option key={ex.label} value={ex.expr}>
+                            {ex.label}: {ex.expr}
+                          </option>
+                        ))}
+                      </select>
+                      <span>f (Hz)</span>
+                      <input
+                        type="number"
+                        step="any"
+                        min={0}
+                        aria-label={`${mc.name} formula frequency in hertz`}
+                        value={mc.freqHz}
+                        onChange={(e) => {
+                          const v = Number.parseFloat(e.target.value);
+                          if (Number.isFinite(v) && v > 0) {
+                            onUpdateMathChannel(mc.id, { ...mc, freqHz: v });
+                          }
+                        }}
+                      />
+                    </>
+                  )}
 
                   <span>Filter</span>
                   <select
@@ -1194,6 +1246,20 @@ export function MeasurementPanel({
                     </>
                   )}
                 </div>
+
+                {isFormula && (
+                  <div className="meta-note math-hint">
+                    {formulaError ? (
+                      <span>⚠ {formulaError}</span>
+                    ) : mc.enabled && !trace && capture && capture.kind !== "lcd-screenshot" ? (
+                      <span>
+                        Formula references an unavailable source (missing CH1/CH2, a disabled
+                        M-channel, or a circular reference).
+                      </span>
+                    ) : null}
+                    <div>Variables: t (s), x (0–1), i, n, dt, f, ch1, ch2, m1–m6; pi, tau, e</div>
+                  </div>
+                )}
 
                 {mc.enabled && missingCh2 && (
                   <div className="meta-note math-hint">

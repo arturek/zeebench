@@ -1178,6 +1178,7 @@ button.ghost:hover:not(:disabled) {
 }
 
 .math-grid select,
+.math-grid input[type="text"],
 .math-grid input[type="number"] {
   width: 100%;
   min-width: 0;
