@@ -205,7 +205,7 @@ export function ScopeControlBar({
               : "REMOTE · RUNNING";
 
   return (
-    <div className="scope-ctrl-bar" aria-label="Remote oscilloscope control">
+    <div className="scope-ctrl-bar" aria-label="Remote oscilloscope control" data-help="remote">
       <div className="scope-ctrl-row">
         <div className="scope-ctrl-group">
           <span

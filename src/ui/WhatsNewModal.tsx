@@ -112,7 +112,7 @@ export function WhatsNewModal({
           if (event.target === event.currentTarget) onClose();
         }}
       >
-        <div className="modal-card">
+        <div className="modal-card" data-help="more">
           <div className="modal-header">
             <h2 id="whats-new-title">What's New</h2>
             {hasDeviceUpdates && (

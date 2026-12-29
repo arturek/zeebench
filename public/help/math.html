@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <title>Math Channels — zeebench Help</title>
+  <link rel="stylesheet" href="/help/help.css" />
+  <script src="/help/help.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <a class="brand" href="/help/index.html">zee<span>bench</span></a>
+      <span class="topbar-divider" aria-hidden="true"></span>
+      <span class="topbar-title">Math Channels</span>
+    </div>
+    <div class="topbar-right">
+      <button type="button" class="btn" data-theme-toggle>Light theme</button>
+      <a class="btn" href="/">← Workbench</a>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" aria-label="Help topics">
+      <div class="sidebar-group">
+        <h2 class="sidebar-heading">Guides</h2>
+        <nav>
+          <a href="/help/index.html">Overview</a>
+          <a href="/help/connection.html">USB Connection &amp; Link</a>
+          <a href="/help/capture.html">Capture &amp; Live</a>
+          <a href="/help/viewport.html">Stage, Zoom &amp; Display</a>
+          <a href="/help/math.html">Math Channels</a>
+          <a href="/help/protocol-decoder.html">Protocol Decoder</a>
+          <a href="/help/tools.html">Tools</a>
+          <a href="/help/inspector.html">Inspector</a>
+          <a href="/help/gallery.html">Gallery &amp; Export</a>
+          <a href="/help/dmm.html">Multimeter (DMM)</a>
+          <a href="/help/remote.html">Remote Control</a>
+          <a href="/help/more.html">More Menu</a>
+        </nav>
+      </div>
+      <div class="sidebar-group">
+        <h2 class="sidebar-heading">On this page</h2>
+        <nav>
+          <a href="#operations">Operations (M1–M6)</a>
+          <a href="#formulas">Formula Functions</a>
+          <a href="#filters">Zero-Phase Filters</a>
+          <a href="#scaling">Vertical Scaling</a>
+        </nav>
+      </div>
+    </aside>
+
+    <main class="content">
+      <h1>Math Channels</h1>
+      <p class="lead">
+        Create up to six independent software-computed waveforms (<code>M1</code>–<code>M6</code>) in Y-T mode:
+        combine channels, write custom mathematical formulas, apply zero-phase smoothing filters, and match
+        vertical scales for 1:1 overlay comparisons.
+      </p>
+
+      <h2 id="operations">Operations (M1–M6)</h2>
+      <p>
+        Expand <strong>Math Channel</strong> in the Inspector and click <strong>+ Add</strong> to add more traces
+        (up to 6). Each trace has its own toggle checkbox, color dot in the viewport toolbar, operation, optional
+        filter, and scaling mode.
+      </p>
+      <ul>
+        <li><strong>CH1 − CH2</strong> — Differential voltage (requires both channels).</li>
+        <li><strong>CH1 + CH2</strong> — Sum of both channels (requires both channels).</li>
+        <li><strong>CH1 × CH2</strong> — Instantaneous product in <code>V²</code> (requires both channels).</li>
+        <li><strong>CH1 / CH2 (filtered)</strong> — Copies a single channel so you can compare a filtered trace directly against the raw signal.</li>
+        <li><strong>Formula</strong> — Evaluates a custom expression at every sample point across the capture.</li>
+      </ul>
+
+      <h2 id="formulas">Formula Functions</h2>
+      <p>
+        Choose <strong>Formula</strong> as the operation to synthesize reference waveforms, compute custom errors,
+        or derive new signals from <code>ch1</code>, <code>ch2</code>, and earlier math channels.
+        Formulas are parsed safely with no <code>eval()</code>.
+      </p>
+
+      <h3>Variables</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Variable</th>
+              <th>Meaning</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>t</code></td>
+              <td>Time in seconds relative to the trigger / time-zero reference</td>
+            </tr>
+            <tr>
+              <td><code>x</code></td>
+              <td>Normalized horizontal position across the capture</td>
+            </tr>
+            <tr>
+              <td><code>i</code>, <code>n</code></td>
+              <td>Sample index (<code>0</code> to <code>n - 1</code>) and total sample count</td>
+            </tr>
+            <tr>
+              <td><code>dt</code></td>
+              <td>Time step between adjacent samples in seconds</td>
+            </tr>
+            <tr>
+              <td><code>f</code></td>
+              <td>Frequency parameter from the <strong>f (Hz)</strong> input (default <code>1000</code>)</td>
+            </tr>
+            <tr>
+              <td><code>ch1</code>, <code>ch2</code></td>
+              <td>Calibrated CH1 and CH2 voltage at the current sample</td>
+            </tr>
+            <tr>
+              <td><code>m1</code>…<code>m6</code></td>
+              <td>Values from other math channels (for chaining, e.g. <code>ch1 - m1</code>)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>Constants &amp; Functions</h3>
+      <ul>
+        <li><strong>Constants:</strong> <code>pi</code>, <code>tau</code> (<code>2 * pi</code>), <code>e</code></li>
+        <li><strong>Trigonometric:</strong> <code>sin</code>, <code>cos</code>, <code>tan</code>, <code>asin</code>, <code>acos</code>, <code>atan</code>, <code>atan2(y, x)</code></li>
+        <li><strong>Hyperbolic:</strong> <code>sinh</code>, <code>cosh</code>, <code>tanh</code></li>
+        <li><strong>Algebra &amp; rounding:</strong> <code>abs</code>, <code>sqrt</code>, <code>exp</code>, <code>log</code> / <code>ln</code>, <code>log10</code>, <code>floor</code>, <code>ceil</code>, <code>round</code>, <code>sign</code></li>
+        <li><strong>Range &amp; selection:</strong> <code>min(...)</code>, <code>max(...)</code>, <code>clamp(v, lo, hi)</code></li>
+        <li><strong>Waveform helpers:</strong> <code>step(edge, v)</code> (returns <code>1</code> if <code>v &gt;= edge</code> else <code>0</code>), <code>sinc(x)</code>, <code>pulse(phase, duty)</code> (returns <code>+1</code> or <code>-1</code>)</li>
+      </ul>
+
+      <h3>Built-in Presets</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Preset</th>
+              <th>Expression</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>Sine</td><td><code>sin(tau*f*t)</code></td></tr>
+            <tr><td>Square</td><td><code>pulse(f*t, 0.5)</code></td></tr>
+            <tr><td>Triangle</td><td><code>2/pi*asin(sin(tau*f*t))</code></td></tr>
+            <tr><td>Sawtooth</td><td><code>2*(f*t - floor(f*t)) - 1</code></td></tr>
+            <tr><td>3.3V PWM 25%</td><td><code>1.65 + 1.65*pulse(f*t, 0.25)</code></td></tr>
+            <tr><td>Damped sine</td><td><code>exp(-abs(t)*f/2)*sin(tau*f*t)</code></td></tr>
+            <tr><td>CH1 − M1 error</td><td><code>ch1 - m1</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="callout tip">
+        <strong>Chaining example:</strong> Put a reference <code>sin(tau*f*t)</code> in <strong>M1</strong>, then
+        create <strong>M2</strong> with formula <code>ch1 - m1</code> to inspect residual noise or distortion.
+      </div>
+
+      <h2 id="filters">Zero-Phase Filters</h2>
+      <p>
+        Each math channel can apply a zero-phase smoothing filter after computing its operation or formula.
+        Zero-phase filtering runs forward and backward so edges stay aligned in time without phase lag.
+      </p>
+      <ul>
+        <li><strong>None</strong> — No smoothing.</li>
+        <li><strong>Moving Average</strong> — Boxcar smoothing over the selected tap/window size.</li>
+        <li><strong>IIR Low-Pass</strong> — Smooth exponential low-pass roll-off controlled by the window parameter.</li>
+      </ul>
+      <p>
+        When the capture provides a sample rate, ZeeBench displays the estimated <strong>−3 dB cutoff</strong>
+        frequency next to the filter controls.
+      </p>
+
+      <h2 id="scaling">Vertical Scaling</h2>
+      <ul>
+        <li><strong>Auto</strong> — Fits the math waveform automatically across the vertical divisions.</li>
+        <li><strong>Match CH1 / Match CH2</strong> — Locks V/div and offset to the source channel for direct 1:1 visual comparison (default for filtered CH1/CH2 and Formula channels).</li>
+        <li><strong>Manual</strong> — Set an explicit V/div (or V²/div) and vertical center offset.</li>
+      </ul>
+
+      <footer class="page-footer">
+        <a href="/help/viewport.html">← Stage, Zoom &amp; Display</a>
+        <a href="/help/index.html">Help Index</a>
+      </footer>
+    </main>
+  </div>
+</body>
+</html>

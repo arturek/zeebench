@@ -488,6 +488,7 @@ export function MeasurementPanel({
       className={drawer ? "inspector inspector-drawer" : "inspector"}
       aria-label="Measurements and scales"
       data-tour="inspector"
+      data-help="inspector"
       data-tour-anchor={open ? undefined : "inspector-toggle"}
     >
       {drawer && open && (
@@ -497,7 +498,7 @@ export function MeasurementPanel({
         </div>
       )}
       {/* Scale Configuration */}
-      <section className="panel-section">
+      <section className="panel-section" data-help="inspector-scales">
         <h3>
           <span>Scales (8×V · 12×t)</span>
           <span>{readonly ? "Metadata" : "Manual"}</span>
@@ -962,7 +963,7 @@ export function MeasurementPanel({
 
       {/* Software Math Channels */}
       {!isXy && !isFft && (
-      <section className={`panel-section ${mathOpen ? "" : "collapsed"}`}>
+      <section className={`panel-section ${mathOpen ? "" : "collapsed"}`} data-help="math">
         <h3>
           <button
             type="button"
@@ -1100,12 +1101,14 @@ export function MeasurementPanel({
                         spellCheck={false}
                         autoComplete="off"
                         aria-label={`${mc.name} formula`}
+                        data-help="math-formula"
                         value={mc.formula}
                         onChange={(e) => onUpdateMathChannel(mc.id, { ...mc, formula: e.target.value })}
                       />
                       <span>Preset</span>
                       <select
                         aria-label={`${mc.name} formula examples`}
+                        data-help="math-formula"
                         value=""
                         onChange={(e) => {
                           if (e.target.value) {
@@ -1126,6 +1129,7 @@ export function MeasurementPanel({
                         step="any"
                         min={0}
                         aria-label={`${mc.name} formula frequency in hertz`}
+                        data-help="math-formula"
                         value={mc.freqHz}
                         onChange={(e) => {
                           const v = Number.parseFloat(e.target.value);
@@ -1140,6 +1144,7 @@ export function MeasurementPanel({
                   <span>Filter</span>
                   <select
                     aria-label={`${mc.name} filter`}
+                    data-help="math-filter"
                     value={mc.filter}
                     onChange={(e) =>
                       onUpdateMathChannel(mc.id, {
@@ -1312,7 +1317,7 @@ export function MeasurementPanel({
 
       {/* Protocol Decoder (UART / I²C / SPI / PWM — works on raw & Gallery captures) */}
       {!isXy && !isFft && !(capture?.timing && capture.kind === "live-envelope") && (
-        <section className={`panel-section ${protocolOpen ? "" : "collapsed"}`}>
+        <section className={`panel-section ${protocolOpen ? "" : "collapsed"}`} data-help="protocol-decoder">
           <h3>
             <button
               type="button"
@@ -1815,7 +1820,7 @@ export function MeasurementPanel({
       )}
 
       {/* Interactive Measurement Cursors */}
-      <section className={`panel-section ${cursorsOpen ? "" : "collapsed"}`}>
+      <section className={`panel-section ${cursorsOpen ? "" : "collapsed"}`} data-help="viewport-cursors">
         <h3>
           <button
             type="button"
@@ -2219,7 +2224,7 @@ export function MeasurementPanel({
 
       {/* 14-row Auto-Measurements */}
       {(m1 || m2) && (
-        <section className={`panel-section ${autoMeasOpen ? "" : "collapsed"}`}>
+        <section className={`panel-section ${autoMeasOpen ? "" : "collapsed"}`} data-help="inspector-measurements">
           <h3>
             <button
               type="button"

@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>Gallery &amp; Export — zeebench Help</title>
+    <link rel="stylesheet" href="/help/help.css" />
+    <script src="/help/help.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-left">
+        <a class="brand" href="/help/index.html">zee<span>bench</span></a>
+        <span class="topbar-divider" aria-hidden="true"></span>
+        <span class="topbar-title">Gallery &amp; Export</span>
+      </div>
+      <div class="topbar-right">
+        <button type="button" class="btn" data-theme-toggle>Light theme</button>
+        <a class="btn" href="/">← Workbench</a>
+      </div>
+    </header>
+    <div class="layout">
+      <aside class="sidebar" aria-label="Help topics">
+        <div class="sidebar-group">
+          <h2 class="sidebar-heading">Guides</h2>
+          <nav>
+            <a href="/help/index.html">Overview</a>
+            <a href="/help/connection.html">USB Connection &amp; Link</a>
+            <a href="/help/capture.html">Capture &amp; Live</a>
+            <a href="/help/viewport.html">Stage, Zoom &amp; Display</a>
+            <a href="/help/math.html">Math Channels</a>
+            <a href="/help/protocol-decoder.html">Protocol Decoder</a>
+            <a href="/help/tools.html">Tools</a>
+            <a href="/help/inspector.html">Inspector</a>
+            <a href="/help/gallery.html">Gallery &amp; Export</a>
+            <a href="/help/dmm.html">Multimeter (DMM)</a>
+            <a href="/help/remote.html">Remote Control</a>
+            <a href="/help/more.html">More Menu</a>
+          </nav>
+        </div>
+        <div class="sidebar-group">
+          <h2 class="sidebar-heading">On this page</h2>
+          <nav>
+            <a href="#browse">Browse and search</a>
+            <a href="#remove">Delete and undo</a>
+            <a href="#export">Open and export</a>
+            <a href="#log">Diagnostic Log</a>
+          </nav>
+        </div>
+      </aside>
+      <main class="content">
+        <h1>Saved Captures Gallery &amp; Export</h1>
+        <p class="lead">
+          The bottom bar selects and manages captures stored in this browser, opens files, and exports waveform data or rendered images.
+        </p>
+        <h2 id="browse">Browse and search</h2>
+        <p>
+          Open the Gallery popover to see saved captures and thumbnails. Filter by capture type using the type buttons, or search titles and device models. Select a card to make it active. The previous and next buttons cycle through saved captures; keyboard shortcuts are configurable in More → Keyboard Shortcuts. The Gallery stays in local IndexedDB browser storage.
+        </p>
+        <h2 id="remove">Delete and undo</h2>
+        <p>
+          Use the × button on a capture card to remove it. The confirmation status includes an <strong>Undo</strong> action for restoring the most recent deletion. Clearing browser data also removes locally stored captures.
+        </p>
+        <h2 id="export">Open and export</h2>
+        <p>
+          <strong>Open File…</strong> imports supported capture files. <strong>Save .…</strong> uses the selected default format. Export offers <code>.zbs</code> (Extensible), <code>.sr</code> (sigrok), or <code>.zwcap</code> (wm-tools), plus Save PNG, Copy PNG, and Export CSV. When multiple waveform captures are available, Save All .zwcap puts them in one archive. Some formats are unavailable for captures that do not contain the required waveform data. You can also drag supported files onto the waveform stage.
+        </p>
+        <h2 id="log">Diagnostic Log</h2>
+        <p>
+          <strong>Log</strong> opens the Diagnostic Log drawer for connection and operation messages. The unread count is shown on the button. Use <strong>Hide Log</strong> to close it. Diagnostic entries help explain failures but do not include an upload of your captures.
+        </p>
+        <div class="callout tip">
+          Capture data and exports are processed in the browser. Export important captures to disk; browsers may evict temporary local storage.
+        </div>
+        <footer class="page-footer">
+          <a href="/help/capture.html">← Capture &amp; Live</a>
+            <a href="/help/index.html">Help Index</a>
+        </footer>
+      </main>
+    </div>
+  </body>
+</html>

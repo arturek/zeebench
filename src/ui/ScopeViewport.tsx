@@ -1474,6 +1474,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
           ref={stageRef}
           className={`canvas-stage ${dragOver ? "drag-over" : ""}`}
         data-tour="stage"
+        data-help="viewport-gestures"
         onDragOver={(e) => {
           e.preventDefault();
           setDragOver(true);
@@ -1784,7 +1785,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
         })()}
       </div>
 
-      <div ref={viewportControlsRef} className="viewport-controls" data-tour="viewport-controls">
+      <div ref={viewportControlsRef} className="viewport-controls" data-tour="viewport-controls" data-help="viewport">
         {isLcd ? (
           <>
           <div className="viewport-controls-row">
@@ -1854,7 +1855,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
           <>
             <div className="viewport-controls-row" role="group" aria-label="Quick waveform controls">
               <div className="viewport-controls-row-inner" ref={controlsContentRef}>
-              <div className="ch-toggle-group">
+              <div className="ch-toggle-group" data-help="viewport-channels">
                 <label className="check-label">
                   <input
                     type="checkbox"
@@ -1870,7 +1871,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
                   onChange={props.onCh1ColorChange}
                 />
               </div>
-              <div className="ch-toggle-group">
+              <div className="ch-toggle-group" data-help="viewport-channels">
                 <label className={`check-label ${!capture?.ch2 ? "disabled" : ""}`}>
                   <input
                     type="checkbox"
@@ -1892,7 +1893,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
                 const effHex = mc.color ?? defHex;
                 const displayName = props.mathChannels.length === 1 ? "Math" : mc.name;
                 return (
-                  <div key={mc.id} className="ch-toggle-group">
+                  <div key={mc.id} className="ch-toggle-group" data-help="math">
                     <label
                       className="check-label"
                       title={`Toggle ${mc.name} (${getMathOpDef(mc.op).label}) — configure in right sidebar`}
@@ -1917,7 +1918,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
                 );
               })}
 
-              <div className="plot-mode-group" role="group" aria-label="Plot mode">
+              <div className="plot-mode-group" role="group" aria-label="Plot mode" data-help="viewport-modes">
                 <button
                   type="button"
                   className={plotMode === "yt" ? "primary" : ""}
@@ -1950,6 +1951,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
 
               <ViewportPopover
                 label="Cursors"
+                help="viewport-cursors"
                 trigger={<>Cursors <span aria-hidden="true">▾</span></>}
                 buttonClassName={cursors.xEnabled || cursors.yEnabled ? "primary" : undefined}
               >
@@ -1998,6 +2000,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
                   className={props.protocolConfig.enabled ? "primary" : ""}
                   aria-pressed={props.protocolConfig.enabled}
                   title={`Toggle Protocol Decoder (${PROTOCOL_LABELS[props.protocolConfig.protocol]}) — configure in right sidebar`}
+                  data-help="protocol-decoder"
                   onClick={() => props.onToggleProtocol(!props.protocolConfig.enabled)}
                 >
                   {props.protocolConfig.enabled
@@ -2026,6 +2029,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
                 return (
                   <ViewportPopover
                     label="Resolution Enhancement (ERES)"
+                    help="viewport-display"
                     trigger={<>{triggerTag ? `Filter: ${triggerTag}` : "Filter"} <span aria-hidden="true">▾</span></>}
                     buttonClassName={eresActive ? "primary" : undefined}
                     panelClassName="display-popover filter-popover"
@@ -2182,6 +2186,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
             <div className="viewport-controls-end" ref={controlsEndRef}>
             <ViewportPopover
               label="Display"
+              help="viewport-display"
               trigger={<>Display <span aria-hidden="true">▾</span></>}
               panelClassName="display-popover"
               tour={previewFeaturesEnabled && plotMode === "yt" ? "density-view" : undefined}
@@ -2405,7 +2410,7 @@ export function ScopeViewport(props: ScopeViewportProps) {
                   )}
 
                   {!isFft && (
-                    <div className="ctrl-group" role="group" aria-label="Device cursors">
+                    <div className="ctrl-group" role="group" aria-label="Device cursors" data-help="viewport-cursors">
                       <label className={`check-label ${!hasDeviceX ? "disabled" : ""}`}>
                         <input
                           type="checkbox"

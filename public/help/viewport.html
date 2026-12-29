@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <title>Waveform Stage, Zoom &amp; Display — zeebench Help</title>
+  <link rel="stylesheet" href="/help/help.css" />
+  <script src="/help/help.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <a class="brand" href="/help/index.html">zee<span>bench</span></a>
+      <span class="topbar-divider" aria-hidden="true"></span>
+      <span class="topbar-title">Stage, Zoom &amp; Display</span>
+    </div>
+    <div class="topbar-right">
+      <button type="button" class="btn" data-theme-toggle>Light theme</button>
+      <a class="btn" href="/">← Workbench</a>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" aria-label="Help topics">
+      <div class="sidebar-group">
+        <h2 class="sidebar-heading">Guides</h2>
+        <nav>
+          <a href="/help/index.html">Overview</a>
+          <a href="/help/connection.html">USB Connection &amp; Link</a>
+          <a href="/help/capture.html">Capture &amp; Live</a>
+          <a href="/help/viewport.html">Stage, Zoom &amp; Display</a>
+          <a href="/help/math.html">Math Channels</a>
+          <a href="/help/protocol-decoder.html">Protocol Decoder</a>
+          <a href="/help/tools.html">Tools</a>
+          <a href="/help/inspector.html">Inspector</a>
+          <a href="/help/gallery.html">Gallery &amp; Export</a>
+          <a href="/help/dmm.html">Multimeter (DMM)</a>
+          <a href="/help/remote.html">Remote Control</a>
+          <a href="/help/more.html">More Menu</a>
+        </nav>
+      </div>
+      <div class="sidebar-group">
+        <h2 class="sidebar-heading">On this page</h2>
+        <nav>
+          <a href="#gestures">Mouse &amp; Drag Gestures</a>
+          <a href="#channels">Channels &amp; Colors</a>
+          <a href="#plot-modes">Plot Modes (Y-T, XY, FFT)</a>
+          <a href="#cursors">Cursors</a>
+          <a href="#display-options">Display, Filter &amp; Focus</a>
+        </nav>
+      </div>
+    </aside>
+
+    <main class="content">
+      <h1>Waveform Stage, Zoom &amp; Display</h1>
+      <p class="lead">
+        Navigate captures smoothly with high-resolution wheel zoom, inspect signals in Y-T / XY / FFT modes,
+        drag cursors directly on the grid, and customize trace colors.
+      </p>
+
+      <h2 id="gestures">Mouse &amp; Drag Gestures</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Action</th>
+              <th>Gesture / Shortcut</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Zoom time (X)</strong></td>
+              <td>Scroll wheel anywhere on the plot, or <kbd>=</kbd> / <kbd>-</kbd></td>
+            </tr>
+            <tr>
+              <td><strong>Zoom voltage (Y)</strong></td>
+              <td><kbd>Alt</kbd> + scroll wheel, scroll on the left/right voltage margins, or toggle the vertical scale slider</td>
+            </tr>
+            <tr>
+              <td><strong>Pan</strong></td>
+              <td>Drag the plot when zoomed, middle/right-drag, <kbd>Shift</kbd> + scroll, or drag the top minimap. Also <kbd>←</kbd> / <kbd>→</kbd></td>
+            </tr>
+            <tr>
+              <td><strong>Reset zoom (1×)</strong></td>
+              <td>Double-click the plot or press <kbd>R</kbd></td>
+            </tr>
+            <tr>
+              <td><strong>Drag cursors</strong></td>
+              <td>Drag the pink X1 / X2 or Y1 / Y2 handles directly on the grid</td>
+            </tr>
+            <tr>
+              <td><strong>Open files</strong></td>
+              <td>Drag and drop <code>.zbs</code>, <code>.sr</code>, <code>.zwcap</code>, <code>.bin</code>, <code>.txt</code>, <code>.zwshot</code>, <code>.zwdump</code>, <code>.zwflsh</code>, or <code>.fls</code> files onto the stage</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="channels">Channels &amp; Colors</h2>
+      <p>
+        Use the checkboxes in the viewport toolbar to toggle <strong>CH1</strong> (<kbd>1</kbd>),
+        <strong>CH2</strong> (<kbd>2</kbd>), and any active <strong>Math</strong> traces. Click the color dot
+        beside a channel name to customize its trace color — custom colors apply to both the canvas and PNG exports
+        in Dark and Light themes.
+      </p>
+
+      <h2 id="plot-modes">Plot Modes (Y-T, XY, FFT)</h2>
+      <ul>
+        <li><strong>Y-T</strong> — Standard voltage vs. time view.</li>
+        <li><strong>XY</strong> (<kbd>Shift</kbd>+<kbd>X</kbd>) — Plots CH1 vs. CH2 for Lissajous phase comparisons and I–V curves. Requires both channels with raw samples.</li>
+        <li><strong>FFT</strong> (<kbd>F</kbd>) — Spectrum analyzer view showing frequency magnitude. Choose window function and magnitude unit under <em>Display</em>.</li>
+      </ul>
+      <p>
+        Each plot mode remembers its own zoom and pan state per capture, so switching between Y-T, XY, and FFT
+        preserves where you were zoomed in.
+      </p>
+
+      <h2 id="cursors">Cursors</h2>
+      <p>
+        Open <strong>Cursors ▾</strong> to enable the draggable pink <strong>X</strong> (time/frequency) and
+        <strong>Y</strong> (voltage/level) measurement cursors, or toggle them from the keyboard with
+        <kbd>C</kbd>, <kbd>X</kbd>, or <kbd>Y</kbd>.
+      </p>
+      <p>
+        To inspect the green cursors saved inside a scope capture, open <strong>Display ▾ → Dev X / Dev Y</strong>.
+      </p>
+
+      <h2 id="display-options">Display, Filter &amp; Focus</h2>
+      <p>
+        Open <strong>Display ▾</strong> to control how waveforms, overlays, and axes are rendered. The menu also
+        has a built-in <strong>? Help</strong> button at the bottom that opens this section directly.
+      </p>
+
+      <h3>Waveform View Modes</h3>
+      <p>
+        Press <kbd>V</kbd> to cycle through the available modes for the current plot:
+      </p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Mode</th>
+              <th>What it shows</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>Line</strong></td><td>Connects consecutive samples with straight segments. Best for fast, clean inspection.</td></tr>
+            <tr><td><strong>Phosphor</strong></td><td>Single-capture intensity shading highlighting overlapping transitions and noise density.</td></tr>
+            <tr><td><strong>Density</strong> <span class="badge">Preview</span></td><td>Y-T only. Counts raw samples from one sweep per column and highlights the lowest and highest samples. Enable under <strong>More → Preview features</strong>.</td></tr>
+            <tr><td><strong>Sinc</strong></td><td>Blackman-windowed sinc interpolation to reconstruct smooth analog curves between sparse sample points.</td></tr>
+            <tr><td><strong>Dot</strong></td><td>Draws raw sample points with no connecting lines.</td></tr>
+            <tr><td><strong>Smooth</strong></td><td>Visually smoothed curve between samples for presentation.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>Density Options (Preview)</h3>
+      <p>Shown when <strong>View: Density</strong> is active in Y-T mode:</p>
+      <ul>
+        <li><strong>Areas</strong> — Fills between nearby samples within each column’s measured range. Turn off to show dots.</li>
+        <li><strong>Centre</strong> — Draws a per-column centre line: <em>Median</em>, <em>Average</em> (arithmetic mean, which can lie between occupied voltage levels), <em>Mode</em>, or <em>Off</em>.</li>
+        <li><strong>X res</strong> — Density columns per horizontal division. <em>Auto</em> uses one column per logical pixel.</li>
+      </ul>
+
+      <h3>Envelope Styles</h3>
+      <p>
+        For envelope-only captures (such as <strong>Fast Live ENV</strong>), choose how min/max columns are drawn:
+        <strong>Shaded Band</strong>, <strong>Min/Max Outline</strong>, <strong>Midpoint Line</strong>, or
+        <strong>Peak Bars</strong>.
+      </p>
+
+      <h3>Multi-Frame Phosphor Persistence</h3>
+      <p>
+        Available in Y-T and XY modes. Overlays consecutive live sweeps (or replays history frames up to the
+        selected frame) with decay or infinite hold. Use <strong>Clear</strong> (or <kbd>P</kbd>) to reset the
+        accumulated persistence buffer.
+      </p>
+
+      <h3>General &amp; Mode-Specific Controls</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Control</th>
+              <th>Behavior</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>Big Readouts</strong></td><td>Shows or hides the customizable pinned measurement tiles above the waveform.</td></tr>
+            <tr><td><strong>Scales</strong></td><td>Toggles axis ticks and scale labels on the canvas.</td></tr>
+            <tr><td><strong>Font (%)</strong></td><td>Scales axis labels, cursor tags, and badges drawn inside the canvas.</td></tr>
+            <tr><td><strong>t=0</strong></td><td>Sets the time-zero reference to the <em>Trigger</em> point or the <em>Start</em> of the trace (Y-T only).</td></tr>
+            <tr><td><strong>Screen Window</strong></td><td>Switches between the scope’s LCD window slice and the full FPGA buffer (when available). Affects displayed range, measurements, and exports.</td></tr>
+            <tr><td><strong>X↔Y</strong></td><td>In XY mode, swaps the horizontal and vertical channels (<code>CH1/CH2</code> vs <code>CH2/CH1</code>).</td></tr>
+            <tr><td><strong>FFT controls</strong></td><td>In FFT mode, select the window function, magnitude unit (<code>dBV</code>, <code>dBm</code>, <code>Vrms</code>), and <code>Log Hz</code> / <code>Lin Hz</code> axis.</td></tr>
+            <tr><td><strong>Dev X / Dev Y</strong></td><td>Shows or hides the green cursors saved inside a scope capture (Y-T / XY).</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>Decode, Filter (ERES) &amp; Focus</h3>
+      <ul>
+        <li>
+          <strong>Decode</strong> (<kbd>D</kbd>) — Quickly enables or disables the protocol decoder overlay in Y-T
+          mode (configure protocol settings in the Inspector).
+        </li>
+        <li>
+          <strong>Filter (ERES)</strong> — Zero-phase low-pass resolution enhancement per channel, with estimated
+          −3 dB cutoff frequency. Options let you <em>Apply to measurements &amp; cursors</em> (also affects XY, FFT,
+          Math, Decode, and CSV export), <em>Show faint raw trace</em> underneath, or click <em>Reset Filter</em>.
+        </li>
+        <li>
+          <strong>Focus / Fullscreen</strong> — Expand the waveform stage to hide sidebars and maximize viewing area.
+          Press <kbd>Esc</kbd> to return to the workbench.
+        </li>
+      </ul>
+
+      <footer class="page-footer">
+        <a href="/help/capture.html">← Capture &amp; Live</a>
+        <a href="/help/index.html">Help Index</a>
+      </footer>
+    </main>
+  </div>
+</body>
+</html>

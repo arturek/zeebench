@@ -214,7 +214,7 @@ export function MiniDmmBar({
   );
 
   return (
-    <div className="mini-dmm-strip" aria-label="Live Mini-DMM overlay">
+    <div className="mini-dmm-strip" aria-label="Live Mini-DMM overlay" data-help="dmm-mini">
       <div className="mini-dmm-top">
         <div className="mini-dmm-primary">
           <span

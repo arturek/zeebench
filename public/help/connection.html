@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <title>USB Connection &amp; Link — zeebench Help</title>
+  <link rel="stylesheet" href="/help/help.css" />
+  <script src="/help/help.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <a class="brand" href="/help/index.html">zee<span>bench</span></a>
+      <span class="topbar-divider" aria-hidden="true"></span>
+      <span class="topbar-title">USB Connection &amp; Link</span>
+    </div>
+    <div class="topbar-right">
+      <button type="button" class="btn" data-theme-toggle>Light theme</button>
+      <a class="btn" href="/">← Workbench</a>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" aria-label="Help topics">
+      <div class="sidebar-group">
+        <h2 class="sidebar-heading">Guides</h2>
+        <nav>
+          <a href="/help/index.html">Overview</a>
+          <a href="/help/connection.html">USB Connection &amp; Link</a>
+          <a href="/help/capture.html">Capture &amp; Live</a>
+          <a href="/help/viewport.html">Stage, Zoom &amp; Display</a>
+          <a href="/help/math.html">Math Channels</a>
+          <a href="/help/protocol-decoder.html">Protocol Decoder</a>
+          <a href="/help/tools.html">Tools</a>
+          <a href="/help/inspector.html">Inspector</a>
+          <a href="/help/gallery.html">Gallery &amp; Export</a>
+          <a href="/help/dmm.html">Multimeter (DMM)</a>
+          <a href="/help/remote.html">Remote Control</a>
+          <a href="/help/more.html">More Menu</a>
+        </nav>
+      </div>
+      <div class="sidebar-group">
+        <h2 class="sidebar-heading">On this page</h2>
+        <nav>
+          <a href="#webusb-webserial">WebUSB vs Web Serial</a>
+          <a href="#connect-reconnect">Connect &amp; Reconnect</a>
+          <a href="#baud-rate">Baud Rate &amp; Auto-Baud</a>
+          <a href="#status">Status Badge</a>
+        </nav>
+      </div>
+    </aside>
+
+    <main class="content">
+      <h1>USB Connection &amp; Link Setup</h1>
+      <p class="lead">
+        Connect a Zeeweii DSO3D12 or DSO2512G oscilloscope directly from a Chromium-based browser — no background
+        server or cloud upload required.
+      </p>
+
+      <h2 id="webusb-webserial">WebUSB vs Web Serial</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Method</th>
+              <th>Best for</th>
+              <th>Notes</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>WebUSB</strong></td>
+              <td>High-speed ZeeTweak 5.x links (up to 2 Mbps)</td>
+              <td>Uses ZeeBench’s built-in CH340 driver. On Windows, the scope’s CH340 interface needs the WinUSB driver (e.g. via Zadig).</td>
+            </tr>
+            <tr>
+              <td><strong>Web Serial</strong></td>
+              <td>Quick setup, OpenOSC, or systems with standard COM/tty drivers</td>
+              <td>Uses the browser’s native serial port API. Works with standard CH340 OS drivers without replacing them.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="connect-reconnect">Connect &amp; Reconnect</h2>
+      <ul>
+        <li>
+          <strong>Connect…</strong> — Opens the setup dialog on first use so you can pick the device family
+          (Zeeweii or OpenOSC) and transport method before launching the browser device picker.
+        </li>
+        <li>
+          <strong>Reconnect</strong> — Reopens a previously authorized oscilloscope without showing the browser
+          picker again.
+        </li>
+        <li>
+          <strong>Dropdown (▾)</strong> — Lets you switch between <em>Connect…</em>, <em>Reconnect</em>, and
+          <em>Link Setup</em>.
+        </li>
+        <li>
+          <strong>Disconnect</strong> — Cleanly stops any active polling and releases the USB/serial handle.
+        </li>
+      </ul>
+
+      <div class="callout warn">
+        <strong>One owner per port:</strong> Close other tools holding the scope (such as <code>zeetweak.py</code>,
+        <code>wm-tools</code>, or another ZeeBench tab) before connecting.
+      </div>
+
+      <h2 id="baud-rate">Baud Rate &amp; Auto-Baud</h2>
+      <p>
+        Click the <strong>Offline</strong> or <strong>Connected</strong> status badge to open
+        <strong>Link Setup</strong>.
+      </p>
+      <ul>
+        <li>
+          <strong>Target baud:</strong> Higher baud rates (1 Mbps / 2 Mbps on ZeeTweak 5.x) significantly speed up
+          60k waveform captures, live streaming, and flash backups.
+        </li>
+        <li>
+          <strong>Auto-baud on connect:</strong> When enabled, ZeeBench probes the scope at 115200 baud and
+          automatically upgrades to your target baud rate if the firmware supports it. Stock firmware stays safely
+          at 115200 baud.
+        </li>
+        <li>
+          <strong>ACK window:</strong> Controls how many frames may be in flight during high-speed transfers.
+        </li>
+      </ul>
+
+      <h2 id="status">Status Badge</h2>
+      <ul>
+        <li><strong>Offline</strong> — Ready to connect, or drop capture files onto the stage to inspect offline.</li>
+        <li><strong>Connected · 115200 (amber)</strong> — Connected at standard baud rate.</li>
+        <li><strong>Connected · 1M / 2M (green)</strong> — High-speed ZeeTweak link active.</li>
+      </ul>
+
+      <div class="callout tip">
+        <strong>Offline mode:</strong> You don’t need a scope connected to explore ZeeBench. Open
+        <strong>Tools → Demo Traces</strong> or drag and drop saved <code>.zbs</code>, <code>.sr</code>,
+        <code>.zwcap</code>, <code>.bin</code>, <code>.txt</code>, <code>.zwshot</code>, <code>.zwdump</code>,
+        <code>.zwflsh</code>, or <code>.fls</code> files directly onto the waveform stage.
+      </div>
+
+      <footer class="page-footer">
+        <a href="/help/index.html">← Help Index</a>
+        <a href="/help/capture.html">Next: Capture &amp; Live →</a>
+      </footer>
+    </main>
+  </div>
+</body>
+</html>

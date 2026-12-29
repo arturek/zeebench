@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
+import { HELP_TOPICS, openHelpTopic } from "../help/topics.ts";
 import {
   DEFAULT_SHORTCUTS_CONFIG,
   SHORTCUT_ACTIONS,
@@ -114,7 +115,7 @@ export function ShortcutsModal({ config, onChange, onClose }: ShortcutsModalProp
         if (e.target === e.currentTarget && recordingId === null) onClose();
       }}
     >
-      <div className="modal-card shortcuts-modal-card">
+      <div className="modal-card shortcuts-modal-card" data-help="more-shortcuts">
         <div className="modal-header">
           <div className="ctrl-group">
             <strong className="shortcuts-modal-title">Keyboard Shortcuts</strong>
@@ -138,6 +139,15 @@ export function ShortcutsModal({ config, onChange, onClose }: ShortcutsModalProp
               title="Restore every shortcut to its built-in default"
             >
               Reset All Defaults
+            </button>
+            <button
+              type="button"
+              className="help-icon-btn"
+              title={`Open ${HELP_TOPICS["more-shortcuts"].title} help`}
+              aria-label={`Open ${HELP_TOPICS["more-shortcuts"].title} help`}
+              onClick={() => openHelpTopic(HELP_TOPICS["more-shortcuts"])}
+            >
+              ?
             </button>
             <button type="button" onClick={onClose}>
               Close

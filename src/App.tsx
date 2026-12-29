@@ -211,6 +211,8 @@ import {
   type FlashBackupState,
   type ToolsTab,
 } from "./ui/ToolsModal.tsx";
+import { HELP_TOPICS, openHelpTopic } from "./help/topics.ts";
+import { HelpModeOverlay } from "./ui/HelpModeOverlay.tsx";
 import { UiTour } from "./ui/UiTour.tsx";
 import { WhatsNewModal } from "./ui/WhatsNewModal.tsx";
 import { featureIds, forDevices, releases, withPreviewFeatures, type ReleaseDevice } from "./releases/catalogue.ts";
@@ -385,6 +387,7 @@ export function App() {
   >(null);
   const [connectionModalHint, setConnectionModalHint] = useState<string | null>(null);
   const [tourOpen, setTourOpen] = useState(false);
+  const [helpMode, setHelpMode] = useState(false);
   const [whatsNewOpen, setWhatsNewOpen] = useState(false);
   const previewFeaturesEnabled = settings.previewFeaturesEnabled ?? DEFAULT_SETTINGS.previewFeaturesEnabled;
   const enabledReleaseDevices = useMemo(
@@ -4040,6 +4043,21 @@ export function App() {
   }, [modalOrTourOpen, focusMode]);
 
   useEffect(() => {
+    const onHelpKeyDown = (e: KeyboardEvent): void => {
+      if (e.key !== "F1" || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return;
+      e.preventDefault();
+      if (e.shiftKey) {
+        setHelpMode(false);
+        openHelpTopic(HELP_TOPICS.index);
+      } else {
+        setHelpMode((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onHelpKeyDown);
+    return () => window.removeEventListener("keydown", onHelpKeyDown);
+  }, []);
+
+  useEffect(() => {
     if (modalOrTourOpen) return;
 
     const onKeyDown = (e: KeyboardEvent): void => {
@@ -4165,6 +4183,8 @@ export function App() {
           if (!flashingActive) setWhatsNewOpen(true);
         }}
         onOpenShortcuts={() => setShortcutsModalOpen(true)}
+        helpMode={helpMode}
+        onToggleHelpMode={() => setHelpMode((v) => !v)}
       />}
 
       {dmmViewOpen ? (
@@ -4827,6 +4847,8 @@ export function App() {
         onClose={() => setTourOpen(false)}
         onLoadDemoTrace={handleLoadPhosphorDemo}
       />
+
+      <HelpModeOverlay active={helpMode} onExit={() => setHelpMode(false)} />
     </div>
     </>
   );

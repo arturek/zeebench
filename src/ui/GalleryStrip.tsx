@@ -104,11 +104,12 @@ export function GalleryStrip(props: GalleryStripProps) {
   );
 
   return (
-    <footer className="bottom-bar" data-tour="bottom-bar" hidden={props.hidden}>
+    <footer className="bottom-bar" data-tour="bottom-bar" data-help="gallery" hidden={props.hidden}>
       <div className="action-bar">
         <div className="gallery-step-group">
           <ViewportPopover
             label={galleryLabel}
+            help="gallery"
             trigger={<>{galleryLabel} <span aria-hidden="true">▴</span></>}
             panelClassName="gallery-popover"
             align="left"
@@ -118,7 +119,7 @@ export function GalleryStrip(props: GalleryStripProps) {
                 <div className="gallery-popover-head">
                   <h2>Saved Captures ({captures.length})</h2>
                   {captures.length > 0 && (
-                    <div className="gallery-filter-bar" role="group" aria-label="Capture type">
+                    <div className="gallery-filter-bar" role="group" aria-label="Capture type" data-help="gallery">
                       {galleryFilters.map((type) => (
                         <button key={type} type="button" aria-pressed={filter === type} onClick={() => setFilter(type)}>
                           {type}
@@ -232,7 +233,7 @@ export function GalleryStrip(props: GalleryStripProps) {
         >
           Save .{props.defaultSaveFormat}
         </button>
-        <ViewportPopover label="Export" trigger={<>Export <span aria-hidden="true">▾</span></>} panelClassName="export-popover">
+        <ViewportPopover label="Export" trigger={<>Export <span aria-hidden="true">▾</span></>} panelClassName="export-popover" help="gallery">
           {(close) => (
             <>
               <label>

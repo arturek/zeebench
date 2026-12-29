@@ -52,7 +52,7 @@ export function LegalModal(props: LegalModalProps) {
         if (e.target === e.currentTarget) props.onClose();
       }}
     >
-      <div className="modal-card legal-modal-card">
+      <div className="modal-card legal-modal-card" data-help="more">
         <div className="modal-header">
           <div className="modal-tabs">
             <button

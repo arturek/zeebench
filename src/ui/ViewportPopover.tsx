@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { getHelpTopic, openHelpTopic } from "../help/topics.ts";
 
 interface ViewportPopoverProps {
   label: string;
@@ -10,10 +11,12 @@ interface ViewportPopoverProps {
   disabled?: boolean;
   title?: string;
   tour?: string;
+  help?: string;
+  showHelpButton?: boolean;
 }
 
 export function ViewportPopover({
-  label, trigger, children, buttonClassName, panelClassName, align = "right", disabled, title, tour,
+  label, trigger, children, buttonClassName, panelClassName, align = "right", disabled, title, tour, help, showHelpButton = true,
 }: ViewportPopoverProps) {
   const id = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -69,6 +72,7 @@ export function ViewportPopover({
         disabled={disabled}
         title={title}
         data-tour={tour}
+        data-help={help}
       >
         {trigger}
       </button>
@@ -79,6 +83,7 @@ export function ViewportPopover({
         popover="auto"
         role="dialog"
         aria-label={label}
+        data-help={help}
         tabIndex={-1}
         onToggle={(event) => setOpen(event.newState === "open")}
         onKeyDown={(event) => {
@@ -90,6 +95,18 @@ export function ViewportPopover({
         }}
       >
         {children(() => panelRef.current?.hidePopover())}
+        {help && showHelpButton !== false && (
+          <div className="popover-help-footer">
+            <button
+              type="button"
+              className="popover-help-btn"
+              title={`Open ${getHelpTopic(help).title} help`}
+              onClick={() => openHelpTopic(getHelpTopic(help))}
+            >
+              ? Help
+            </button>
+          </div>
+        )}
       </div>
     </>
   );

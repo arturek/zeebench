@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>Remote Control — zeebench Help</title>
+    <link rel="stylesheet" href="/help/help.css" />
+    <script src="/help/help.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-left">
+        <a class="brand" href="/help/index.html">zee<span>bench</span></a>
+        <span class="topbar-divider" aria-hidden="true"></span>
+        <span class="topbar-title">Remote Control</span>
+      </div>
+      <div class="topbar-right">
+        <button type="button" class="btn" data-theme-toggle>Light theme</button>
+        <a class="btn" href="/">← Workbench</a>
+      </div>
+    </header>
+    <div class="layout">
+      <aside class="sidebar" aria-label="Help topics">
+        <div class="sidebar-group">
+          <h2 class="sidebar-heading">Guides</h2>
+          <nav>
+            <a href="/help/index.html">Overview</a>
+            <a href="/help/connection.html">USB Connection &amp; Link</a>
+            <a href="/help/capture.html">Capture &amp; Live</a>
+            <a href="/help/viewport.html">Stage, Zoom &amp; Display</a>
+            <a href="/help/math.html">Math Channels</a>
+            <a href="/help/protocol-decoder.html">Protocol Decoder</a>
+            <a href="/help/tools.html">Tools</a>
+            <a href="/help/inspector.html">Inspector</a>
+            <a href="/help/gallery.html">Gallery &amp; Export</a>
+            <a href="/help/dmm.html">Multimeter (DMM)</a>
+            <a href="/help/remote.html">Remote Control</a>
+            <a href="/help/more.html">More Menu</a>
+          </nav>
+        </div>
+        <div class="sidebar-group">
+          <h2 class="sidebar-heading">On this page</h2>
+          <nav>
+            <a href="#scope">Oscilloscope</a>
+            <a href="#siggen">Signal generator</a>
+            <a href="#availability">Availability</a>
+          </nav>
+        </div>
+      </aside>
+      <main class="content">
+        <h1>Remote Oscilloscope &amp; Signal Generator</h1>
+        <p class="lead">
+          The Remote bar sends scope-control commands and generator settings over a supported ZeeTweak connection. Toggle it with <strong>Remote</strong> in the top bar.
+        </p>
+        <h2 id="scope">Oscilloscope controls</h2>
+        <p>
+          <strong>Run / Stop</strong> starts or stops acquisition. <strong>Single</strong> arms a single trigger, and <strong>AUTO</strong> runs the scope’s automatic setup.
+        </p>
+        <p>
+          The <strong>TIME</strong> control sets time per division; use the step buttons or select a value. Trigger controls select source, edge/slope and level. CH1 and CH2 controls set volts per division and vertical offset. The bar can refresh scope state and can be hidden with its × button.
+        </p>
+        <p>
+          Several controls are disabled when the scope is stopped, busy, or does not advertise the required feature. Resume acquisition to change V/div when indicated.
+        </p>
+        <h2 id="siggen">Signal generator</h2>
+        <p>
+          When available, expand <strong>SigGen</strong> to configure output. Select a waveform pattern, frequency and its display unit and duty cycle where relevant. Generator status and output state are shown in the section.
+        </p>
+        <h2 id="availability">Availability</h2>
+        <p>
+          Remote controls require a connected scope with the relevant remote-control capability. Features differ by firmware revision; unsupported controls remain unavailable. DMM mode and active DMM streaming can also hide or disable the Remote button. Keyboard bindings are configurable in More → Keyboard Shortcuts; defaults include <kbd>Shift</kbd>+<kbd>R</kbd> to toggle the bar, <kbd>Shift</kbd>+<kbd>Space</kbd> for Run/Stop, <kbd>N</kbd> for Single, and <kbd>A</kbd> for AUTO.
+        </p>
+        <footer class="page-footer">
+          <a href="/help/dmm.html">← Digital Multimeter</a>
+            <a href="/help/index.html">Help Index</a>
+        </footer>
+      </main>
+    </div>
+  </body>
+</html>

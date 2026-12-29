@@ -14,6 +14,20 @@ const publicFiles = [
   "icon-maskable-512.png",
   "dso3d12-help.html",
   "privacy.html",
+  "help/help.css",
+  "help/help.js",
+  "help/index.html",
+  "help/connection.html",
+  "help/capture.html",
+  "help/viewport.html",
+  "help/math.html",
+  "help/protocol-decoder.html",
+  "help/tools.html",
+  "help/inspector.html",
+  "help/gallery.html",
+  "help/dmm.html",
+  "help/remote.html",
+  "help/more.html",
 ];
 
 export function offlineWorkbench(): Plugin {

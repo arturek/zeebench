@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <title>Capture &amp; Live Streaming — zeebench Help</title>
+  <link rel="stylesheet" href="/help/help.css" />
+  <script src="/help/help.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <a class="brand" href="/help/index.html">zee<span>bench</span></a>
+      <span class="topbar-divider" aria-hidden="true"></span>
+      <span class="topbar-title">Capture &amp; Live Streaming</span>
+    </div>
+    <div class="topbar-right">
+      <button type="button" class="btn" data-theme-toggle>Light theme</button>
+      <a class="btn" href="/">← Workbench</a>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" aria-label="Help topics">
+      <div class="sidebar-group">
+        <h2 class="sidebar-heading">Guides</h2>
+        <nav>
+          <a href="/help/index.html">Overview</a>
+          <a href="/help/connection.html">USB Connection &amp; Link</a>
+          <a href="/help/capture.html">Capture &amp; Live</a>
+          <a href="/help/viewport.html">Stage, Zoom &amp; Display</a>
+          <a href="/help/math.html">Math Channels</a>
+          <a href="/help/protocol-decoder.html">Protocol Decoder</a>
+          <a href="/help/tools.html">Tools</a>
+          <a href="/help/inspector.html">Inspector</a>
+          <a href="/help/gallery.html">Gallery &amp; Export</a>
+          <a href="/help/dmm.html">Multimeter (DMM)</a>
+          <a href="/help/remote.html">Remote Control</a>
+          <a href="/help/more.html">More Menu</a>
+        </nav>
+      </div>
+      <div class="sidebar-group">
+        <h2 class="sidebar-heading">On this page</h2>
+        <nav>
+          <a href="#single-capture">Single Capture</a>
+          <a href="#live-streaming">Live Streaming Modes</a>
+          <a href="#freeze">Freeze to Gallery</a>
+          <a href="#passive-capture">Passive Capture</a>
+        </nav>
+      </div>
+    </aside>
+
+    <main class="content">
+      <h1>Capture &amp; Live Streaming</h1>
+      <p class="lead">
+        Read full 60k raw waveforms, grab 320×240 LCD screenshots, or stream live previews from your connected scope.
+      </p>
+
+      <h2 id="single-capture">Single Capture</h2>
+      <ul>
+        <li>
+          <strong>Capture</strong> (<kbd>Space</kbd>) — Reads a single full raw waveform capture (60k FPGA buffer
+          on Zeeweii) for deep zooming, math channels, FFT, and protocol decoding.
+        </li>
+        <li>
+          <strong>Capture ▾ → LCD Screenshot</strong> (<kbd>S</kbd>) — Reads a 320×240 image of the oscilloscope’s
+          own LCD screen instead of raw samples.
+        </li>
+      </ul>
+
+      <h2 id="live-streaming">Live Streaming Modes</h2>
+      <p>
+        Click <strong>Live</strong> (<kbd>L</kbd>) to start or stop continuous streaming. On supported ZeeTweak
+        firmware, open the <strong>Live ▾</strong> menu to choose the transfer mode:
+      </p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Mode</th>
+              <th>What it transfers</th>
+              <th>Best for</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Fast (ENV)</strong></td>
+              <td>300-column min/max envelopes</td>
+              <td>Highest frame rate when watching signals in Y-T mode.</td>
+            </tr>
+            <tr>
+              <td><strong>60k</strong></td>
+              <td>Full 60k FPGA buffer each frame</td>
+              <td>Full capture depth on every live frame.</td>
+            </tr>
+            <tr>
+              <td><strong>Live LCD</strong> (<kbd>Shift</kbd>+<kbd>L</kbd>)</td>
+              <td>Continuous 320×240 LCD frames</td>
+              <td>Mirroring the oscilloscope screen directly in the browser.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="freeze">Freeze to Gallery</h2>
+      <p>
+        While live streaming is active (or showing a live preview), click <strong>Freeze to Gallery</strong>
+        (or press <kbd>Space</kbd>) to save the current waveform into your local Gallery. When streaming in
+        <em>Fast</em> mode, stopping or freezing automatically fetches the full 60k capture
+        when supported.
+      </p>
+
+      <h2 id="passive-capture">Passive Capture</h2>
+      <p>
+        Even without clicking Capture, ZeeBench automatically listens for data pushed directly from the oscilloscope:
+      </p>
+      <ul>
+        <li><strong>Gallery pushes</strong> (2048 B screenshot packets from Zeeweii scopes)</li>
+        <li><strong>Stock ASCII waveform dumps</strong> sent by stock firmware</li>
+      </ul>
+
+      <div class="callout">
+        <strong>Tip:</strong> The live badge next to the controls shows the active submode (<code>ENV</code>,
+        <code>60k</code>), accepted waveform FPS, and poll rate so you can tune baud rate and
+        transfer mode for smooth updates.
+      </div>
+
+      <footer class="page-footer">
+        <a href="/help/connection.html">← USB Connection &amp; Link</a>
+        <a href="/help/viewport.html">Next: Stage, Zoom &amp; Display →</a>
+      </footer>
+    </main>
+  </div>
+</body>
+</html>

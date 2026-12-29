@@ -159,7 +159,7 @@ export function PinnedMetricsBar({
   ]);
 
   return (
-    <div className="hud-strip" aria-label="Pinned big measurement readouts">
+    <div className="hud-strip" aria-label="Pinned big measurement readouts" data-help="inspector-pinned-metrics">
       <div className="hud-cards">
         {/* Compact scope timebase / scale summary tile */}
         <div className="hud-card scope">

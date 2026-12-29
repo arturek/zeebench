@@ -651,7 +651,7 @@ export function DmmView({
   const baudLabel = currentBaud >= 1_000_000 ? `${currentBaud / 1_000_000}M` : `${currentBaud}`;
 
   return (
-    <section className="dmm-workbench" aria-label="Digital Multimeter view">
+    <section className="dmm-workbench" aria-label="Digital Multimeter view" data-help="dmm">
       <div className="dmm-toolbar">
         <div className="dmm-toolbar-left">
           <span className="dmm-title">

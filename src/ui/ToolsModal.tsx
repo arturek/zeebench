@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { getHelpTopic, openHelpTopic } from "../help/topics.ts";
 import type { CaptureItem, WaveformChannel } from "../model/capture.ts";
 import {
   type FlashGalleryResult,
@@ -455,6 +456,18 @@ export function ToolsModal(props: ToolsModalProps) {
         )
       : 0;
 
+  const activeTabHelp =
+    tab === "arb"
+      ? "tools-arb-wave"
+        : tab === "gallery"
+          ? "tools-scope-gallery"
+          : tab === "flash"
+            ? "tools-flash-backup"
+            : tab === "firmware" || tab === "patch"
+              ? "tools-firmware"
+              : "tools-demos";
+  const activeTabHelpTopic = getHelpTopic(activeTabHelp);
+
   return (
     <div
       className="modal-backdrop"
@@ -481,10 +494,11 @@ export function ToolsModal(props: ToolsModalProps) {
         if (e.target === e.currentTarget && !props.flashingActive) props.onClose();
       }}
     >
-      <div className="modal-card">
+      <div className="modal-card" data-help={activeTabHelp}>
         <div className="modal-header">
           <div className="modal-tabs">
             <button
+              data-help="tools-arb-wave"
               className={tab === "arb" ? "primary" : ""}
               disabled={props.flashingActive}
               onClick={() => setTab("arb")}
@@ -492,6 +506,7 @@ export function ToolsModal(props: ToolsModalProps) {
               Arb Wave
             </button>
             <button
+              data-help="tools-scope-gallery"
               className={tab === "gallery" ? "primary" : ""}
               disabled={props.flashingActive}
               onClick={() => setTab("gallery")}
@@ -499,6 +514,7 @@ export function ToolsModal(props: ToolsModalProps) {
               Scope Gallery (Flash)
             </button>
             <button
+              data-help="tools-flash-backup"
               className={tab === "flash" ? "primary" : ""}
               disabled={props.flashingActive}
               onClick={() => setTab("flash")}
@@ -506,6 +522,7 @@ export function ToolsModal(props: ToolsModalProps) {
               Flash Backup
             </button>
             <button
+              data-help="tools-firmware"
               className={tab === "firmware" || tab === "patch" ? "primary" : ""}
               disabled={props.flashingActive}
               onClick={() => setTab(tab === "patch" ? "patch" : "firmware")}
@@ -513,6 +530,7 @@ export function ToolsModal(props: ToolsModalProps) {
               Firmware (.fls · Experimental)
             </button>
             <button
+              data-help="tools-demos"
               className={tab === "demos" ? "primary" : ""}
               disabled={props.flashingActive}
               onClick={() => setTab("demos")}
@@ -520,9 +538,20 @@ export function ToolsModal(props: ToolsModalProps) {
               Demo Traces
             </button>
           </div>
-          <button disabled={props.flashingActive} onClick={props.onClose}>
-            Close
-          </button>
+          <div className="modal-header-actions">
+            <button
+              type="button"
+              className="help-icon-btn"
+              title={`Open ${activeTabHelpTopic.title} help`}
+              aria-label={`Open ${activeTabHelpTopic.title} help`}
+              onClick={() => openHelpTopic(activeTabHelpTopic)}
+            >
+              ?
+            </button>
+            <button disabled={props.flashingActive} onClick={props.onClose}>
+              Close
+            </button>
+          </div>
         </div>
 
         {tab === "arb" && (
