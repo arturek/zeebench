@@ -53,7 +53,7 @@
       <main class="content">
         <h1>Tools</h1>
         <p class="lead">
-          Open Tools from the top bar to use the arbitrary waveform editor, frequency response analyzer, scope flash utilities, firmware workflow, and built-in captures.
+          Open Tools from the top bar to use the arbitrary waveform editor, scope flash utilities, firmware workflow, and built-in captures.
         </p>
         <h2 id="arb-wave">Arb Wave</h2>
         <p>
@@ -107,7 +107,8 @@
             </tbody>
           </table>
         </div>
-        <h3>Hardware Upload Controls &amp; Behavior</h3>
+        <h3 id="hardware-upload">Hardware upload and output controls</h3>
+        <a class="firmware-tag" href="/help/index.html#experimental-firmware">Requires experimental firmware</a>
         <ul>
           <li><strong>Upload to Scope</strong> — Sends the 256-byte waveform lookup table (LUT) to the connected scope.</li>
           <li><strong>Output ON / OFF</strong> — Toggles the signal generator output without re-uploading.</li>
@@ -126,11 +127,14 @@
         <p>
           Read saved waveform slots from compatible scope flash or inspect an offline <code>.zwflsh</code> / <code>.bin</code> backup. Select slots to open or import captures and save individual PNG or dump files, or export selected slots as a PNG ZIP or <code>.zwcap</code> archive. A read may take time; keep the scope connected until it completes.
         </p>
+        <p id="slot-zero"><strong>Read FPGA Slot 0 directly over USB</strong> <a class="firmware-tag" href="/help/index.html#experimental-firmware">Requires experimental firmware v5.1-exp-1</a></p>
+        <p>With standard ZeeTweak v5.1, open the saved capture on the connected scope to send its full waveform.
+          ZeeBench can also extract Slot 0 from a full 1 MB flash image.</p>
         <h2 id="flash-backup">Flash Backup</h2>
         <p>
           Read the scope flash into a backup container and export the binary, container, or manifest. You can also inspect an existing offline flash backup. Keep the scope connected while a read is in progress and store important backups somewhere outside browser storage.
         </p>
-        <p>Persistent backups omit legacy FPGA Slot 0. If an image overlaps this slot, check the scope Gallery before flashing. On compatible firmware, use <strong>Download legacy FPGA Slot 0</strong> in the validation report to save a verified waveform separately.</p>
+        <p>Persistent backups omit legacy FPGA Slot 0. If an image overlaps this slot, check the scope Gallery before flashing. Use <strong>Download legacy FPGA Slot 0</strong> in the validation report to save a verified waveform separately. <a class="firmware-tag" href="/help/index.html#experimental-firmware">Requires experimental firmware v5.1-exp-1</a></p>
         <h2 id="firmware">Firmware (.fls)</h2>
         <p>
           Select or drop a firmware <code>.fls</code> file (or ZIP containing one) for validation. A valid image can be flashed to a connected supported scope; select a hardware revision when requested and review the backup and flashing risk confirmation before starting. The firmware workflow may change the link baud rate and attempts to restore it afterward. The separate patch workflow can inspect a compatible base firmware file.

@@ -763,7 +763,7 @@ export function ArbWaveTab(props: ArbWaveTabProps) {
       )}
 
       {/* Hardware Upload & Signal Generator Control Bar */}
-      <div className="arb-hw-bar">
+      <div className="arb-hw-bar" data-help="tools-upload">
         <div className="arb-hw-status">
           <span
             className={`badge ${

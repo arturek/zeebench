@@ -32,6 +32,9 @@ export type HelpTopicId =
   | "math-filter"
   | "protocol-decoder"
   | "tools"
+  | "transfer-window"
+  | "tools-upload"
+  | "tools-slot-zero"
   | "tools-arb-wave"
   | "tools-scope-gallery"
   | "tools-flash-backup"
@@ -156,6 +159,9 @@ export const HELP_TOPICS: Readonly<Record<HelpTopicId, HelpTopic>> = {
     path: "/help/protocol-decoder.html", ready: true,
   },
   tools: { id: "tools", title: "Tools", summary: "Arb Wave, Scope Gallery, flash backup, firmware and demos.", path: "/help/tools.html", ready: true },
+  "transfer-window": { id: "transfer-window", title: "Window > 1 · Experimental firmware", summary: "Send multiple packets before waiting for acknowledgement.", path: "/help/connection.html#transfer-window", ready: true },
+  "tools-upload": { id: "tools-upload", title: "Upload · Experimental firmware", summary: "Send a waveform or control generator output.", path: "/help/tools.html#hardware-upload", ready: true },
+  "tools-slot-zero": { id: "tools-slot-zero", title: "Slot 0 · Experimental v5.1-exp-1", summary: "Back up Slot 0 directly over USB.", path: "/help/tools.html#slot-zero", ready: true },
   "tools-arb-wave": { id: "tools-arb-wave", title: "Arb Wave", summary: "Create or replay arbitrary signal-generator waveforms.", path: "/help/tools.html#arb-wave", ready: true },
   "tools-scope-gallery": { id: "tools-scope-gallery", title: "Scope Gallery Tool", summary: "Read waveform slots from scope flash or backups.", path: "/help/tools.html#scope-gallery", ready: true },
   "tools-flash-backup": { id: "tools-flash-backup", title: "Flash Backup Tool", summary: "Read and export a scope flash backup.", path: "/help/tools.html#flash-backup", ready: true },
@@ -167,8 +173,8 @@ export const HELP_TOPICS: Readonly<Record<HelpTopicId, HelpTopic>> = {
   "inspector-pinned-metrics": { id: "inspector-pinned-metrics", title: "Pinned Metrics", summary: "Keep selected measurements visible above the viewport.", path: "/help/inspector.html#pinned-metrics", ready: true },
   gallery: { id: "gallery", title: "Gallery & Export", summary: "Saved captures, projects, linked folder sync, saving, copying and exporting.", path: "/help/gallery.html", ready: true },
   dmm: { id: "dmm", title: "Multimeter (DMM)", summary: "DMM view and the Mini-DMM strip.", path: "/help/dmm.html", ready: true },
-  "dmm-mini": { id: "dmm-mini", title: "Mini-DMM", summary: "Live readings and controls in the compact DMM strip.", path: "/help/dmm.html#mini-dmm", ready: true },
-  remote: { id: "remote", title: "Remote Control", summary: "Remote oscilloscope and signal generator controls.", path: "/help/remote.html", ready: true },
+  "dmm-mini": { id: "dmm-mini", title: "Mini-DMM · Experimental firmware", summary: "Live readings and controls in the compact DMM strip.", path: "/help/dmm.html#mini-dmm", ready: true },
+  remote: { id: "remote", title: "Remote · Experimental firmware", summary: "Remote oscilloscope and signal generator controls.", path: "/help/remote.html", ready: true },
   more: { id: "more", title: "More Menu", summary: "Tour, shortcuts, theme, preview features and legal.", path: "/help/more.html", ready: true },
   "more-shortcuts": { id: "more-shortcuts", title: "Keyboard Shortcuts", summary: "Search, customize, pause, or reset keyboard bindings.", path: "/help/more.html#shortcuts", ready: true },
 };

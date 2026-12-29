@@ -268,6 +268,7 @@ export function RemoteAxisRail({
   return (
     <div
       className={`remote-axis-rail remote-axis-rail-${side}`}
+      data-help="remote"
       aria-label={side === "left" ? "Device vertical offset rail" : "Device trigger level rail"}
     >
       <div

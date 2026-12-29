@@ -136,7 +136,7 @@ export function ConnectionModal(props: ConnectionModalProps) {
           </select>
         </label>
 
-        <label className="conn-field">
+        <label className="conn-field" data-help="transfer-window">
           <span className="conn-field-label">Transfer window</span>
           <select
             aria-label="Transfer window size"

@@ -531,7 +531,7 @@ export function ConnectionBar(props: ConnectionBarProps) {
             className={miniDmmVisible ? "active" : ""}
             disabled={dmmStreaming}
             aria-pressed={miniDmmVisible}
-            data-help="dmm"
+            data-help="dmm-mini"
             onClick={props.onToggleMiniDmm}
             title={withShortcut(
               miniDmmEnabledOnScope

@@ -1171,7 +1171,7 @@ export function ToolsModal(props: ToolsModalProps) {
                 {props.downloadLegacySlot && (
                   <div role="alert">
                     <p><strong>Flashing will overwrite a saved Slot 0 waveform.</strong> The persistent backup omits this slot.</p>
-                    <button type="button" onClick={props.downloadLegacySlot}>Download legacy FPGA Slot 0</button>
+                    <button type="button" data-help="tools-slot-zero" onClick={props.downloadLegacySlot}>Download legacy FPGA Slot 0</button>
                   </div>
                 )}
                 {flsReport.warnings.map((warn, i) => (
