@@ -20,7 +20,11 @@ function startWorker() {
   const skipWaiting = vi.fn().mockResolvedValue(undefined);
   const request = vi.fn(async (_name: string, _options: object, callback: (lock: object | null) => unknown) => callback({}));
   runInNewContext(worker, {
-    shell: { version: "current", entry, paths: ["/", entry, "/privacy.html", "/dso3d12-help.html"] },
+    shell: {
+      version: "current",
+      entry,
+      paths: ["/", entry, "/privacy.html", "/dso3d12-help.html", "/help/index.html", "/help/connection.html"],
+    },
     self: {
       location: { origin },
       navigator: { locks: { request } },
@@ -44,7 +48,7 @@ describe("offline workbench", () => {
     const { dispatch, cache, caches, skipWaiting } = startWorker();
     await dispatch("install");
     expect(cache.put.mock.calls.map(([path]) => path).sort()).toEqual(
-      ["/", entry, "/dso3d12-help.html", "/privacy.html"],
+      ["/", entry, "/dso3d12-help.html", "/help/connection.html", "/help/index.html", "/privacy.html"],
     );
     expect(caches.delete).not.toHaveBeenCalled();
     expect(skipWaiting).not.toHaveBeenCalled();
@@ -80,6 +84,7 @@ describe("offline workbench", () => {
     for (const [url, path] of [
       ["/?launch=1", "/"], ["/index.html", "/"], [entry, entry],
       ["/privacy", "/privacy.html"], ["/dso3d12-help.html", "/dso3d12-help.html"],
+      ["/help", "/help/index.html"], ["/help/", "/help/index.html"], ["/help/connection", "/help/connection.html"],
     ] as const) {
       await dispatch("fetch", { request: new Request(origin + url) });
       expect(caches.match).toHaveBeenLastCalledWith(path, { cacheName: "zeebench-shell-current" });

@@ -23,6 +23,84 @@ export interface Release {
 // Newest first. This ships in the same offline bundle as the controls it describes.
 export const releases: readonly Release[] = [
   {
+    date: "2026-12-26",
+    features: [
+      {
+        id: "gallery-linked-folder",
+        title: "Link a local, Google Drive, or OneDrive folder and organize traces into projects",
+        summary: "Open the Gallery popover to organize captures into projects (subfolders), rename :pencil: or move :folder-move: traces, and click :link: Link Folder… to sync with any local, Google Drive, or OneDrive folder.",
+        details: [
+          "New waveform captures are automatically saved as .zbs files and LCD screenshots as .zwshot files, while supported capture files in the root folder and project subfolders load into the Gallery.",
+          "Create projects (:folder-plus: Project) to organize traces into subfolders. The selected Project also receives new traces automatically. Hover a capture card to rename :pencil: it inline (also renaming the file and updating .zbs metadata), move :folder-move: it between projects, or remove it (×).",
+          "Each capture card shows :folder-ok: when saved on disk or :db: when stored only in temporary browser memory. Use :upload: Save N local to copy existing browser captures into the folder, or :refresh: to pull in newly synced files.",
+          "All files stay on your device with no cloud APIs or uploads. Use :link: Reconnect after a browser restart to re-grant folder access, or :unlink: to disconnect without deleting files on disk.",
+        ],
+        tour: [
+          {
+            id: "gallery-folder",
+            targetId: "gallery-folder",
+            placement: "top",
+            title: "Linked Gallery Folder",
+            summary: "Open Gallery to filter or create projects, rename or move traces on hover, and click Link Folder… at the bottom to sync with a local, Google Drive, or OneDrive folder.",
+          },
+        ],
+      },
+      {
+        id: "picture-in-picture",
+        title: "Pop out the waveform or multimeter with Picture-in-Picture",
+        summary: "In supported Chromium browsers, click Pop out on the waveform or multimeter to open an always-on-top window.",
+        details: [
+          "Use Wave, Metrics, and DMM to choose which panes to show. The waveform stays interactive with zoom, pan, cursors, and capture controls.",
+          "Choose Return to bring the view back to the main workbench.",
+        ],
+        tour: [
+          {
+            id: "pip-pop-out",
+            targetId: "pip-pop-out",
+            placement: "top",
+            title: "Pop out",
+            summary: "Click Pop out to open the current view in an always-on-top window. Use Wave, Metrics, and DMM to choose what it shows.",
+          },
+        ],
+      },
+      {
+        id: "formula-math-channels",
+        title: "Create and chain formula math channels",
+        summary: "In the Inspector, open Math Channel and choose Formula to calculate a new trace from CH1, CH2, or other math channels.",
+        details: [
+          "Try sin(tau*f*t) to generate a reference sine wave at your chosen frequency. If the reference is M1, add another math channel with ch1 - m1 to see the difference from CH1.",
+        ],
+        tour: [
+          {
+            id: "math-formula",
+            targetId: "math-channels",
+            placement: "left",
+            title: "Math Channel",
+            summary: "In Y-T view, open the Inspector if needed. Expand Math Channel, set Op to Formula, and enter an expression.",
+          },
+        ],
+      },
+      {
+        id: "enhanced-resolution",
+        title: "Smooth raw waveforms with Resolution Enhancement (ERES)",
+        summary: "Open Filter on a raw waveform to set the smoothing level independently for CH1 and CH2. Stronger filtering reduces noise and lowers bandwidth.",
+        details: [
+          "Use the estimated cutoff frequency to choose a level. Turn on Show faint raw trace to compare the filtered waveform with the original.",
+          "Enable Apply to measurements & cursors to use the filtered waveform for analysis and CSV export.",
+        ],
+        tour: [
+          {
+            id: "eres-filter",
+            targetId: "eres-filter",
+            placement: "top",
+            title: "Filter (ERES)",
+            summary: "Open Filter in the waveform toolbar to choose a level for CH1 or CH2. Load or capture a raw waveform to see the result and estimated cutoff.",
+          },
+        ],
+      },
+    ],
+  },
+  {
     date: "2026-12-14",
     features: [
       {

@@ -42,6 +42,9 @@
 }
 
 .connection-more-wrap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   position: sticky;
   right: 0;
   z-index: 1;

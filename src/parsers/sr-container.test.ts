@@ -187,4 +187,16 @@ describe("capture containers", () => {
     files.set("metadata", encode("[device 1]\ntotal probes=8\n"));
     await expect(parseCaptureContainer(pack(files))).rejects.toThrow(/Logic-only/);
   });
+
+  it("round-trips triggerSample and rollMode through .zbs container", async () => {
+    const original: CaptureItem = {
+      ...capture(),
+      triggerSample: 1,
+      rollMode: true,
+    };
+    const data = serializeCaptureContainer(original, { format: "zbs" });
+    const [restored] = await parseCaptureContainer(data, "trig.zbs");
+    expect(restored?.triggerSample).toBe(1);
+    expect(restored?.rollMode).toBe(true);
+  });
 });

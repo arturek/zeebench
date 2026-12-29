@@ -11,6 +11,7 @@ import {
 } from "../parsers/screenshot.ts";
 import type { LiveWaveformMode, ThemeMode } from "../storage/db.ts";
 import type { ScopeSession } from "../transport/scope-session.ts";
+import { HELP_TOPICS, openHelpTopic } from "../help/topics.ts";
 import { InstallAppButton } from "./InstallAppButton.tsx";
 import type { LegalTab } from "./LegalModal.tsx";
 import {
@@ -28,6 +29,7 @@ export interface ConnectionBarProps {
   deviceFamily: DeviceFamily;
   transportMode: TransportMode;
   transportRemembered: boolean;
+  canReconnect: boolean;
   webUsbAvailable: boolean;
   webSerialAvailable: boolean;
   connected: boolean;
@@ -82,6 +84,8 @@ export interface ConnectionBarProps {
   onUpdate: () => void;
   onOpenWhatsNew: () => void;
   onOpenShortcuts: () => void;
+  helpMode: boolean;
+  onToggleHelpMode: () => void;
 }
 
 function fmtBaud(baud: number): string {
@@ -96,9 +100,10 @@ interface HeaderPopoverProps {
   open: boolean;
   setOpenPopover: (id: PopoverId | null) => void;
   tour?: string;
+  help?: string;
 }
 
-function HeaderPopover({ id, label, trigger, children, open, setOpenPopover, tour }: HeaderPopoverProps) {
+function HeaderPopover({ id, label, trigger, children, open, setOpenPopover, tour, help }: HeaderPopoverProps) {
   const contentId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -163,6 +168,7 @@ function HeaderPopover({ id, label, trigger, children, open, setOpenPopover, tou
         ref={triggerRef}
         type="button"
         data-tour={tour}
+        data-help={help}
         title={label}
         aria-label={label}
         aria-expanded={open}
@@ -177,6 +183,7 @@ function HeaderPopover({ id, label, trigger, children, open, setOpenPopover, tou
         className="connection-popover-content"
         role="dialog"
         aria-label={label}
+        data-help={help}
         tabIndex={-1}
         ref={contentRef}
         hidden={!open}
@@ -203,6 +210,7 @@ export function ConnectionBar(props: ConnectionBarProps) {
     deviceFamily,
     transportMode,
     transportRemembered,
+    canReconnect,
     webUsbAvailable,
     webSerialAvailable,
     connected,
@@ -234,6 +242,10 @@ export function ConnectionBar(props: ConnectionBarProps) {
   const anyTransportAvailable = webUsbAvailable || webSerialAvailable;
   const transportName = isWebSerial ? "Web Serial" : "WebUSB";
   const familyLabel = DEVICE_FAMILY_LABELS[deviceFamily];
+  const preferReconnect = transportRemembered && transportAvailable && canReconnect;
+  const reconnectTitle = isWebSerial
+    ? `Reconnect to previously authorized ${familyLabel} serial port without picker`
+    : `Reconnect to previously authorized ${familyLabel} CH340 USB device without picker`;
   const canCmd = connected && !busy && pollMode === null && !dmmStreaming;
   const openOsc = props.openOscCapabilities;
   const linkStatus = !connected ? "Offline" : `Connected · ${openOsc ? "OpenOSC" : fmtBaud(currentBaud)}`;
@@ -278,7 +290,7 @@ export function ConnectionBar(props: ConnectionBarProps) {
 
   return (
     <header className="top-bar connection-bar">
-      <div className="connection-bar-group" data-tour="usb-bar">
+      <div className="connection-bar-group" data-tour="usb-bar" data-help="connection">
         <span className="brand">zee<span>bench</span></span>
         {import.meta.env.PREVIEW_BUILD && <span className="badge preview-badge">Preview</span>}
         <button
@@ -306,33 +318,56 @@ export function ConnectionBar(props: ConnectionBarProps) {
           </button>
         ) : (
           <div className="connection-split">
-            <button
-              className="primary"
-              disabled={(!transportRemembered ? !anyTransportAvailable : !transportAvailable) || busy}
-              onClick={props.onConnect}
-              title={transportRemembered
-                ? `Connect ${familyLabel} via ${transportName}`
-                : "Choose device family and connection method and connect"}
-            >
-              {transportRemembered ? "Connect" : "Connect…"}
-            </button>
-            <HeaderPopover {...popover("connect")} label="Connection options" trigger={<span aria-hidden="true">▾</span>}>
-              <button
-                disabled={!transportAvailable || busy}
-                onClick={props.onReconnect}
-                title={isWebSerial
-                  ? `Reconnect to previously authorized ${familyLabel} serial port without picker`
-                  : `Reconnect to previously authorized ${familyLabel} CH340 USB device without picker`}
-              >
-                Reconnect
-              </button>
-              <button onClick={props.onOpenConnectionSettings} title={linkSummaryTitle}>Link Setup</button>
-            </HeaderPopover>
+            {preferReconnect ? (
+              <>
+                <button
+                  className="primary"
+                  disabled={!transportAvailable || busy}
+                  onClick={props.onReconnect}
+                  title={reconnectTitle}
+                >
+                  Reconnect
+                </button>
+                <HeaderPopover {...popover("connect")} label="Connection options" help="connection" trigger={<span aria-hidden="true">▾</span>}>
+                  <button
+                    disabled={!transportAvailable || busy}
+                    onClick={props.onConnect}
+                    title={`Choose ${familyLabel} device via ${transportName} picker`}
+                  >
+                    Connect…
+                  </button>
+                  <button onClick={props.onOpenConnectionSettings} title={linkSummaryTitle}>Link Setup</button>
+                </HeaderPopover>
+              </>
+            ) : (
+              <>
+                <button
+                  className="primary"
+                  disabled={(!transportRemembered ? !anyTransportAvailable : !transportAvailable) || busy}
+                  onClick={props.onConnect}
+                  title={transportRemembered
+                    ? `Connect ${familyLabel} via ${transportName}`
+                    : "Choose device family and connection method and connect"}
+                >
+                  {transportRemembered ? "Connect" : "Connect…"}
+                </button>
+                <HeaderPopover {...popover("connect")} label="Connection options" help="connection" trigger={<span aria-hidden="true">▾</span>}>
+                  <button
+                    disabled={!transportAvailable || busy}
+                    onClick={props.onReconnect}
+                    title={reconnectTitle}
+                  >
+                    Reconnect
+                  </button>
+                  <button onClick={props.onOpenConnectionSettings} title={linkSummaryTitle}>Link Setup</button>
+                </HeaderPopover>
+              </>
+            )}
           </div>
         )}
       </div>
 
-      <div className="connection-bar-group" data-tour="capture-controls">
+      <div className="connection-bar-group" data-tour="capture-controls" data-help="capture">
         <div className="connection-split">
           <button
             disabled={openOsc ? !openOsc.waveform || busy : !canCmd}
@@ -342,7 +377,7 @@ export function ConnectionBar(props: ConnectionBarProps) {
             Capture
           </button>
           {(!openOsc || showFreeze) && (
-            <HeaderPopover {...popover("capture")} label="Capture options" trigger={<span aria-hidden="true">▾</span>}>
+            <HeaderPopover {...popover("capture")} label="Capture options" help="capture" trigger={<span aria-hidden="true">▾</span>}>
               {!openOsc && (
                 <button
                   disabled={!canCmd}
@@ -368,6 +403,7 @@ export function ConnectionBar(props: ConnectionBarProps) {
               disabled={!connected}
               onClick={() => props.onTogglePoll("lcd")}
               title={withShortcut("Stop continuous Live LCD streaming", "toggleLiveLcd")}
+              data-help="capture-live"
             >
               Stop Live LCD
             </button>
@@ -378,13 +414,14 @@ export function ConnectionBar(props: ConnectionBarProps) {
               onClick={() => props.onTogglePoll("fpga")}
               title={liveWaveformTitle}
               aria-label={pollMode === "fpga" ? "Stop Live Waveform" : "Live Waveform"}
+              data-help="capture-live"
               aria-pressed={pollMode === "fpga"}
             >
               {pollMode === "fpga" ? "Stop Live" : "Live"}
             </button>
           )}
           {!openOsc && (
-            <HeaderPopover {...popover("live")} label="Live options" trigger={<span aria-hidden="true">▾</span>}>
+            <HeaderPopover {...popover("live")} label="Live options" help="capture-live" trigger={<span aria-hidden="true">▾</span>}>
               <button
                 className={pollMode === "lcd" ? "active" : ""}
                 disabled={!connected || dmmStreaming || (busy && pollMode !== "lcd") || pollMode === "fpga"}
@@ -451,9 +488,11 @@ export function ConnectionBar(props: ConnectionBarProps) {
           label="Tools"
           trigger={<>Tools <span aria-hidden="true">▾</span></>}
           tour="tools-controls"
+          help="tools"
         >
           {!openOsc && (
             <button
+              data-help="tools-arb-wave"
               onClick={() => props.onOpenTools("arb")}
               title="Draw, synthesize by math formula, or replay a captured trace into the signal generator"
             >
@@ -461,14 +500,15 @@ export function ConnectionBar(props: ConnectionBarProps) {
             </button>
           )}
           <button
+            data-help="tools-scope-gallery"
             onClick={() => props.onOpenTools("gallery")}
             title="Read all saved Gallery waveforms from scope flash or offline .zwflsh/.bin backups to preview and save images"
           >
             Scope Gallery
           </button>
-          <button onClick={() => props.onOpenTools("flash")}>Flash Backup</button>
-          <button onClick={() => props.onOpenTools("firmware")}>Firmware (.fls)</button>
-          <button onClick={() => props.onOpenTools("demos")}>Demo Traces</button>
+          <button data-help="tools-flash-backup" onClick={() => props.onOpenTools("flash")}>Flash Backup</button>
+          <button data-help="tools-firmware" onClick={() => props.onOpenTools("firmware")}>Firmware (.fls)</button>
+          <button data-help="tools-demos" onClick={() => props.onOpenTools("demos")}>Demo Traces</button>
         </HeaderPopover>
 
         {connected && supportsControl && !dmmViewOpen && (
@@ -476,6 +516,7 @@ export function ConnectionBar(props: ConnectionBarProps) {
             className={remoteControlVisible ? "active" : ""}
             disabled={dmmStreaming}
             aria-pressed={remoteControlVisible}
+            data-help="remote"
             onClick={props.onToggleRemoteControl}
             title={withShortcut(
               "Show/hide Remote Oscilloscope & Signal Generator Control bar",
@@ -490,6 +531,7 @@ export function ConnectionBar(props: ConnectionBarProps) {
             className={miniDmmVisible ? "active" : ""}
             disabled={dmmStreaming}
             aria-pressed={miniDmmVisible}
+            data-help="dmm-mini"
             onClick={props.onToggleMiniDmm}
             title={withShortcut(
               miniDmmEnabledOnScope
@@ -504,6 +546,7 @@ export function ConnectionBar(props: ConnectionBarProps) {
         {!openOsc && (
           <button
             className={dmmViewOpen ? "active" : ""}
+            data-help="dmm"
             disabled={busy && !dmmViewOpen}
             onClick={props.onToggleDmm}
             title={withShortcut(
@@ -518,6 +561,7 @@ export function ConnectionBar(props: ConnectionBarProps) {
           <button
             type="button"
             data-tour="inspector-toggle"
+            data-help="inspector"
             className={props.inspectorOpen ? "active" : ""}
             aria-controls="measurement-panel"
             aria-expanded={props.inspectorOpen}
@@ -529,6 +573,20 @@ export function ConnectionBar(props: ConnectionBarProps) {
         )}
       </div>
       <div className="connection-more-wrap">
+        <button
+          type="button"
+          data-help-ignore="true"
+          className={props.helpMode ? "help-mode-trigger active" : "help-mode-trigger"}
+          aria-pressed={props.helpMode}
+          aria-label="Contextual help"
+          title="Contextual help (F1) — click any control to open its help page (Shift+Click or Shift+F1 for Help Index)"
+          onClick={(event) => {
+            if (event.shiftKey) openHelpTopic(HELP_TOPICS.index);
+            else props.onToggleHelpMode();
+          }}
+        >
+          ?
+        </button>
         <HeaderPopover
           {...popover("more")}
           label={props.updateAvailable ? "More, app update available" : props.hasNewFeatures ? "More, unread updates" : "More"}
@@ -540,7 +598,9 @@ export function ConnectionBar(props: ConnectionBarProps) {
             </span>
           }
           tour="more-controls"
+          help="more"
         >
+          <a href="/help/index.html" target="zeebench-help" rel="opener" title="Browse ZeeBench feature help pages">Help &amp; Docs</a>
           <button onClick={props.onStartTour} title="Interactive walkthrough of the main zeebench UI elements">UI Tour</button>
           <button
             type="button"
@@ -572,8 +632,8 @@ export function ConnectionBar(props: ConnectionBarProps) {
           </button>
           <a
             href="/dso3d12-help.html"
-            target="_blank"
-            rel="noopener noreferrer"
+            target="zeebench-dso3d12-help"
+            rel="opener"
             title="Interactive DSO3D12 front-panel button guide"
           >
             DSO3D12 Keys

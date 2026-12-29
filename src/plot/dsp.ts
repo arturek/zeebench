@@ -12,7 +12,7 @@ import { screenByteToXyUnitX } from "../dsp/xy.ts";
  * Preserves exact sample values at integer positions and unity DC gain everywhere.
  */
 export function blackmanSincAt(
-  samples: Uint8Array,
+  samples: ArrayLike<number>,
   pos: number,
   halfWidth = 7,
 ): number {
@@ -54,7 +54,7 @@ export function blackmanSincAt(
  * Blackman-windowed sinc values.
  */
 export function interpolateSincCurve(
-  samples: Uint8Array,
+  samples: ArrayLike<number>,
   startUnit: number,
   endUnit: number,
   numPoints: number,
@@ -286,8 +286,8 @@ export function buildPhosphorDensityFloat(
  * Build a 2D pixel hit-counter density buffer for XY (Lissajous) digital-phosphor rendering.
  */
 export function buildXyPhosphorDensity(
-  xBytes: Uint8Array,
-  yBytes: Uint8Array,
+  xBytes: ArrayLike<number>,
+  yBytes: ArrayLike<number>,
   view: PlotView,
   width: number,
   height: number,

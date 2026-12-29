@@ -130,8 +130,8 @@ export function UiTour({
     const r = el ? getTargetRect(el, isFocusedTour) : null;
     if (el && r) {
       const vp = getViewport();
-      // Respect the header's scroll padding so the sticky More button never covers a target.
-      if (el.closest(".top-bar") || r.top < 0 || r.bottom > vp.height || r.left < 0 || r.right > vp.width) {
+      // A focused control can be clipped by a scrolling toolbar even when it is within the viewport.
+      if (isFocusedTour || el.closest(".top-bar") || r.top < 0 || r.bottom > vp.height || r.left < 0 || r.right > vp.width) {
         el.scrollIntoView({ block: "nearest", inline: "nearest" });
       }
     }

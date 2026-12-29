@@ -49,6 +49,8 @@ export interface DmmViewProps {
   onExportCsv: () => void;
   onStartLiveDmm: () => void;
   onBackToScope: () => void;
+  pipAvailable?: boolean;
+  onOpenPip?: () => void;
 }
 
 const SI_PREFIX_OPTIONS: readonly { prefix: DmmPrefix; scale: number }[] = [
@@ -108,6 +110,8 @@ export function DmmView({
   onExportCsv,
   onStartLiveDmm,
   onBackToScope,
+  pipAvailable = false,
+  onOpenPip,
 }: DmmViewProps) {
   const [windowSec, setWindowSec] = useState<DmmWindowSec>(60);
   const [plotMetric, setPlotMetric] = useState<DmmPlotMetric>("primary");
@@ -651,7 +655,7 @@ export function DmmView({
   const baudLabel = currentBaud >= 1_000_000 ? `${currentBaud / 1_000_000}M` : `${currentBaud}`;
 
   return (
-    <section className="dmm-workbench" aria-label="Digital Multimeter view">
+    <section className="dmm-workbench" aria-label="Digital Multimeter view" data-help="dmm">
       <div className="dmm-toolbar">
         <div className="dmm-toolbar-left">
           <span className="dmm-title">
@@ -711,6 +715,16 @@ export function DmmView({
           <button onClick={onExportCsv} disabled={history.length === 0}>
             Export CSV
           </button>
+          {pipAvailable && onOpenPip && (
+            <button
+              type="button"
+              onClick={onOpenPip}
+              title="Open floating Picture-in-Picture window"
+              data-tour="pip-pop-out"
+            >
+              Pop out
+            </button>
+          )}
           <button className="primary" onClick={onBackToScope}>
             ← Back to Scope
           </button>

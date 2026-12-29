@@ -20,13 +20,16 @@ import {
   type FftWindowKind,
 } from "../dsp/fft.ts";
 import { computeCursorGatedMeasurements } from "../dsp/gated.ts";
+import type { EresConfig } from "../dsp/eres.ts";
 import {
   MATH_FILTERS,
   MATH_FILTER_WINDOWS,
+  MATH_FORMULA_EXAMPLES,
   MATH_OPS,
   MAX_MATH_CHANNELS,
   estimateFilterCutoffHz,
   formatMathValue,
+  getMathFormulaError,
   getMathOpDef,
   sampleMathAtUnitX,
   unitYToMathValue,
@@ -66,13 +69,16 @@ import {
   captureTimeSpanS,
   computeChannelStats,
   getSampleCount,
+  resolveTimeZeroUnitX,
   sampleChannelAtUnitX,
   type CaptureItem,
   type ManualScale,
   type ResolvedScale,
+  type TimeZeroMode,
 } from "../model/capture.ts";
 import {
   ALL_METRICS,
+  computeChannelMeasurements,
   formatMetricValue,
   type MetricKey,
 } from "../model/metrics.ts";
@@ -102,6 +108,8 @@ export interface MeasurementPanelProps {
   fftConfig: FftConfig;
   fftResult: FftResult | null;
   useVisibleSlice: boolean;
+  eresConfig?: EresConfig;
+  timeZeroMode?: TimeZeroMode;
   theme: "dark" | "light";
   mathChannels: readonly MathChannelConfig[];
   mathTraces: readonly ComputedMathTrace[];
@@ -217,6 +225,8 @@ export function MeasurementPanel({
   fftConfig,
   fftResult,
   useVisibleSlice,
+  eresConfig,
+  timeZeroMode = "trigger",
   theme,
   mathChannels,
   mathTraces,
@@ -285,8 +295,9 @@ export function MeasurementPanel({
 
   const readonly = scale.fromMetadata;
   const totalTimeS = captureTimeSpanS(capture, scale);
-  const t1S = captureTimeAtUnitX(capture, scale, cursors.x1);
-  const t2S = captureTimeAtUnitX(capture, scale, cursors.x2);
+  const timeZeroUnitX = resolveTimeZeroUnitX(capture, scale, useVisibleSlice, timeZeroMode);
+  const t1S = captureTimeAtUnitX(capture, scale, cursors.x1, timeZeroUnitX);
+  const t2S = captureTimeAtUnitX(capture, scale, cursors.x2, timeZeroUnitX);
   const dtS = Math.abs(t2S - t1S);
   const cursorFreqHz = dtS > 0 ? 1 / dtS : Number.NaN;
 
@@ -426,8 +437,40 @@ export function MeasurementPanel({
     : null;
 
   const st = capture?.scopeState ?? null;
-  const m1 = st?.ch1?.measurements ?? null;
-  const m2 = st?.ch2?.measurements ?? null;
+  const ch1EresMeas = Boolean(
+    capture && eresConfig?.applyToMeasurements && eresConfig.ch1Bits > 0 && capture.ch1?.kind === "raw",
+  );
+  const ch2EresMeas = Boolean(
+    capture && eresConfig?.applyToMeasurements && eresConfig.ch2Bits > 0 && capture.ch2?.kind === "raw",
+  );
+  const m1 = useMemo(
+    () =>
+      capture && ch1EresMeas
+        ? computeChannelMeasurements(
+            capture,
+            capture.ch1,
+            useVisibleSlice,
+            scale.vPerDivCh1,
+            scale.vOffCh1,
+            totalTimeS,
+          )
+        : (st?.ch1?.measurements ?? null),
+    [capture, ch1EresMeas, useVisibleSlice, scale.vPerDivCh1, scale.vOffCh1, totalTimeS, st],
+  );
+  const m2 = useMemo(
+    () =>
+      capture && ch2EresMeas
+        ? computeChannelMeasurements(
+            capture,
+            capture.ch2,
+            useVisibleSlice,
+            scale.vPerDivCh2,
+            scale.vOffCh2,
+            totalTimeS,
+          )
+        : (st?.ch2?.measurements ?? null),
+    [capture, ch2EresMeas, useVisibleSlice, scale.vPerDivCh2, scale.vOffCh2, totalTimeS, st],
+  );
 
   const updateNum = (field: keyof ManualScale, raw: string): void => {
     const val = Number.parseFloat(raw);
@@ -445,6 +488,7 @@ export function MeasurementPanel({
       className={drawer ? "inspector inspector-drawer" : "inspector"}
       aria-label="Measurements and scales"
       data-tour="inspector"
+      data-help="inspector"
       data-tour-anchor={open ? undefined : "inspector-toggle"}
     >
       {drawer && open && (
@@ -454,7 +498,7 @@ export function MeasurementPanel({
         </div>
       )}
       {/* Scale Configuration */}
-      <section className="panel-section">
+      <section className="panel-section" data-help="inspector-scales">
         <h3>
           <span>Scales (8×V · 12×t)</span>
           <span>{readonly ? "Metadata" : "Manual"}</span>
@@ -919,12 +963,14 @@ export function MeasurementPanel({
 
       {/* Software Math Channels */}
       {!isXy && !isFft && (
-      <section className={`panel-section ${mathOpen ? "" : "collapsed"}`}>
+      <section className={`panel-section ${mathOpen ? "" : "collapsed"}`} data-help="math">
         <h3>
           <button
             type="button"
             className="panel-toggle-btn"
             aria-expanded={mathOpen}
+            data-tour="math-channels"
+            data-tour-anchor={open ? undefined : "inspector-toggle"}
             title={mathOpen ? "Collapse Math panel" : "Expand Math panel"}
             onClick={() => setMathOpen((v) => !v)}
           >
@@ -961,6 +1007,8 @@ export function MeasurementPanel({
             const missingCh2 = Boolean(
               capture && capture.kind !== "lcd-screenshot" && opDef.needsCh2 && !capture.ch2,
             );
+            const isFormula = mc.op === "func";
+            const formulaError = isFormula ? getMathFormulaError(mc.formula) : null;
             const cutoffHz = estimateFilterCutoffHz(
               mc.filter,
               mc.filterWindow,
@@ -1018,7 +1066,9 @@ export function MeasurementPanel({
                           ? "lowpass"
                           : mc.filter;
                       let nextScaleMode: MathScaleMode = mc.scaleMode;
-                      if (op === "ch1" && mc.scaleMode !== "manual") {
+                      if (op === "func" && mc.scaleMode !== "manual") {
+                        nextScaleMode = "match-ch1";
+                      } else if (op === "ch1" && mc.scaleMode !== "manual") {
                         nextScaleMode = "match-ch1";
                       } else if (op === "ch2" && mc.scaleMode !== "manual") {
                         nextScaleMode = "match-ch2";
@@ -1044,9 +1094,59 @@ export function MeasurementPanel({
                     ))}
                   </select>
 
+                  {isFormula && (
+                    <>
+                      <span>Formula</span>
+                      <input
+                        type="text"
+                        className="status-mono math-formula-input"
+                        spellCheck={false}
+                        autoComplete="off"
+                        aria-label={`${mc.name} formula`}
+                        data-help="math-formula"
+                        value={mc.formula}
+                        onChange={(e) => onUpdateMathChannel(mc.id, { ...mc, formula: e.target.value })}
+                      />
+                      <span>Preset</span>
+                      <select
+                        aria-label={`${mc.name} formula examples`}
+                        data-help="math-formula"
+                        value=""
+                        onChange={(e) => {
+                          if (e.target.value) {
+                            onUpdateMathChannel(mc.id, { ...mc, enabled: true, formula: e.target.value });
+                          }
+                        }}
+                      >
+                        <option value="">Insert example…</option>
+                        {MATH_FORMULA_EXAMPLES.map((ex) => (
+                          <option key={ex.label} value={ex.expr}>
+                            {ex.label}: {ex.expr}
+                          </option>
+                        ))}
+                      </select>
+                      <span>f (Hz)</span>
+                      <input
+                        type="number"
+                        step="any"
+                        min={0}
+                        aria-label={`${mc.name} formula frequency in hertz`}
+                        data-help="math-formula"
+                        value={mc.freqHz}
+                        onChange={(e) => {
+                          const v = Number.parseFloat(e.target.value);
+                          if (Number.isFinite(v) && v > 0) {
+                            onUpdateMathChannel(mc.id, { ...mc, freqHz: v });
+                          }
+                        }}
+                      />
+                    </>
+                  )}
+
                   <span>Filter</span>
                   <select
                     aria-label={`${mc.name} filter`}
+                    data-help="math-filter"
                     value={mc.filter}
                     onChange={(e) =>
                       onUpdateMathChannel(mc.id, {
@@ -1154,6 +1254,20 @@ export function MeasurementPanel({
                   )}
                 </div>
 
+                {isFormula && (
+                  <div className="meta-note math-hint">
+                    {formulaError ? (
+                      <span>⚠ {formulaError}</span>
+                    ) : mc.enabled && !trace && capture && capture.kind !== "lcd-screenshot" ? (
+                      <span>
+                        Formula references an unavailable source (missing CH1/CH2, a disabled
+                        M-channel, or a circular reference).
+                      </span>
+                    ) : null}
+                    <div>Variables: t (s), x (0–1), i, n, dt, f, ch1, ch2, m1–m6; pi, tau, e</div>
+                  </div>
+                )}
+
                 {mc.enabled && missingCh2 && (
                   <div className="meta-note math-hint">
                     <span>Requires CH2.</span>
@@ -1205,7 +1319,7 @@ export function MeasurementPanel({
 
       {/* Protocol Decoder (UART / I²C / SPI / PWM — works on raw & Gallery captures) */}
       {!isXy && !isFft && !(capture?.timing && capture.kind === "live-envelope") && (
-        <section className={`panel-section ${protocolOpen ? "" : "collapsed"}`}>
+        <section className={`panel-section ${protocolOpen ? "" : "collapsed"}`} data-help="protocol-decoder">
           <h3>
             <button
               type="button"
@@ -1708,7 +1822,7 @@ export function MeasurementPanel({
       )}
 
       {/* Interactive Measurement Cursors */}
-      <section className={`panel-section ${cursorsOpen ? "" : "collapsed"}`}>
+      <section className={`panel-section ${cursorsOpen ? "" : "collapsed"}`} data-help="viewport-cursors">
         <h3>
           <button
             type="button"
@@ -2112,7 +2226,7 @@ export function MeasurementPanel({
 
       {/* 14-row Auto-Measurements */}
       {(m1 || m2) && (
-        <section className={`panel-section ${autoMeasOpen ? "" : "collapsed"}`}>
+        <section className={`panel-section ${autoMeasOpen ? "" : "collapsed"}`} data-help="inspector-measurements">
           <h3>
             <button
               type="button"
@@ -2144,8 +2258,8 @@ export function MeasurementPanel({
             <thead>
               <tr>
                 <th>Metric</th>
-                <th className="ch1">CH1</th>
-                {m2 && <th className="ch2">CH2</th>}
+                <th className="ch1">CH1{ch1EresMeas ? " (ERES)" : ""}</th>
+                {m2 && <th className="ch2">CH2{ch2EresMeas ? " (ERES)" : ""}</th>}
               </tr>
             </thead>
             <tbody>

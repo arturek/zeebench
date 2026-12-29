@@ -7,6 +7,7 @@ import {
   getSampleDensityCenter,
   isSampleDensityEligible,
   normalizeDensityCenter,
+  sampleDensityColumnAtScreenX,
   shadeSampleDensityRgba,
   type DensityCenter,
   type SampleDensityHistogram,
@@ -331,5 +332,25 @@ describe("sample density raster", () => {
     expect(alphas(raster)).toEqual(alpha);
     expect([...raster.rgba.slice(40 * 4, 40 * 4 + 3)]).toEqual([100, 50, 25]);
     expect(histogram.totals[0]).toBe(samples.length);
+  });
+
+  it("samples a single Density column identically to buildSampleDensity across centre modes and zoom", () => {
+    const samples = Uint8Array.from({ length: 120 }, (_, i) => 60 + ((i * 17) % 130));
+    for (const xView of [UNIT_AXIS, { lo: 0.2, hi: 0.8 }] as const) {
+      const bins = 6;
+      const histogram = buildSampleDensity(samples, xView, bins);
+      for (let col = 0; col < bins; col++) {
+        const screenX = (col + 0.5) / bins;
+        for (const center of ["median", "average", "mode", "off"] as const) {
+          const single = sampleDensityColumnAtScreenX(samples, xView, bins, screenX, center);
+          expect(single).not.toBeNull();
+          expect(single!.column).toBe(col);
+          expect(single!.count).toBe(histogram.totals[col]);
+          expect(single!.minCode).toBe(histogram.minima[col]);
+          expect(single!.maxCode).toBe(histogram.maxima[col]);
+          expect(single!.centerCode).toBe(getSampleDensityCenter(histogram, col, center));
+        }
+      }
+    }
   });
 });

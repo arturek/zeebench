@@ -346,8 +346,8 @@ function stampYtChannelIntoScratch(
 }
 
 function stampXyIntoScratch(
-  xBytes: Uint8Array,
-  yBytes: Uint8Array,
+  xBytes: ArrayLike<number>,
+  yBytes: ArrayLike<number>,
   scratch: Uint16Array,
   size: number,
 ): number {

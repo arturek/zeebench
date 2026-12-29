@@ -22,6 +22,7 @@ import {
   SCREEN_CENTER_ADC,
   formatVolts,
 } from "../parsers/units.ts";
+import { axisToData, type AxisView } from "../plot/decimate.ts";
 
 export type FftWindowKind = "hann" | "blackman" | "flattop" | "rectangular";
 export type FftUnit = "dbv" | "dbm" | "vrms";
@@ -961,6 +962,60 @@ export function sampleFftAtUnitX(
     value: spec.values[bin]!,
     dbv: spec.dbv[bin]!,
     vRms: spec.vRms[bin]!,
+  };
+}
+
+/**
+ * Sample an FFT spectrum at normalized screen X `screenX` in [0, 1],
+ * matching `drawFftSpectrumTrace`'s peak-preserving column decimation when
+ * more bins are visible than pixel columns.
+ */
+export function sampleFftAtScreenX(
+  spec: FftChannelSpectrum | null,
+  result: FftResult,
+  xView: AxisView,
+  plotCols: number,
+  screenX: number,
+): FftSampleReadout | null {
+  if (!spec || spec.binCount === 0) return null;
+  const clampedX = Math.max(0, Math.min(1, screenX));
+  const isLog = result.config.freqScale === "log";
+  const fVisLo = fftUnitXToFreq(xView.lo, result);
+  const fVisHi = fftUnitXToFreq(xView.hi, result);
+  const binStart = Math.max(0, Math.floor(fVisLo / spec.binWidthHz) - 1);
+  const binEnd = Math.min(spec.binCount - 1, Math.ceil(fVisHi / spec.binWidthHz) + 1);
+  const visibleBins = binEnd - binStart + 1;
+  const cols = Math.max(2, Math.floor(plotCols));
+
+  if (visibleBins <= cols) {
+    return sampleFftAtUnitX(spec, axisToData(xView, clampedX), result);
+  }
+
+  const c = Math.max(0, Math.min(cols - 1, Math.floor(clampedX * cols)));
+  const u0 = axisToData(xView, c / cols);
+  const u1 = axisToData(xView, (c + 1) / cols);
+  const f0 = fftUnitXToFreq(u0, result);
+  const f1 = fftUnitXToFreq(u1, result);
+  const minBinAllowed = isLog ? 1 : 0;
+  const b0 = Math.max(minBinAllowed, Math.floor(f0 / spec.binWidthHz));
+  const b1 = Math.min(spec.binCount - 1, Math.max(b0, Math.ceil(f1 / spec.binWidthHz)));
+
+  let bestBin = b0;
+  let bestVal = spec.values[b0]!;
+  for (let k = b0 + 1; k <= b1; k++) {
+    const v = spec.values[k]!;
+    if (v > bestVal) {
+      bestVal = v;
+      bestBin = k;
+    }
+  }
+
+  return {
+    freqHz: bestBin * spec.binWidthHz,
+    bin: bestBin,
+    value: spec.values[bestBin]!,
+    dbv: spec.dbv[bestBin]!,
+    vRms: spec.vRms[bestBin]!,
   };
 }
 

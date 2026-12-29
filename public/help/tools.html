@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>Tools — zeebench Help</title>
+    <link rel="stylesheet" href="/help/help.css" />
+    <script src="/help/help.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-left">
+        <a class="brand" href="/help/index.html">zee<span>bench</span></a>
+        <span class="topbar-divider" aria-hidden="true"></span>
+        <span class="topbar-title">Tools</span>
+      </div>
+      <div class="topbar-right">
+        <button type="button" class="btn" data-theme-toggle>Light theme</button>
+        <a class="btn" href="/">← Workbench</a>
+      </div>
+    </header>
+    <div class="layout">
+      <aside class="sidebar" aria-label="Help topics">
+        <div class="sidebar-group">
+          <h2 class="sidebar-heading">Guides</h2>
+          <nav>
+            <a href="/help/index.html">Overview</a>
+            <a href="/help/connection.html">USB Connection &amp; Link</a>
+            <a href="/help/capture.html">Capture &amp; Live</a>
+            <a href="/help/viewport.html">Stage, Zoom &amp; Display</a>
+            <a href="/help/math.html">Math Channels</a>
+            <a href="/help/protocol-decoder.html">Protocol Decoder</a>
+            <a href="/help/tools.html">Tools</a>
+            <a href="/help/inspector.html">Inspector</a>
+            <a href="/help/gallery.html">Gallery &amp; Export</a>
+            <a href="/help/dmm.html">Multimeter (DMM)</a>
+            <a href="/help/remote.html">Remote Control</a>
+            <a href="/help/more.html">More Menu</a>
+          </nav>
+        </div>
+        <div class="sidebar-group">
+          <h2 class="sidebar-heading">On this page</h2>
+          <nav>
+            <a href="#arb-wave">Arb Wave</a>
+            <a href="#scope-gallery">Scope Gallery</a>
+            <a href="#flash-backup">Flash Backup</a>
+            <a href="#firmware">Firmware</a>
+            <a href="#demos">Demo Traces</a>
+          </nav>
+        </div>
+      </aside>
+      <main class="content">
+        <h1>Tools</h1>
+        <p class="lead">
+          Open Tools from the top bar to use the arbitrary waveform editor, scope flash utilities, firmware workflow, and built-in captures.
+        </p>
+        <h2 id="arb-wave">Arb Wave</h2>
+        <p>
+          Design, edit, import, and upload a 256-sample (<code>0..255</code>, midscale <code>128</code>) arbitrary
+          waveform for supported ZeeTweak signal generators. Draw directly on the interactive canvas, or drag and
+          drop a <code>.bin</code> (256 B), <code>.csv</code>, or <code>.txt</code> file onto it. Use
+          <kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Y</kbd> (or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd>)
+          to undo and redo edits.
+        </p>
+        <h3>Editor Sub-Tabs</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Sub-tab</th>
+                <th>What it does</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Presets</strong></td>
+                <td>One-click starter waveforms (e.g. ECG and standard shapes).</td>
+              </tr>
+              <tr>
+                <td><strong>Math Formula</strong></td>
+                <td>
+                  Evaluates safe expressions over 256 samples. Variables: <code>x</code> <code>[0..1)</code>,
+                  <code>t</code> <code>[0..2π)</code>, <code>i</code> <code>[0..255]</code>; constants:
+                  <code>pi</code>, <code>tau</code>, <code>e</code>; functions include <code>sin</code>,
+                  <code>cos</code>, <code>exp</code>, <code>abs</code>, <code>sinc</code>, <code>pulse</code>,
+                  <code>step</code>, <code>clamp</code>, and <code>^</code>. <strong>Auto-scale</strong> stretches
+                  the formula’s min..max to the full <code>0..255</code> DAC range.
+                </td>
+              </tr>
+              <tr>
+                <td><strong>Replay Capture</strong></td>
+                <td>
+                  Extracts 256 samples from the active capture (<strong>CH1</strong> or <strong>CH2</strong>) using
+                  the <em>Visible Window</em>, <em>Full Capture Buffer</em>, or <em>X1–X2 Cursor Range</em>.
+                  <strong>Auto-normalize (0–255)</strong> scales the trace to full range.
+                </td>
+              </tr>
+              <tr>
+                <td><strong>Transforms &amp; File</strong></td>
+                <td>
+                  Applies <strong>Normalize (0–255)</strong>, <strong>Invert</strong>, <strong>Reverse</strong>,
+                  <strong>Smooth</strong>, <strong>Shift −16 / +16</strong> phase shift, or
+                  <strong>Clear (Mid 128)</strong>. Also imports/exports 256-byte <code>.bin</code> and <code>.csv</code> files.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <h3 id="hardware-upload">Hardware upload and output controls</h3>
+        <a class="firmware-tag" href="/help/index.html#experimental-firmware">Requires experimental firmware</a>
+        <ul>
+          <li><strong>Upload to Scope</strong> — Sends the 256-byte waveform lookup table (LUT) to the connected scope.</li>
+          <li><strong>Output ON / OFF</strong> — Toggles the signal generator output without re-uploading.</li>
+          <li><strong>Restore Built-in</strong> — Switches the generator back to the scope’s built-in waveform table.</li>
+          <li><strong>Enable on upload</strong> — Turns the generator output ON right after upload. Uncheck to update the waveform LUT without changing output state.</li>
+          <li><strong>Raw 0–255</strong> — Skips the scope’s 2.5 V / 3.0 V amplitude calibration scaling and loads raw <code>0..255</code> DAC bytes directly.</li>
+          <li><strong>Live auto-upload</strong> — Automatically pushes updates after each canvas stroke, preset click, or formula evaluation.</li>
+        </ul>
+        <div class="callout">
+          <strong>Offline use:</strong> When disconnected or on firmware without waveform upload support, you can still
+          author waveforms and export them with <strong>Transforms &amp; File → Export .bin (256 B)</strong> or
+          <strong>Export .csv</strong>.
+        </div>
+
+        <h2 id="scope-gallery">Scope Gallery (Flash)</h2>
+        <p>
+          Read saved waveform slots from compatible scope flash or inspect an offline <code>.zwflsh</code> / <code>.bin</code> backup. Select slots to open or import captures and save individual PNG or dump files, or export selected slots as a PNG ZIP or <code>.zwcap</code> archive. A read may take time; keep the scope connected until it completes.
+        </p>
+        <p id="slot-zero"><strong>Read FPGA Slot 0 directly over USB</strong> <a class="firmware-tag" href="/help/index.html#experimental-firmware">Requires experimental firmware v5.1-exp-1</a></p>
+        <p>With standard ZeeTweak v5.1, open the saved capture on the connected scope to send its full waveform.
+          ZeeBench can also extract Slot 0 from a full 1 MB flash image.</p>
+        <h2 id="flash-backup">Flash Backup</h2>
+        <p>
+          Read the scope flash into a backup container and export the binary, container, or manifest. You can also inspect an existing offline flash backup. Keep the scope connected while a read is in progress and store important backups somewhere outside browser storage.
+        </p>
+        <p>Persistent backups omit legacy FPGA Slot 0. If an image overlaps this slot, check the scope Gallery before flashing. Use <strong>Download legacy FPGA Slot 0</strong> in the validation report to save a verified waveform separately. <a class="firmware-tag" href="/help/index.html#experimental-firmware">Requires experimental firmware v5.1-exp-1</a></p>
+        <h2 id="firmware">Firmware (.fls)</h2>
+        <p>
+          Select or drop a firmware <code>.fls</code> file (or ZIP containing one) for validation. A valid image can be flashed to a connected supported scope; select a hardware revision when requested and review the backup and flashing risk confirmation before starting. The firmware workflow may change the link baud rate and attempts to restore it afterward. The separate patch workflow can inspect a compatible base firmware file.
+        </p>
+        <div class="callout warn">
+          <strong>Firmware safety:</strong> Back up first and read the in-app risk warning carefully. Do not disconnect power or USB during flashing; a failed flash can leave the instrument unusable.
+        </div>
+        <h2 id="demos">Demo Traces</h2>
+        <p>
+          Load a built-in capture to explore features without hardware. Examples include Digital Phosphor, Windowed Sinc Interpolation, XY (Lissajous), UART + PWM, I²C, 1-Wire (DS18B20), WS2812 / SK6812, Modbus RTU (RS-485), and FFT Spectrum and Harmonics. The demo description suggests a short activity for each trace.
+        </p>
+        <footer class="page-footer">
+          <a href="/help/inspector.html">Inspector →</a>
+            <a href="/help/index.html">Help Index</a>
+        </footer>
+      </main>
+    </div>
+  </body>
+</html>

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { getHelpTopic, openHelpTopic } from "../help/topics.ts";
 import type { CaptureItem, WaveformChannel } from "../model/capture.ts";
 import {
   type FlashGalleryResult,
@@ -65,6 +66,8 @@ export interface ToolsModalProps {
   onSelectFirmwareEntry: (name: string) => void;
   firmwareConnection: number;
   firmwareTransportBlock: string | null;
+  legacySlotStatus: string | null;
+  downloadLegacySlot?: () => void;
   firmwareBaudRestoreFailed: boolean;
   onRetryFirmwareBaudRestore: () => void;
   suspended: boolean;
@@ -228,8 +231,8 @@ function GallerySlotThumbnail({
     ctx.stroke();
 
     const drawEnvelope = (
-      minArr: Uint8Array,
-      maxArr: Uint8Array,
+      minArr: ArrayLike<number>,
+      maxArr: ArrayLike<number>,
       color: string,
       rgb: readonly [number, number, number],
     ): void => {
@@ -455,6 +458,18 @@ export function ToolsModal(props: ToolsModalProps) {
         )
       : 0;
 
+  const activeTabHelp =
+    tab === "arb"
+      ? "tools-arb-wave"
+        : tab === "gallery"
+          ? "tools-scope-gallery"
+          : tab === "flash"
+            ? "tools-flash-backup"
+            : tab === "firmware" || tab === "patch"
+              ? "tools-firmware"
+              : "tools-demos";
+  const activeTabHelpTopic = getHelpTopic(activeTabHelp);
+
   return (
     <div
       className="modal-backdrop"
@@ -481,10 +496,11 @@ export function ToolsModal(props: ToolsModalProps) {
         if (e.target === e.currentTarget && !props.flashingActive) props.onClose();
       }}
     >
-      <div className="modal-card">
+      <div className="modal-card" data-help={activeTabHelp}>
         <div className="modal-header">
           <div className="modal-tabs">
             <button
+              data-help="tools-arb-wave"
               className={tab === "arb" ? "primary" : ""}
               disabled={props.flashingActive}
               onClick={() => setTab("arb")}
@@ -492,6 +508,7 @@ export function ToolsModal(props: ToolsModalProps) {
               Arb Wave
             </button>
             <button
+              data-help="tools-scope-gallery"
               className={tab === "gallery" ? "primary" : ""}
               disabled={props.flashingActive}
               onClick={() => setTab("gallery")}
@@ -499,6 +516,7 @@ export function ToolsModal(props: ToolsModalProps) {
               Scope Gallery (Flash)
             </button>
             <button
+              data-help="tools-flash-backup"
               className={tab === "flash" ? "primary" : ""}
               disabled={props.flashingActive}
               onClick={() => setTab("flash")}
@@ -506,6 +524,7 @@ export function ToolsModal(props: ToolsModalProps) {
               Flash Backup
             </button>
             <button
+              data-help="tools-firmware"
               className={tab === "firmware" || tab === "patch" ? "primary" : ""}
               disabled={props.flashingActive}
               onClick={() => setTab(tab === "patch" ? "patch" : "firmware")}
@@ -513,6 +532,7 @@ export function ToolsModal(props: ToolsModalProps) {
               Firmware (.fls · Experimental)
             </button>
             <button
+              data-help="tools-demos"
               className={tab === "demos" ? "primary" : ""}
               disabled={props.flashingActive}
               onClick={() => setTab("demos")}
@@ -520,9 +540,20 @@ export function ToolsModal(props: ToolsModalProps) {
               Demo Traces
             </button>
           </div>
-          <button disabled={props.flashingActive} onClick={props.onClose}>
-            Close
-          </button>
+          <div className="modal-header-actions">
+            <button
+              type="button"
+              className="help-icon-btn"
+              title={`Open ${activeTabHelpTopic.title} help`}
+              aria-label={`Open ${activeTabHelpTopic.title} help`}
+              onClick={() => openHelpTopic(activeTabHelpTopic)}
+            >
+              ?
+            </button>
+            <button disabled={props.flashingActive} onClick={props.onClose}>
+              Close
+            </button>
+          </div>
         </div>
 
         {tab === "arb" && (
@@ -1136,6 +1167,13 @@ export function ToolsModal(props: ToolsModalProps) {
                   </div>
                 ))}
 
+                {props.legacySlotStatus && <p role="status">{props.legacySlotStatus}</p>}
+                {props.downloadLegacySlot && (
+                  <div role="alert">
+                    <p><strong>Flashing will overwrite a saved Slot 0 waveform.</strong> The persistent backup omits this slot.</p>
+                    <button type="button" data-help="tools-slot-zero" onClick={props.downloadLegacySlot}>Download legacy FPGA Slot 0</button>
+                  </div>
+                )}
                 {flsReport.warnings.map((warn, i) => (
                   <div key={i} className="notice-banner" style={{ marginBottom: 6 }}>
                     <span>{warn}</span>
@@ -1252,7 +1290,7 @@ export function ToolsModal(props: ToolsModalProps) {
                   disabled={!canConfirmFlash}
                   onChange={(e) => updateConfirmation({ confirmedRisk: e.target.checked })}
                 />
-                I have backed up persistent flash and understand this flasher is experimental.
+                I have backed up persistent flash and any legacy Slot 0 waveform I want to keep. I understand this flasher is experimental.
               </label>
 
               <div className="ctrl-group">

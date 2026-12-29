@@ -3,6 +3,11 @@
  */
 
 import {
+  DEFAULT_ERES_CONFIG,
+  normalizeEresConfig,
+  type EresConfig,
+} from "../dsp/eres.ts";
+import {
   DEFAULT_FFT_CONFIG,
   normalizeFftConfig,
   type FftConfig,
@@ -26,8 +31,10 @@ import {
 } from "../model/dmm-math.ts";
 import {
   DEFAULT_MANUAL_SCALE,
+  normalizeTimeZeroMode,
   type CaptureItem,
   type ManualScale,
+  type TimeZeroMode,
 } from "../model/capture.ts";
 import { DEFAULT_PINNED_METRICS, type MetricKey } from "../model/metrics.ts";
 import {
@@ -61,8 +68,13 @@ import {
   type TransportMode,
 } from "../transport/platform.ts";
 
+import { sanitizeProjectName, type GalleryDirectoryHandle } from "./gallery-folder.ts";
+
 const DB_NAME = "zeebench-v1";
+const DB_VERSION = 2;
 const STORE_CAPTURES = "captures";
+const STORE_META = "meta";
+const GALLERY_FOLDER_HANDLE_KEY = "galleryFolderHandle";
 const SETTINGS_KEY = "zeebench:settings:v1";
 const catalogueFeatureIds = featureIds(releases);
 
@@ -77,6 +89,8 @@ export function normalizeSaveFormat(value: unknown): SaveFormat {
 
 export interface AppSettings {
   defaultSaveFormat: SaveFormat;
+  projects: string[];
+  activeProject: string | null;
   deviceFamily: DeviceFamily;
   whatsNewDevices: ReleaseDevice[];
   transportMode: TransportMode | null;
@@ -91,6 +105,7 @@ export interface AppSettings {
   ch1Color: string | null;
   ch2Color: string | null;
   mathChannels: MathChannelConfig[];
+  eres: EresConfig;
   protocol: ProtocolDecodeConfig;
   fft: FftConfig;
   deviceVariant: DeviceVariant;
@@ -104,12 +119,14 @@ export interface AppSettings {
   persistenceMode: PersistenceMode;
   canvasFontScale: number;
   showScales: boolean;
+  showHoverProbe: boolean;
   showBigReadouts: boolean;
   inspectorOpen?: boolean;
   remoteControlOpen: boolean;
   pinnedMetrics: MetricKey[];
   beepOnCapture: boolean;
   useVisibleSlice: boolean;
+  timeZeroMode: TimeZeroMode;
   manualScale: ManualScale;
   dmmShunt: DmmShuntConfig;
   shortcuts: KeyboardShortcutsConfig;
@@ -119,6 +136,8 @@ export interface AppSettings {
 
 export const DEFAULT_SETTINGS: AppSettings = {
   defaultSaveFormat: "zbs",
+  projects: [],
+  activeProject: null,
   deviceFamily: "auto",
   whatsNewDevices: [],
   transportMode: null,
@@ -133,6 +152,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   ch1Color: null,
   ch2Color: null,
   mathChannels: DEFAULT_MATH_CHANNELS.map((c) => ({ ...c })),
+  eres: { ...DEFAULT_ERES_CONFIG },
   protocol: { ...DEFAULT_PROTOCOL_CONFIG },
   fft: { ...DEFAULT_FFT_CONFIG },
   deviceVariant: "dso3d12",
@@ -146,12 +166,14 @@ export const DEFAULT_SETTINGS: AppSettings = {
   persistenceMode: "off",
   canvasFontScale: 1,
   showScales: true,
+  showHoverProbe: true,
   showBigReadouts: true,
   inspectorOpen: true,
   remoteControlOpen: true,
   pinnedMetrics: [...DEFAULT_PINNED_METRICS],
   beepOnCapture: true,
   useVisibleSlice: true,
+  timeZeroMode: "trigger",
   manualScale: DEFAULT_MANUAL_SCALE,
   dmmShunt: { ...DEFAULT_DMM_SHUNT_CONFIG },
   shortcuts: { ...DEFAULT_SHORTCUTS_CONFIG, bindings: {} },
@@ -159,6 +181,28 @@ export const DEFAULT_SETTINGS: AppSettings = {
   // Start fresh profiles without a backlog for features that are already available.
   seenFeatureIds: featureIds(withPreviewFeatures(releases)),
 };
+
+function normalizeProjects(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of value) {
+    if (typeof item !== "string") continue;
+    const clean = sanitizeProjectName(item);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+  }
+  return out;
+}
+
+function normalizeActiveProject(value: unknown, projects: string[]): string | null {
+  if (typeof value !== "string") return null;
+  const clean = sanitizeProjectName(value);
+  if (!clean) return null;
+  if (!projects.includes(clean)) projects.push(clean);
+  return clean;
+}
 
 function normalizeAckWindow(value: unknown): number {
   if (typeof value !== "number" || !Number.isFinite(value)) return 4;
@@ -211,9 +255,13 @@ export function loadSettings(): AppSettings {
     const seen = new Set(Array.isArray(parsed.seenFeatureIds) ? parsed.seenFeatureIds : []);
     const deviceFamily = normalizeDeviceFamily(parsed.deviceFamily);
     const hasConnectedOnce = Boolean(parsed.hasConnectedOnce);
+    const projects = normalizeProjects(parsed.projects);
+    const activeProject = normalizeActiveProject(parsed.activeProject, projects);
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
+      projects,
+      activeProject,
       // Profiles saved before What's New should see the first announcement.
       seenFeatureIds: catalogueFeatureIds.filter((id) => seen.has(id)),
       deviceFamily,
@@ -236,9 +284,15 @@ export function loadSettings(): AppSettings {
       densityXResolution: normalizeDensityXResolution(parsed.densityXResolution),
       persistenceMode: normalizePersistenceMode(parsed.persistenceMode),
       canvasFontScale: normalizeCanvasFontScale(parsed.canvasFontScale),
+      showHoverProbe:
+        typeof parsed.showHoverProbe === "boolean"
+          ? parsed.showHoverProbe
+          : DEFAULT_SETTINGS.showHoverProbe,
+      timeZeroMode: normalizeTimeZeroMode(parsed.timeZeroMode),
       inspectorOpen: typeof parsed.inspectorOpen === "boolean" ? parsed.inspectorOpen : DEFAULT_SETTINGS.inspectorOpen,
       remoteControlOpen: parsed.remoteControlOpen ?? DEFAULT_SETTINGS.remoteControlOpen,
       mathChannels,
+      eres: normalizeEresConfig(parsed.eres),
       protocol: normalizeProtocolConfig(parsed.protocol),
       fft: normalizeFftConfig(parsed.fft),
       dmmShunt: normalizeDmmShuntConfig(parsed.dmmShunt),
@@ -253,11 +307,37 @@ export function loadSettings(): AppSettings {
   }
 }
 
-export function saveSettings(settings: AppSettings): void {
+export interface StorageWriteResult {
+  ok: boolean;
+  error?: string;
+}
+
+export type StoragePersistStatus = "persisted" | "denied" | "unsupported";
+
+function formatStorageError(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+export async function requestPersistentStorage(): Promise<StoragePersistStatus> {
+  if (typeof navigator === "undefined" || !navigator.storage?.persist) {
+    return "unsupported";
+  }
+  try {
+    if (navigator.storage.persisted && (await navigator.storage.persisted())) {
+      return "persisted";
+    }
+    return (await navigator.storage.persist()) ? "persisted" : "denied";
+  } catch {
+    return "denied";
+  }
+}
+
+export function saveSettings(settings: AppSettings): StorageWriteResult {
   try {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-  } catch {
-    // Ignore quota / private mode failures
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: formatStorageError(err) };
   }
 }
 
@@ -267,11 +347,14 @@ function openDb(): Promise<IDBDatabase> {
       reject(new Error("IndexedDB unavailable"));
       return;
     }
-    const req = indexedDB.open(DB_NAME, 1);
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE_CAPTURES)) {
         db.createObjectStore(STORE_CAPTURES, { keyPath: "id" });
+      }
+      if (!db.objectStoreNames.contains(STORE_META)) {
+        db.createObjectStore(STORE_META);
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -279,7 +362,7 @@ function openDb(): Promise<IDBDatabase> {
   });
 }
 
-export async function loadCapturesFromDb(): Promise<CaptureItem[]> {
+export async function loadCapturesFromDb(onError?: (error: string) => void): Promise<CaptureItem[]> {
   try {
     const db = await openDb();
     return await new Promise<CaptureItem[]>((resolve, reject) => {
@@ -293,12 +376,13 @@ export async function loadCapturesFromDb(): Promise<CaptureItem[]> {
       };
       req.onerror = () => reject(req.error ?? new Error("Failed reading captures"));
     });
-  } catch {
+  } catch (err) {
+    onError?.(formatStorageError(err));
     return [];
   }
 }
 
-export async function saveCaptureToDb(item: CaptureItem): Promise<void> {
+export async function saveCaptureToDb(item: CaptureItem): Promise<StorageWriteResult> {
   try {
     const db = await openDb();
     await new Promise<void>((resolve, reject) => {
@@ -307,12 +391,13 @@ export async function saveCaptureToDb(item: CaptureItem): Promise<void> {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error ?? new Error("Failed saving capture"));
     });
-  } catch {
-    // Graceful no-op when storage is unavailable
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: formatStorageError(err) };
   }
 }
 
-export async function deleteCaptureFromDb(id: string): Promise<void> {
+export async function deleteCaptureFromDb(id: string): Promise<StorageWriteResult> {
   try {
     const db = await openDb();
     await new Promise<void>((resolve, reject) => {
@@ -321,12 +406,13 @@ export async function deleteCaptureFromDb(id: string): Promise<void> {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error ?? new Error("Failed deleting capture"));
     });
-  } catch {
-    // Graceful no-op
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: formatStorageError(err) };
   }
 }
 
-export async function clearAllCapturesFromDb(): Promise<void> {
+export async function clearAllCapturesFromDb(): Promise<StorageWriteResult> {
   try {
     const db = await openDb();
     await new Promise<void>((resolve, reject) => {
@@ -335,8 +421,55 @@ export async function clearAllCapturesFromDb(): Promise<void> {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error ?? new Error("Failed clearing captures"));
     });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: formatStorageError(err) };
+  }
+}
+
+export async function loadGalleryFolderHandle(): Promise<GalleryDirectoryHandle | null> {
+  try {
+    const db = await openDb();
+    return await new Promise<GalleryDirectoryHandle | null>((resolve, reject) => {
+      const tx = db.transaction(STORE_META, "readonly");
+      const req = tx.objectStore(STORE_META).get(GALLERY_FOLDER_HANDLE_KEY);
+      req.onsuccess = () => resolve((req.result as GalleryDirectoryHandle | undefined) ?? null);
+      req.onerror = () => reject(req.error ?? new Error("Failed reading gallery folder handle"));
+    });
   } catch {
-    // Graceful no-op
+    return null;
+  }
+}
+
+export async function saveGalleryFolderHandle(
+  handle: GalleryDirectoryHandle,
+): Promise<StorageWriteResult> {
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_META, "readwrite");
+      tx.objectStore(STORE_META).put(handle, GALLERY_FOLDER_HANDLE_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error("Failed saving gallery folder handle"));
+    });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: formatStorageError(err) };
+  }
+}
+
+export async function clearGalleryFolderHandle(): Promise<StorageWriteResult> {
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_META, "readwrite");
+      tx.objectStore(STORE_META).delete(GALLERY_FOLDER_HANDLE_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error("Failed clearing gallery folder handle"));
+    });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: formatStorageError(err) };
   }
 }
 

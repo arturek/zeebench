@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <title>Help Index — zeebench</title>
+  <link rel="stylesheet" href="/help/help.css" />
+  <script src="/help/help.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <a class="brand" href="/help/index.html">zee<span>bench</span></a>
+      <span class="topbar-divider" aria-hidden="true"></span>
+      <span class="topbar-title">Help Center</span>
+    </div>
+    <div class="topbar-right">
+      <button type="button" class="btn" data-theme-toggle>Light theme</button>
+      <a class="btn" href="/">← Workbench</a>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" aria-label="Help topics">
+      <div class="sidebar-group">
+        <h2 class="sidebar-heading">Guides</h2>
+        <nav>
+          <a href="/help/index.html">Overview</a>
+          <a href="/help/connection.html">USB Connection &amp; Link</a>
+          <a href="/help/capture.html">Capture &amp; Live</a>
+          <a href="/help/viewport.html">Stage, Zoom &amp; Display</a>
+          <a href="/help/math.html">Math Channels</a>
+          <a href="/help/protocol-decoder.html">Protocol Decoder</a>
+          <a href="/help/tools.html">Tools</a>
+          <a href="/help/inspector.html">Inspector</a>
+          <a href="/help/gallery.html">Gallery &amp; Export</a>
+          <a href="/help/dmm.html">Multimeter (DMM)</a>
+          <a href="/help/remote.html">Remote Control</a>
+          <a href="/help/more.html">More Menu</a>
+        </nav>
+      </div>
+      <div class="sidebar-group">
+        <h2 class="sidebar-heading">Reference</h2>
+        <nav>
+          <a href="/dso3d12-help.html">DSO3D12 Keys</a>
+          <a href="/privacy.html">Disclaimer &amp; Privacy</a>
+        </nav>
+      </div>
+    </aside>
+
+    <main class="content">
+      <h1>ZeeBench Help Center</h1>
+      <p class="lead">
+        Guides for using ZeeBench with your Zeeweii DSO3D12 / DSO2512G oscilloscope or offline captures.
+      </p>
+
+      <div class="callout tip">
+        <strong>Contextual Help Mode:</strong> Click the <kbd>?</kbd> button in the top-right corner of the
+        workbench or press <kbd>F1</kbd> (works even when a modal dialog is open). Your cursor turns into a
+        question mark — click any control or section to jump straight to its help page here. Press <kbd>Esc</kbd>
+        or <kbd>F1</kbd> (or right-click) to exit without opening a page, or use <kbd>Shift</kbd> + Click /
+        <kbd>Shift</kbd>+<kbd>F1</kbd> to open this index directly.
+      </div>
+
+      <section id="experimental-firmware" class="callout warn">
+        <strong>Requires experimental firmware</strong>
+        <p>This label marks features that need a patched ZeeTweak build. Both patches are for the
+          <strong>DSO3D12 hardware revision III</strong> only.</p>
+        <ul>
+          <li><code>v5.0-exp-1</code> and <code>v5.1-exp-1</code> support
+            <a href="/help/remote.html">remote scope and generator controls</a>,
+            <a href="/help/tools.html#hardware-upload">Arb Wave upload</a>,
+            <a href="/help/capture.html#live-streaming">Fast live envelopes</a>,
+            <a href="/help/dmm.html#mini-dmm">Mini-DMM</a> and
+            <a href="/help/connection.html#transfer-window">multi-packet transfers</a>.</li>
+          <li>Only <code>v5.1-exp-1</code> supports <a href="/help/tools.html#slot-zero">reading FPGA Slot 0 directly over USB</a>.</li>
+        </ul>
+        <p>Check your hardware revision and read the <a href="/help/tools.html#firmware">backup and flashing guidance</a>
+          before using <strong>Tools → Firmware → Apply experimental patch</strong>.</p>
+      </section>
+
+      <h2>Available Guides</h2>
+      <div class="card-grid">
+        <a class="card" href="/help/connection.html">
+          <div class="card-title">USB Connection &amp; Link</div>
+          <p>Choose WebUSB or Web Serial, reconnect to previously authorized scopes, and configure baud rate.</p>
+        </a>
+        <a class="card" href="/help/capture.html">
+          <div class="card-title">Capture &amp; Live</div>
+          <p>Single 60k FPGA captures, LCD screenshots, live streaming modes, and freezing previews to the Gallery.</p>
+        </a>
+        <a class="card" href="/help/viewport.html">
+          <div class="card-title">Stage, Zoom &amp; Display</div>
+          <p>Mouse wheel zoom, panning, file drag-and-drop, channels, cursors, Y-T / XY / FFT modes, and display options.</p>
+        </a>
+        <a class="card" href="/help/math.html">
+          <div class="card-title">Math Channels</div>
+          <p>Derived traces (M1–M6), custom formula functions, zero-phase filters, and vertical scaling.</p>
+        </a>
+        <a class="card" href="/help/protocol-decoder.html">
+          <div class="card-title">Protocol Decoder</div>
+          <p>Decode UART, I²C, SPI, PWM, 1-Wire, addressable LED, and Modbus packets and zoom to events.</p>
+        </a>
+        <a class="card" href="/help/tools.html">
+          <div class="card-title">Tools</div>
+          <p>Arb Wave, Scope Gallery, Flash Backup, firmware validation, and demo traces.</p>
+        </a>
+        <a class="card" href="/help/inspector.html">
+          <div class="card-title">Inspector</div>
+          <p>Capture scales, automatic measurements, pinned readouts, math channels, protocol decoding, and cursors.</p>
+        </a>
+        <a class="card" href="/help/gallery.html">
+          <div class="card-title">Gallery &amp; Export</div>
+          <p>Browse, filter, search, organize into projects, rename, link a local or Drive/OneDrive folder, open, and export saved captures and diagnostics.</p>
+        </a>
+        <a class="card" href="/help/dmm.html">
+          <div class="card-title">Multimeter (DMM)</div>
+          <p>Full and Mini-DMM views, Hold, relative readings, shunt calculations, and CSV export.</p>
+        </a>
+        <a class="card" href="/help/remote.html">
+          <div class="card-title">Remote Control</div>
+          <p>Adjust remote scope acquisition, timebase, channels, trigger, and signal generator.</p>
+        </a>
+        <a class="card" href="/help/more.html">
+          <div class="card-title">More Menu</div>
+          <p>Tour, release notes, shortcuts, theme, preview features, install, and privacy options.</p>
+        </a>
+        <a class="card" href="/dso3d12-help.html">
+          <div class="card-title">DSO3D12 Keys</div>
+          <p>Interactive guide to the physical front-panel buttons on the Zeeweii DSO3D12 oscilloscope.</p>
+        </a>
+      </div>
+
+      <footer class="page-footer">
+        <span>zeebench · MIT License</span>
+        <span>Theme syncs automatically with the workbench.</span>
+      </footer>
+    </main>
+  </div>
+</body>
+</html>

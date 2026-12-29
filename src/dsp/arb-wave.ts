@@ -5,6 +5,7 @@
 
 import type { CaptureItem, WaveformChannel } from "../model/capture.ts";
 import { GEN_WAVE_TABLE_LEN } from "../protocol/frame.ts";
+import { compileFormula } from "./formula.ts";
 
 export const ARB_WAVE_LEN = GEN_WAVE_TABLE_LEN;
 export const MAX_WAVE_HISTORY = 50;
@@ -302,313 +303,6 @@ export function generatePresetWave(preset: ArbPresetId): Uint8Array {
   }
 }
 
-// ── Safe Recursive-Descent Math Formula Evaluator (No eval / Function) ──────
-
-type Token =
-  | { kind: "num"; value: number }
-  | { kind: "id"; name: string }
-  | { kind: "op"; op: "+" | "-" | "*" | "/" | "%" | "^" }
-  | { kind: "lparen" }
-  | { kind: "rparen" }
-  | { kind: "comma" };
-
-type ExprNode =
-  | { kind: "num"; value: number }
-  | { kind: "var"; name: string }
-  | { kind: "unary"; op: "+" | "-"; arg: ExprNode }
-  | { kind: "binary"; op: "+" | "-" | "*" | "/" | "%" | "^"; left: ExprNode; right: ExprNode }
-  | { kind: "call"; name: string; args: ExprNode[] };
-
-const CONSTANTS: Readonly<Record<string, number>> = {
-  pi: Math.PI,
-  tau: 2 * Math.PI,
-  e: Math.E,
-};
-
-const FUNCTIONS: Readonly<Record<string, { min: number; max: number; fn: (args: number[]) => number }>> = {
-  sin: { min: 1, max: 1, fn: ([a]) => Math.sin(a!) },
-  cos: { min: 1, max: 1, fn: ([a]) => Math.cos(a!) },
-  tan: { min: 1, max: 1, fn: ([a]) => Math.tan(a!) },
-  asin: { min: 1, max: 1, fn: ([a]) => Math.asin(a!) },
-  acos: { min: 1, max: 1, fn: ([a]) => Math.acos(a!) },
-  atan: { min: 1, max: 1, fn: ([a]) => Math.atan(a!) },
-  atan2: { min: 2, max: 2, fn: ([y, x]) => Math.atan2(y!, x!) },
-  sinh: { min: 1, max: 1, fn: ([a]) => Math.sinh(a!) },
-  cosh: { min: 1, max: 1, fn: ([a]) => Math.cosh(a!) },
-  tanh: { min: 1, max: 1, fn: ([a]) => Math.tanh(a!) },
-  abs: { min: 1, max: 1, fn: ([a]) => Math.abs(a!) },
-  sqrt: { min: 1, max: 1, fn: ([a]) => Math.sqrt(a!) },
-  exp: { min: 1, max: 1, fn: ([a]) => Math.exp(a!) },
-  log: { min: 1, max: 1, fn: ([a]) => Math.log(a!) },
-  ln: { min: 1, max: 1, fn: ([a]) => Math.log(a!) },
-  log10: { min: 1, max: 1, fn: ([a]) => Math.log10(a!) },
-  floor: { min: 1, max: 1, fn: ([a]) => Math.floor(a!) },
-  ceil: { min: 1, max: 1, fn: ([a]) => Math.ceil(a!) },
-  round: { min: 1, max: 1, fn: ([a]) => Math.round(a!) },
-  sign: { min: 1, max: 1, fn: ([a]) => Math.sign(a!) },
-  min: { min: 2, max: 8, fn: (args) => Math.min(...args) },
-  max: { min: 2, max: 8, fn: (args) => Math.max(...args) },
-  clamp: {
-    min: 3,
-    max: 3,
-    fn: ([v, lo, hi]) => Math.max(lo!, Math.min(hi!, v!)),
-  },
-  step: {
-    min: 2,
-    max: 2,
-    fn: ([edge, v]) => (v! >= edge! ? 1 : 0),
-  },
-  sinc: {
-    min: 1,
-    max: 1,
-    fn: ([a]) => {
-      const u = Math.PI * a!;
-      return Math.abs(u) < 1e-9 ? 1 : Math.sin(u) / u;
-    },
-  },
-  pulse: {
-    min: 2,
-    max: 2,
-    fn: ([phase, duty]) => {
-      const p = ((phase! % 1) + 1) % 1;
-      return p < duty! ? 1 : -1;
-    },
-  },
-};
-
-function tokenizeFormula(input: string): Token[] {
-  const tokens: Token[] = [];
-  let i = 0;
-  while (i < input.length) {
-    const ch = input[i]!;
-    if (/\s/.test(ch)) {
-      i++;
-      continue;
-    }
-    if (/[0-9.]/.test(ch)) {
-      const start = i;
-      let sawDot = ch === ".";
-      i++;
-      while (i < input.length) {
-        const c = input[i]!;
-        if (/[0-9]/.test(c)) {
-          i++;
-        } else if (c === "." && !sawDot) {
-          sawDot = true;
-          i++;
-        } else {
-          break;
-        }
-      }
-      if (i < input.length && (input[i] === "e" || input[i] === "E")) {
-        const expPos = i;
-        i++;
-        if (i < input.length && (input[i] === "+" || input[i] === "-")) i++;
-        const digitsStart = i;
-        while (i < input.length && /[0-9]/.test(input[i]!)) i++;
-        if (i === digitsStart) {
-          i = expPos;
-        }
-      }
-      const raw = input.slice(start, i);
-      const num = Number(raw);
-      if (!Number.isFinite(num)) {
-        throw new Error(`Invalid number "${raw}" at column ${start + 1}`);
-      }
-      tokens.push({ kind: "num", value: num });
-      continue;
-    }
-    if (/[a-zA-Z_]/.test(ch)) {
-      const start = i;
-      i++;
-      while (i < input.length && /[a-zA-Z0-9_]/.test(input[i]!)) i++;
-      tokens.push({ kind: "id", name: input.slice(start, i).toLowerCase() });
-      continue;
-    }
-    if (ch === "+" || ch === "-" || ch === "*" || ch === "/" || ch === "%" || ch === "^") {
-      tokens.push({ kind: "op", op: ch });
-      i++;
-      continue;
-    }
-    if (ch === "(") {
-      tokens.push({ kind: "lparen" });
-      i++;
-      continue;
-    }
-    if (ch === ")") {
-      tokens.push({ kind: "rparen" });
-      i++;
-      continue;
-    }
-    if (ch === ",") {
-      tokens.push({ kind: "comma" });
-      i++;
-      continue;
-    }
-    throw new Error(`Unexpected character "${ch}" at column ${i + 1}`);
-  }
-  return tokens;
-}
-
-function parseFormulaAst(expr: string): ExprNode {
-  const tokens = tokenizeFormula(expr);
-  if (tokens.length === 0) {
-    throw new Error("Formula is empty");
-  }
-  let pos = 0;
-  const peek = (): Token | undefined => tokens[pos];
-  const consume = (): Token => tokens[pos++]!;
-
-  const parseAdd = (): ExprNode => {
-    let left = parseMul();
-    while (true) {
-      const tok = peek();
-      if (tok?.kind === "op" && (tok.op === "+" || tok.op === "-")) {
-        consume();
-        left = { kind: "binary", op: tok.op, left, right: parseMul() };
-      } else {
-        break;
-      }
-    }
-    return left;
-  };
-
-  const parseMul = (): ExprNode => {
-    let left = parseUnary();
-    while (true) {
-      const tok = peek();
-      if (tok?.kind === "op" && (tok.op === "*" || tok.op === "/" || tok.op === "%")) {
-        consume();
-        left = { kind: "binary", op: tok.op, left, right: parseUnary() };
-      } else {
-        break;
-      }
-    }
-    return left;
-  };
-
-  const parseUnary = (): ExprNode => {
-    const tok = peek();
-    if (tok?.kind === "op" && (tok.op === "+" || tok.op === "-")) {
-      consume();
-      return { kind: "unary", op: tok.op, arg: parseUnary() };
-    }
-    return parsePow();
-  };
-
-  const parsePow = (): ExprNode => {
-    const base = parsePrimary();
-    const tok = peek();
-    if (tok?.kind === "op" && tok.op === "^") {
-      consume();
-      // Right-associative exponentiation, supporting negative exponents like x^-2
-      return { kind: "binary", op: "^", left: base, right: parseUnary() };
-    }
-    return base;
-  };
-
-  const parsePrimary = (): ExprNode => {
-    const tok = peek();
-    if (!tok) {
-      throw new Error("Unexpected end of formula");
-    }
-    if (tok.kind === "num") {
-      consume();
-      return { kind: "num", value: tok.value };
-    }
-    if (tok.kind === "lparen") {
-      consume();
-      const inner = parseAdd();
-      if (peek()?.kind !== "rparen") {
-        throw new Error('Missing closing ")"');
-      }
-      consume();
-      return inner;
-    }
-    if (tok.kind === "id") {
-      consume();
-      if (peek()?.kind === "lparen") {
-        const spec = FUNCTIONS[tok.name];
-        if (!spec) {
-          throw new Error(`Unknown function "${tok.name}()"`);
-        }
-        consume(); // '('
-        const args: ExprNode[] = [];
-        if (peek()?.kind !== "rparen") {
-          while (true) {
-            args.push(parseAdd());
-            if (peek()?.kind === "comma") {
-              consume();
-              continue;
-            }
-            break;
-          }
-        }
-        if (peek()?.kind !== "rparen") {
-          throw new Error(`Missing closing ")" after ${tok.name}(...)`);
-        }
-        consume();
-        if (args.length < spec.min || args.length > spec.max) {
-          throw new Error(
-            `${tok.name}() expects ${spec.min === spec.max ? spec.min : `${spec.min}-${spec.max}`} argument(s), got ${args.length}`,
-          );
-        }
-        return { kind: "call", name: tok.name, args };
-      }
-      if (tok.name === "x" || tok.name === "t" || tok.name === "i" || tok.name in CONSTANTS) {
-        return { kind: "var", name: tok.name };
-      }
-      throw new Error(`Unknown variable "${tok.name}" (use x, t, i, pi, tau, e)`);
-    }
-    throw new Error("Unexpected token in formula");
-  };
-
-  const ast = parseAdd();
-  if (pos < tokens.length) {
-    throw new Error("Unexpected trailing tokens in formula");
-  }
-  return ast;
-}
-
-function evalAst(node: ExprNode, env: { x: number; t: number; i: number }): number {
-  switch (node.kind) {
-    case "num":
-      return node.value;
-    case "var":
-      if (node.name === "x") return env.x;
-      if (node.name === "t") return env.t;
-      if (node.name === "i") return env.i;
-      return CONSTANTS[node.name] ?? 0;
-    case "unary": {
-      const v = evalAst(node.arg, env);
-      return node.op === "-" ? -v : v;
-    }
-    case "binary": {
-      const l = evalAst(node.left, env);
-      const r = evalAst(node.right, env);
-      switch (node.op) {
-        case "+":
-          return l + r;
-        case "-":
-          return l - r;
-        case "*":
-          return l * r;
-        case "/":
-          return r === 0 ? 0 : l / r;
-        case "%":
-          return r === 0 ? 0 : l % r;
-        case "^":
-          return Math.pow(l, r);
-      }
-    }
-    case "call": {
-      const spec = FUNCTIONS[node.name]!;
-      const args = node.args.map((a) => evalAst(a, env));
-      return spec.fn(args);
-    }
-  }
-}
-
 export interface FormulaEvalResult {
   samples: Uint8Array;
   minRaw: number;
@@ -619,7 +313,8 @@ export interface FormulaEvalResult {
  * Evaluate a math formula across 256 samples (`x` in [0, 1), `t` in [0, 2*pi), `i` in [0, 255]).
  */
 export function evaluateFormulaWave(expr: string, autoScale = true): FormulaEvalResult {
-  const ast = parseFormulaAst(expr.trim());
+  const formula = compileFormula(expr, ["x", "t", "i"]);
+  const env = new Float64Array(3);
   const raw = new Float64Array(ARB_WAVE_LEN);
   let minRaw = Number.POSITIVE_INFINITY;
   let maxRaw = Number.NEGATIVE_INFINITY;
@@ -627,7 +322,10 @@ export function evaluateFormulaWave(expr: string, autoScale = true): FormulaEval
   for (let i = 0; i < ARB_WAVE_LEN; i++) {
     const x = i / ARB_WAVE_LEN;
     const t = x * 2 * Math.PI;
-    const v = evalAst(ast, { x, t, i });
+    env[0] = x;
+    env[1] = t;
+    env[2] = i;
+    const v = formula.evaluate(env);
     raw[i] = Number.isFinite(v) ? v : 0;
     if (raw[i]! < minRaw) minRaw = raw[i]!;
     if (raw[i]! > maxRaw) maxRaw = raw[i]!;

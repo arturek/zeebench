@@ -26,6 +26,8 @@ export function ChannelColorPicker({
   return (
     <ViewportPopover
       label={`Change ${channel} trace color`}
+      help={channel.startsWith("M") ? "math" : "viewport-channels"}
+      showHelpButton={false}
       trigger={<span className="color-swatch-fill" style={{ background: effectiveHex }} />}
       buttonClassName="color-swatch-btn"
       panelClassName="color-popover"

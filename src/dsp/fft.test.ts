@@ -14,6 +14,7 @@ import {
   fftUnitYToValue,
   fftValueToUnitY,
   normalizeFftConfig,
+  sampleFftAtScreenX,
   sampleFftAtUnitX,
   type FftConfig,
   type FftWindowKind,
@@ -323,5 +324,69 @@ describe("capture integration, 60k FPGA zero-pad, axis mapping & CSV", () => {
     expect(norm.dbPerDiv).toBe(15);
     expect(norm.maxPeaks).toBe(10);
     expect(norm.unit).toBe("dbv");
+  });
+
+  it("samples peak-preserving column max in sampleFftAtScreenX when decimated and exact bin when zoomed in", () => {
+    const fs = 5_000_000;
+    const n = 60_000;
+    const ch1 = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      ch1[i] = voltsToScreenByte(1.5 * Math.sin((2 * Math.PI * 100_000 * i) / fs), 1.0);
+    }
+    const cap: CaptureItem = {
+      id: "cap-fft-probe",
+      kind: "fpga-dump",
+      title: "FFT Probe",
+      createdAt: "2026-01-01T00:00:00Z",
+      deviceModel: "DSO3D12",
+      rawBytes: ch1,
+      ch1: { kind: "raw", samples: ch1 },
+      ch2: null,
+      visibleRange: null,
+      scopeState: {
+        timebaseLabel: "1ms",
+        timebaseNsPerDiv: 1_000_000,
+        sampleRateHz: fs,
+        bufferDepth: n,
+        triggerSource: "CH1",
+        triggerMode: "Auto",
+        triggerEdge: "Rise",
+        triggerLevelV: 0,
+        triggerDelayS: 0,
+        ch1: {
+          vdivV: 1.0,
+          coupling: "DC",
+          probe: "×1",
+          probeMode: 0,
+          vOffsetV: 0,
+          zeroVoltPixels: 0,
+          measurements: null,
+        },
+        ch2: null,
+        cursorsXEnable: false,
+        cursorsYEnable: false,
+        cursorX1Frac: 0.25,
+        cursorX2Frac: 0.75,
+        cursorY1Frac: 0.25,
+        cursorY2Frac: 0.75,
+        activeChannel: 0,
+      },
+      lcd: null,
+    };
+    const scale = resolveCaptureScale(cap, DEFAULT_MANUAL_SCALE);
+    const result = computeCaptureFft(cap, scale, DEFAULT_FFT_CONFIG, false, true, false)!;
+    const spec = result.ch1!;
+    const screenX = 100_000 / result.nyquistHz;
+
+    // Decimated: 32,768 bins into 300 columns -> column peak must capture the 100 kHz tone
+    const decimated = sampleFftAtScreenX(spec, result, { lo: 0, hi: 1 }, 300, screenX)!;
+    expect(decimated.value).toBeGreaterThan(-5);
+
+    // Zoomed in: fewer visible bins than columns -> falls back to exact unitX bin
+    const zoomedView = { lo: screenX - 0.0005, hi: screenX + 0.0005 };
+    const zoomed = sampleFftAtScreenX(spec, result, zoomedView, 600, 0.5)!;
+    const exact = sampleFftAtUnitX(spec, screenX, result)!;
+    expect(zoomed.bin).toBe(exact.bin);
+    expect(zoomed.value).toBe(exact.value);
   });
 });

@@ -1,4 +1,6 @@
+import { applyEresToCapture, formatEresBadge, normalizeEresConfig, type EresConfig } from "./dsp/eres.ts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useAppUpdate } from "./useAppUpdate.ts";
 import { UpdateWindowsDialog } from "./ui/UpdateWindowsDialog.tsx";
 import {
@@ -45,6 +47,7 @@ import {
   getSampleCount,
   makeId as makeFreshCaptureId,
   resolveCaptureScale,
+  resolveTimeZeroUnitX,
   type CaptureItem,
 } from "./model/capture.ts";
 import {
@@ -90,6 +93,9 @@ import { FirmwareWorkflow, isFirmwareEntry, type FirmwareConfirmation, type Firm
 import {
   FPGA_SLOT_ADDRS,
   FPGA_SLOT_SIZE,
+  FPGA_SLOT_HEADER_LEN,
+  parseFpgaFlashSlot,
+  parseFpgaFlashSlotHeader,
   GALLERY_WITH_FPGA_REGION_ADDR,
   GALLERY_WITH_FPGA_REGION_LEN,
   extractGallerySlotsFromBytes,
@@ -136,11 +142,15 @@ import { playCaptureBeep } from "./storage/audio.ts";
 import {
   DEFAULT_SETTINGS,
   clearAllCapturesFromDb,
+  clearGalleryFolderHandle,
   clearSavedSettings,
   deleteCaptureFromDb,
   loadCapturesFromDb,
+  loadGalleryFolderHandle,
   loadSettings,
+  requestPersistentStorage,
   saveCaptureToDb,
+  saveGalleryFolderHandle,
   saveSettings,
   type AppSettings,
   type SaveFormat,
@@ -148,10 +158,32 @@ import {
   type ThemeMode,
 } from "./storage/db.ts";
 import {
+  buildRenamedBasename,
+  deleteCaptureFromFolder,
+  ensureProjectDirectory,
+  isGalleryFolderSupported,
+  pickGalleryFolder,
+  queryFolderPermission,
+  reconcileFolderCaptures,
+  renameOrMoveCaptureInFolder,
+  requestFolderPermission,
+  sanitizeProjectName,
+  scanGalleryFolder,
+  splitFolderPath,
+  writeCaptureToFolder,
+  type GalleryDirectoryHandle,
+  type GalleryFolderStatus,
+} from "./storage/gallery-folder.ts";
+import {
   type ByteTransport,
   Ch340WebUsbTransport,
   isWebUsbSupported,
 } from "./transport/ch340.ts";
+import {
+  findReconnectCandidate,
+  hasUniqueReconnectCandidate,
+  subscribeKnownDeviceChanges,
+} from "./transport/known-devices.ts";
 import {
   detectHostPlatform,
   getDefaultTransportMode,
@@ -195,14 +227,26 @@ import { GalleryStrip } from "./ui/GalleryStrip.tsx";
 import { LegalModal, type LegalTab } from "./ui/LegalModal.tsx";
 import { MeasurementPanel } from "./ui/MeasurementPanel.tsx";
 import { MiniDmmBar } from "./ui/MiniDmmBar.tsx";
+import { PinnedMetricsBar } from "./ui/PinnedMetricsBar.tsx";
+import { PipWindowContent } from "./ui/PipWindowContent.tsx";
+import {
+  initialPipDimensions,
+  initialPipPaneState,
+  togglePipPane,
+  type PipPaneKey,
+  type PipPaneState,
+} from "./ui/pip-layout.ts";
 import { ScopeControlBar } from "./ui/ScopeControlBar.tsx";
-import { ScopeViewport } from "./ui/ScopeViewport.tsx";
+import { ScopeViewport, type ScopeViewportProps } from "./ui/ScopeViewport.tsx";
 import { ShortcutsModal } from "./ui/ShortcutsModal.tsx";
+import { useDocumentPip } from "./ui/useDocumentPip.ts";
 import {
   ToolsModal,
   type FlashBackupState,
   type ToolsTab,
 } from "./ui/ToolsModal.tsx";
+import { HELP_TOPICS, openHelpTopic } from "./help/topics.ts";
+import { HelpModeOverlay } from "./ui/HelpModeOverlay.tsx";
 import { UiTour } from "./ui/UiTour.tsx";
 import { WhatsNewModal } from "./ui/WhatsNewModal.tsx";
 import { featureIds, forDevices, releases, withPreviewFeatures, type ReleaseDevice } from "./releases/catalogue.ts";
@@ -258,7 +302,30 @@ export function App() {
   const [fullscreenError, setFullscreenError] = useState("");
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [captures, setCaptures] = useState<CaptureItem[]>([]);
+  const capturesRef = useRef<CaptureItem[]>(captures);
+  capturesRef.current = captures;
   const [capturesLoaded, setCapturesLoaded] = useState(false);
+  const galleryFolderSupported = useMemo(() => isGalleryFolderSupported(), []);
+  const galleryFolderHandleRef = useRef<GalleryDirectoryHandle | null>(null);
+  const [galleryFolderStatus, setGalleryFolderStatus] = useState<GalleryFolderStatus>("unlinked");
+  const galleryFolderStatusRef = useRef<GalleryFolderStatus>("unlinked");
+  galleryFolderStatusRef.current = galleryFolderStatus;
+  const [galleryFolderName, setGalleryFolderName] = useState<string | null>(null);
+  const [galleryFolderError, setGalleryFolderError] = useState<string | null>(null);
+  const [folderProjects, setFolderProjects] = useState<string[]>([]);
+  const allProjects = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of settings.projects) {
+      if (p) set.add(p);
+    }
+    for (const p of folderProjects) {
+      if (p) set.add(p);
+    }
+    for (const c of captures) {
+      if (c.project) set.add(c.project);
+    }
+    return [...set].sort((a, b) => a.localeCompare(b));
+  }, [settings.projects, folderProjects, captures]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [livePreview, setLivePreview] = useState<CaptureItem | null>(null);
   const livePreviewRef = useRef<CaptureItem | null>(null);
@@ -318,6 +385,7 @@ export function App() {
   settingsRef.current = settings;
 
   const [connected, setConnected] = useState(false);
+  const [canReconnect, setCanReconnect] = useState(false);
   const [busy, setBusyState] = useState(false);
   const busyRef = useRef(false);
   const setBusy = useCallback((value: boolean) => {
@@ -376,6 +444,7 @@ export function App() {
   >(null);
   const [connectionModalHint, setConnectionModalHint] = useState<string | null>(null);
   const [tourOpen, setTourOpen] = useState(false);
+  const [helpMode, setHelpMode] = useState(false);
   const [whatsNewOpen, setWhatsNewOpen] = useState(false);
   const previewFeaturesEnabled = settings.previewFeaturesEnabled ?? DEFAULT_SETTINGS.previewFeaturesEnabled;
   const enabledReleaseDevices = useMemo(
@@ -586,6 +655,10 @@ export function App() {
   const [galleryExporting, setGalleryExporting] = useState(false);
   const [firmwareState, setFirmwareState] = useState<FirmwareState>({ status: "idle" });
   const [firmware] = useState(() => new FirmwareWorkflow(setFirmwareState, firmwarePatchCatalog));
+  const [legacySlot, setLegacySlot] = useState<Uint8Array | string | null>(null);
+  const targetApp = firmwareState.status === "ready" ? firmwareState.report.appRecord : null;
+  const overlapsSlot = !!targetApp && targetApp.spanStart < FPGA_SLOT_ADDRS[0] + FPGA_SLOT_SIZE &&
+    targetApp.spanEnd > FPGA_SLOT_ADDRS[0];
   const [firmwareTransportBlock, setFirmwareTransportBlock] = useState<string | null>(null);
   const getFirmwareTransportBlock = useCallback((): string | null => {
     if (busyRef.current) return "Wait for the current scope operation to finish.";
@@ -600,17 +673,60 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    setLegacySlot(null);
     if (!firmwarePanelOpen || firmwareState.status !== "ready" || !connected || openOscSession) {
       setFirmwareTransportBlock(null);
       return;
     }
     // Link activity can change without an App render, including a request draining
     // after the polling effects have been cancelled.
-    const update = () => setFirmwareTransportBlock(getFirmwareTransportBlock());
+    const link = linkRef.current;
+    let cancelled = false;
+    let checking = false;
+    let checked = false;
+    const current = () => !cancelled && link === linkRef.current &&
+      firmware.state === firmwareState && isFirmwareTab(toolsTabRef.current);
+    const probe = async (device: ZeeTweakLink) => {
+      const start = FPGA_SLOT_ADDRS[0];
+      try {
+        const header = parseZwFlash((await device.readPersistFlash(start, FPGA_SLOT_HEADER_LEN)).data);
+        if (!current()) return;
+        if (header.addr !== start || header.length !== FPGA_SLOT_HEADER_LEN ||
+            !parseFpgaFlashSlotHeader(header.payload, 0)) {
+          setLegacySlot("No valid Slot 0 header detected.");
+          return;
+        }
+        const region = parseZwFlash((await device.readPersistFlash(start, FPGA_SLOT_SIZE)).data);
+        if (!current()) return;
+        const slot = region.addr === start && region.length === FPGA_SLOT_SIZE
+          ? parseFpgaFlashSlot(region.payload, 0) : null;
+        setLegacySlot(slot?.rawZwDumpBytes ?? "Slot 0 contains data but the waveform could not be verified.");
+      } catch {
+        if (current()) setLegacySlot("Could not read Slot 0. Check the scope Gallery before flashing.");
+      } finally {
+        checking = false;
+        if (current()) setFirmwareTransportBlock(getFirmwareTransportBlock());
+      }
+    };
+    const update = () => {
+      if (!current() || checking) return;
+      const blocked = getFirmwareTransportBlock();
+      if (!blocked && link && !checked && supportsFlashBackup && overlapsSlot) {
+        checked = checking = true;
+        setFirmwareTransportBlock("Checking legacy FPGA Slot 0…");
+        void probe(link);
+      } else {
+        setFirmwareTransportBlock(blocked);
+      }
+    };
     update();
     const timer = setInterval(update, 100);
-    return () => clearInterval(timer);
-  }, [connected, firmwarePanelOpen, firmwareState, getFirmwareTransportBlock, openOscSession]);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [connected, firmware, firmwarePanelOpen, firmwareState, getFirmwareTransportBlock,
+    openOscSession, overlapsSlot, supportsFlashBackup]);
   const [flsFlashProgress, setFlsFlashProgress] = useState<FlashProgress | null>(null);
   const [flsFlashError, setFlsFlashError] = useState<string | null>(null);
   const flashingActive = firmwareState.status === "flashing";
@@ -624,6 +740,8 @@ export function App() {
     setToolsTabState(next);
   };
   const initLoggedRef = useRef(false);
+  const persistRequestedRef = useRef(false);
+  const settingsSaveFailedRef = useRef(false);
 
   const applyScopeInfo = useCallback((info: ScopeInfo | null) => {
     setSupportsFlashBackup(info ? info.supportsFlashBackup : null);
@@ -827,22 +945,166 @@ export function App() {
     setLogOpen((previous) => open ?? !previous);
   };
 
+  const ensurePersistentStorage = useCallback(() => {
+    if (persistRequestedRef.current) return;
+    persistRequestedRef.current = true;
+    void requestPersistentStorage().then((status) => {
+      if (status === "persisted") {
+        appendLog("Browser granted persistent storage for saved captures.", "info");
+      } else if (status === "denied") {
+        appendLog(
+          "Browser did not grant persistent storage; saved captures may be evicted under disk pressure.",
+          "warn",
+        );
+      }
+    });
+  }, [appendLog]);
+
   // Persist settings
   useEffect(() => {
-    saveSettings(settings);
-  }, [settings]);
+    const res = saveSettings(settings);
+    if (!res.ok) {
+      if (!settingsSaveFailedRef.current) {
+        settingsSaveFailedRef.current = true;
+        const msg = `Failed to save settings to localStorage: ${res.error ?? "unknown error"}`;
+        setStatusText(msg);
+        appendLog(msg, "err");
+      }
+    } else {
+      settingsSaveFailedRef.current = false;
+    }
+  }, [settings, appendLog]);
 
-  // Hydrate captures from IndexedDB on mount
+  const syncFromLinkedFolder = useCallback(
+    async (handle: GalleryDirectoryHandle): Promise<void> => {
+      galleryFolderStatusRef.current = "syncing";
+      setGalleryFolderStatus("syncing");
+      setGalleryFolderError(null);
+      try {
+        const existingByFilename = new Map<string, CaptureItem[]>();
+        for (const item of capturesRef.current) {
+          if (!item.folderFilename) continue;
+          const bucket = existingByFilename.get(item.folderFilename);
+          if (bucket) bucket.push(item);
+          else existingByFilename.set(item.folderFilename, [item]);
+        }
+        const scan = await scanGalleryFolder(handle, {
+          deviceVariant: settingsRef.current.deviceVariant,
+          existingByFilename,
+        });
+        setFolderProjects(scan.projects);
+        const { next, added, removedIds } = reconcileFolderCaptures(capturesRef.current, scan);
+        capturesRef.current = next;
+        setCaptures(next);
+        if (removedIds.length > 0) {
+          const removedSet = new Set(removedIds);
+          setSelectedId((prev) =>
+            prev && removedSet.has(prev) ? (next[next.length - 1]?.id ?? null) : prev,
+          );
+          for (const id of removedIds) {
+            void deleteCaptureFromDb(id).then((res) => {
+              if (!res.ok) appendLog(`Failed to delete removed capture from IndexedDB: ${res.error ?? "unknown error"}`, "err");
+            });
+          }
+        } else if (next.length > 0) {
+          setSelectedId((prev) => prev ?? next[next.length - 1]?.id ?? null);
+        }
+        if (added.length > 0) {
+          ensurePersistentStorage();
+          for (const item of added) {
+            void saveCaptureToDb(item).then((res) => {
+              if (!res.ok) appendLog(`Failed to cache "${item.title}" in IndexedDB: ${res.error ?? "unknown error"}`, "err");
+            });
+          }
+        }
+        for (const warning of scan.warnings) {
+          appendLog(warning, "warn");
+        }
+        const parts: string[] = [];
+        if (added.length > 0) parts.push(`${added.length} added`);
+        if (removedIds.length > 0) parts.push(`${removedIds.length} removed`);
+        const summary = parts.length > 0
+          ? `Synced folder "${handle.name}" (${parts.join(", ")}).`
+          : `Synced folder "${handle.name}" (${scan.captures.length} file(s)).`;
+        setStatusText(summary);
+        appendLog(summary, "ok");
+        galleryFolderStatusRef.current = "connected";
+        setGalleryFolderStatus("connected");
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setGalleryFolderError(msg);
+        appendLog(`Failed to sync gallery folder "${handle.name}": ${msg}`, "err");
+        const isPermissionErr =
+          err && typeof err === "object" && "name" in err && err.name === "NotAllowedError";
+        const nextStatus: GalleryFolderStatus = isPermissionErr ? "needs-permission" : "connected";
+        galleryFolderStatusRef.current = nextStatus;
+        setGalleryFolderStatus(nextStatus);
+      }
+    },
+    [appendLog, ensurePersistentStorage],
+  );
+
+  const mirrorCaptureToFolder = useCallback(
+    (item: CaptureItem): void => {
+      const handle = galleryFolderHandleRef.current;
+      if (galleryFolderStatusRef.current !== "connected" || !handle || item.folderFilename) {
+        return;
+      }
+      void writeCaptureToFolder(handle, item, settingsRef.current.manualScale).then((res) => {
+        if (!res.ok) {
+          const msg = `Failed to save "${item.title}" to folder "${handle.name}": ${res.error ?? "unknown error"}`;
+          setGalleryFolderError(msg);
+          appendLog(msg, "err");
+          return;
+        }
+        if (res.skipped || !res.filename) return;
+        const filename = res.filename;
+        setCaptures((prev) => {
+          const next = prev.map((c) => (c.id === item.id ? { ...c, folderFilename: filename } : c));
+          capturesRef.current = next;
+          return next;
+        });
+        void saveCaptureToDb({ ...item, folderFilename: filename }).then((dbRes) => {
+          if (!dbRes.ok) {
+            appendLog(`Failed to update folder metadata for "${item.title}" in IndexedDB: ${dbRes.error ?? "unknown error"}`, "err");
+          }
+        });
+      });
+    },
+    [appendLog],
+  );
+
+  // Hydrate captures and linked gallery folder handle from IndexedDB on mount
   useEffect(() => {
     let active = true;
-    void loadCapturesFromDb().then((loaded) => {
+    void loadCapturesFromDb((err) => {
+      if (!active) return;
+      const msg = `Failed to load saved captures from IndexedDB: ${err}`;
+      setStatusText(msg);
+      appendLog(msg, "err");
+    }).then(async (loaded) => {
       if (!active) return;
       if (loaded.length > 0) {
+        capturesRef.current = loaded;
         setCaptures(loaded);
         const last = loaded[loaded.length - 1];
         if (last) setSelectedId(last.id);
+        ensurePersistentStorage();
       }
       setCapturesLoaded(true);
+
+      const handle = await loadGalleryFolderHandle();
+      if (!active || !handle) return;
+      galleryFolderHandleRef.current = handle;
+      setGalleryFolderName(handle.name);
+      const perm = await queryFolderPermission(handle);
+      if (!active) return;
+      if (perm === "granted") {
+        await syncFromLinkedFolder(handle);
+      } else {
+        galleryFolderStatusRef.current = "needs-permission";
+        setGalleryFolderStatus("needs-permission");
+      }
     });
     if (!initLoggedRef.current) {
       initLoggedRef.current = true;
@@ -1010,19 +1272,35 @@ export function App() {
     [activeCapture, settings.manualScale],
   );
 
+  const eresConfig = useMemo(
+    () => normalizeEresConfig(settings.eres),
+    [settings.eres],
+  );
+
+  const filteredCapture = useMemo(
+    () => applyEresToCapture(activeCapture, eresConfig),
+    [activeCapture, eresConfig],
+  );
+  const displayCapture = filteredCapture;
+  const measurementCapture = eresConfig.applyToMeasurements ? filteredCapture : activeCapture;
+  const eresBadge = useMemo(
+    () => formatEresBadge(eresConfig, activeCapture, resolvedScale, showCh1, showCh2),
+    [eresConfig, activeCapture, resolvedScale, showCh1, showCh2],
+  );
+
   const xyData = useMemo(
     () =>
       plotMode === "xy"
-        ? extractXyData(activeCapture, resolvedScale, settings.useVisibleSlice, xySwapAxes)
+        ? extractXyData(measurementCapture, resolvedScale, settings.useVisibleSlice, xySwapAxes)
         : null,
-    [plotMode, activeCapture, resolvedScale, settings.useVisibleSlice, xySwapAxes],
+    [plotMode, measurementCapture, resolvedScale, settings.useVisibleSlice, xySwapAxes],
   );
 
   const fftResult = useMemo(
     () =>
       plotMode === "fft"
         ? computeCaptureFft(
-            activeCapture,
+            measurementCapture,
             resolvedScale,
             fftConfig,
             settings.useVisibleSlice,
@@ -1030,25 +1308,37 @@ export function App() {
             showCh2,
           )
         : null,
-    [plotMode, activeCapture, resolvedScale, fftConfig, settings.useVisibleSlice, showCh1, showCh2],
+    [plotMode, measurementCapture, resolvedScale, fftConfig, settings.useVisibleSlice, showCh1, showCh2],
   );
 
   const mathTraces = useMemo(
-    () => computeMathTraces(activeCapture, resolvedScale, mathChannels, settings.useVisibleSlice),
-    [activeCapture, resolvedScale, mathChannels, settings.useVisibleSlice],
+    () =>
+      computeMathTraces(
+        measurementCapture,
+        resolvedScale,
+        mathChannels,
+        settings.useVisibleSlice,
+        resolveTimeZeroUnitX(
+          measurementCapture,
+          resolvedScale,
+          settings.useVisibleSlice,
+          settings.timeZeroMode ?? "trigger",
+        ),
+      ),
+    [measurementCapture, resolvedScale, mathChannels, settings.useVisibleSlice, settings.timeZeroMode],
   );
 
   const protocolResult = useMemo(
     () =>
       plotMode === "yt"
         ? decodeCaptureProtocol(
-            activeCapture,
+            measurementCapture,
             resolvedScale,
             protocolConfig,
             settings.useVisibleSlice,
           )
         : null,
-    [plotMode, activeCapture, resolvedScale, protocolConfig, settings.useVisibleSlice],
+    [plotMode, measurementCapture, resolvedScale, protocolConfig, settings.useVisibleSlice],
   );
 
   const handleFocusFftFreq = useCallback(
@@ -1116,12 +1406,26 @@ export function App() {
   }, []);
 
   const storeCapture = useCallback((item: CaptureItem, beep = false) => {
-    setCaptures((prev) => [...prev, item]);
-    void saveCaptureToDb(item);
+    const activeProj = settingsRef.current.activeProject;
+    const stored = !item.project && activeProj ? { ...item, project: activeProj } : item;
+    setCaptures((prev) => {
+      const next = [...prev, stored];
+      capturesRef.current = next;
+      return next;
+    });
+    ensurePersistentStorage();
+    void saveCaptureToDb(stored).then((res) => {
+      if (!res.ok) {
+        const msg = `Failed to save capture "${stored.title}" to IndexedDB: ${res.error ?? "unknown error"}`;
+        setStatusText(msg);
+        appendLog(msg, "err");
+      }
+    });
+    mirrorCaptureToFolder(stored);
     if (beep && settingsRef.current.beepOnCapture) {
       playCaptureBeep();
     }
-  }, []);
+  }, [appendLog, ensurePersistentStorage, mirrorCaptureToFolder]);
 
   const addCapture = useCallback(
     (item: CaptureItem, beep = false) => {
@@ -1859,27 +2163,65 @@ export function App() {
     }
   };
 
+  useEffect(() => {
+    const effectiveMode: TransportMode = activeDeviceFamily === "openosc" ? "webserial" : activeTransportMode;
+    const available = effectiveMode === "webserial" ? webSerialAvailable : webUsbAvailable;
+    if (connected || !(settings.hasConnectedOnce ?? false) || !available) {
+      setCanReconnect(false);
+      return;
+    }
+
+    let cancelled = false;
+    const refresh = () => {
+      void hasUniqueReconnectCandidate(effectiveMode, activeDeviceFamily).then((ready) => {
+        if (!cancelled) setCanReconnect(ready);
+      });
+    };
+
+    refresh();
+    const unsubscribe = subscribeKnownDeviceChanges(effectiveMode, refresh);
+    window.addEventListener("focus", refresh);
+    return () => {
+      cancelled = true;
+      unsubscribe();
+      window.removeEventListener("focus", refresh);
+    };
+  }, [connected, activeDeviceFamily, activeTransportMode, settings.hasConnectedOnce, webUsbAvailable, webSerialAvailable]);
+
   const handleReconnect = async (
     overrideMode?: TransportMode,
     overrideFamily?: DeviceFamily,
+    options?: { fallbackToConnect?: boolean },
   ): Promise<void> => {
     const family = overrideFamily ?? activeDeviceFamily;
     const mode = family === "openosc" ? "webserial" : (overrideMode ?? activeTransportMode);
     const isInitialConnect = !(settingsRef.current.hasConnectedOnce ?? false);
     setBusy(true);
     try {
-      if (mode === "webserial") {
-        const known = (await WebSerialTransport.getKnownPorts()).flatMap((port) => {
-          const detected = serialDeviceFamily(port.getInfo(), family);
-          return detected ? [{ port, detected }] : [];
-        });
-        if (known.length !== 1) throw new Error(known.length ? "Multiple remembered serial ports. Use Connect to choose the instrument." : "No matching remembered serial port. Use Connect to choose the instrument.");
-        const { port, detected } = known[0]!;
-        await attachSerialPort(port, detected);
+      const result = await findReconnectCandidate(mode, family);
+      if (!result.candidate) {
+        if (options?.fallbackToConnect) {
+          await handleConnect(overrideMode, overrideFamily);
+          return;
+        }
+        if (result.kind === "serial") {
+          throw new Error(
+            result.count
+              ? "Multiple remembered serial ports. Use Connect to choose the instrument."
+              : "No matching remembered serial port. Use Connect to choose the instrument.",
+          );
+        }
+        throw new Error(
+          result.count
+            ? "Multiple remembered USB devices. Use Connect to choose the instrument."
+            : "No remembered USB device. Use Connect to choose the instrument.",
+        );
+      }
+
+      if (result.kind === "serial") {
+        await attachSerialPort(result.candidate.port, result.candidate.detected);
       } else {
-        const known = await Ch340WebUsbTransport.getKnownDevices();
-        if (known.length !== 1) throw new Error(known.length ? "Multiple remembered USB devices. Use Connect to choose the instrument." : "No remembered USB device. Use Connect to choose the instrument.");
-        await attachUsbDevice(known[0]!);
+        await attachUsbDevice(result.candidate);
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -2743,17 +3085,313 @@ export function App() {
   const handleDeleteCapture = (id: string): void => {
     const target = captures.find((c) => c.id === id) ?? null;
     if (!target) return;
-    setCaptures((prev) => prev.filter((c) => c.id !== id));
+    const isUniqueFolderFile = Boolean(
+      target.folderFilename &&
+      captures.filter((c) => c.folderFilename === target.folderFilename).length === 1,
+    );
+    setCaptures((prev) => {
+      const next = prev.filter((c) => c.id !== id);
+      capturesRef.current = next;
+      return next;
+    });
     if (selectedId === id) setSelectedId(null);
     setDeletedUndo(target);
-    void deleteCaptureFromDb(id);
+    void deleteCaptureFromDb(id).then((res) => {
+      if (!res.ok) {
+        const msg = `Failed to delete capture from IndexedDB: ${res.error ?? "unknown error"}`;
+        setStatusText(msg);
+        appendLog(msg, "err");
+      }
+    });
+    const handle = galleryFolderHandleRef.current;
+    if (isUniqueFolderFile && target.folderFilename && galleryFolderStatusRef.current === "connected" && handle) {
+      void deleteCaptureFromFolder(handle, target.folderFilename).then((res) => {
+        if (!res.ok) {
+          const msg = `Failed to remove "${target.folderFilename}" from folder "${handle.name}": ${res.error ?? "unknown error"}`;
+          setGalleryFolderError(msg);
+          appendLog(msg, "err");
+        }
+      });
+    }
   };
 
   const handleUndoDelete = (): void => {
     if (!deletedUndo) return;
-    addCapture(deletedUndo, false);
+    addCapture({ ...deletedUndo, folderFilename: undefined }, false);
     setDeletedUndo(null);
   };
+
+  const handleLinkGalleryFolder = useCallback(async (): Promise<void> => {
+    setGalleryFolderError(null);
+    try {
+      const handle = await pickGalleryFolder();
+      if (!handle) return;
+      const saved = await saveGalleryFolderHandle(handle);
+      if (!saved.ok) {
+        appendLog(`Failed to persist gallery folder handle: ${saved.error ?? "unknown error"}`, "warn");
+      }
+      galleryFolderHandleRef.current = handle;
+      setGalleryFolderName(handle.name);
+      await syncFromLinkedFolder(handle);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setGalleryFolderError(msg);
+      appendLog(`Failed to link gallery folder: ${msg}`, "err");
+    }
+  }, [appendLog, syncFromLinkedFolder]);
+
+  const handleReconnectGalleryFolder = useCallback(async (): Promise<void> => {
+    const handle = galleryFolderHandleRef.current;
+    if (!handle) return;
+    setGalleryFolderError(null);
+    const perm = await requestFolderPermission(handle);
+    if (perm === "granted") {
+      await syncFromLinkedFolder(handle);
+    } else {
+      setGalleryFolderError("Folder permission was denied.");
+      galleryFolderStatusRef.current = "needs-permission";
+      setGalleryFolderStatus("needs-permission");
+    }
+  }, [syncFromLinkedFolder]);
+
+  const handleRefreshGalleryFolder = useCallback(async (): Promise<void> => {
+    const handle = galleryFolderHandleRef.current;
+    if (!handle) return;
+    setGalleryFolderError(null);
+    const perm = await queryFolderPermission(handle);
+    if (perm !== "granted") {
+      const requested = await requestFolderPermission(handle);
+      if (requested !== "granted") {
+        setGalleryFolderError("Folder permission was denied.");
+        galleryFolderStatusRef.current = "needs-permission";
+        setGalleryFolderStatus("needs-permission");
+        return;
+      }
+    }
+    await syncFromLinkedFolder(handle);
+  }, [syncFromLinkedFolder]);
+
+  const handlePushLocalToFolder = useCallback(async (): Promise<void> => {
+    const handle = galleryFolderHandleRef.current;
+    if (!handle || galleryFolderStatusRef.current !== "connected") return;
+    const localItems = capturesRef.current.filter((c) => !c.folderFilename);
+    if (localItems.length === 0) return;
+    galleryFolderStatusRef.current = "syncing";
+    setGalleryFolderStatus("syncing");
+    setGalleryFolderError(null);
+    let savedCount = 0;
+    let failedCount = 0;
+    const updatedMap = new Map<string, string>();
+    for (const item of localItems) {
+      const res = await writeCaptureToFolder(handle, item, settingsRef.current.manualScale);
+      if (!res.ok) {
+        failedCount++;
+        appendLog(`Failed to save "${item.title}" to folder "${handle.name}": ${res.error ?? "unknown error"}`, "err");
+      } else if (!res.skipped && res.filename) {
+        savedCount++;
+        updatedMap.set(item.id, res.filename);
+        void saveCaptureToDb({ ...item, folderFilename: res.filename });
+      }
+    }
+    if (updatedMap.size > 0) {
+      setCaptures((prev) => {
+        const next = prev.map((c) => {
+          const filename = updatedMap.get(c.id);
+          return filename ? { ...c, folderFilename: filename } : c;
+        });
+        capturesRef.current = next;
+        return next;
+      });
+    }
+    const summary = failedCount > 0
+      ? `Saved ${savedCount} capture(s) to "${handle.name}" (${failedCount} failed).`
+      : `Saved ${savedCount} local capture(s) to "${handle.name}".`;
+    setStatusText(summary);
+    appendLog(summary, failedCount > 0 ? "warn" : "ok");
+    if (failedCount > 0) {
+      setGalleryFolderError(`${failedCount} capture(s) failed to save to folder.`);
+    }
+    galleryFolderStatusRef.current = "connected";
+    setGalleryFolderStatus("connected");
+  }, [appendLog]);
+
+  const handleUnlinkGalleryFolder = useCallback(async (): Promise<void> => {
+    const prevName = galleryFolderHandleRef.current?.name;
+    await clearGalleryFolderHandle();
+    galleryFolderHandleRef.current = null;
+    galleryFolderStatusRef.current = "unlinked";
+    setGalleryFolderStatus("unlinked");
+    setGalleryFolderName(null);
+    setGalleryFolderError(null);
+    setFolderProjects([]);
+    const hadLinked = capturesRef.current.some((c) => c.folderFilename !== undefined);
+    if (hadLinked) {
+      const cleared = capturesRef.current.map((c) =>
+        c.folderFilename === undefined ? c : { ...c, folderFilename: undefined },
+      );
+      capturesRef.current = cleared;
+      setCaptures(cleared);
+      for (const item of cleared) {
+        void saveCaptureToDb(item);
+      }
+    }
+    const msg = prevName ? `Unlinked gallery folder "${prevName}". Files on disk were kept.` : "Unlinked gallery folder.";
+    setStatusText(msg);
+    appendLog(msg, "ok");
+  }, [appendLog]);
+
+  const handleActiveProjectChange = useCallback((project: string | null): void => {
+    const clean = project ? sanitizeProjectName(project) || null : null;
+    setSettings((s) => ({
+      ...s,
+      activeProject: clean,
+      projects: clean && !s.projects.includes(clean) ? [...s.projects, clean] : s.projects,
+    }));
+  }, []);
+
+  const handleCreateProject = useCallback(
+    async (rawName: string): Promise<{ ok: boolean; name?: string; error?: string }> => {
+      const clean = sanitizeProjectName(rawName);
+      if (!clean) {
+        return { ok: false, error: "Enter a valid project name." };
+      }
+      setSettings((s) => ({
+        ...s,
+        projects: s.projects.includes(clean) ? s.projects : [...s.projects, clean],
+        activeProject: clean,
+      }));
+      const handle = galleryFolderHandleRef.current;
+      if (galleryFolderStatusRef.current === "connected" && handle) {
+        const res = await ensureProjectDirectory(handle, clean);
+        if (!res.ok) {
+          const msg = `Failed to create folder "${clean}": ${res.error ?? "unknown error"}`;
+          setGalleryFolderError(msg);
+          appendLog(msg, "err");
+          return { ok: false, error: res.error ?? msg };
+        }
+        setFolderProjects((prev) =>
+          prev.includes(clean) ? prev : [...prev, clean].sort((a, b) => a.localeCompare(b)),
+        );
+      }
+      appendLog(`Created project "${clean}" (set active for new traces).`, "ok");
+      return { ok: true, name: clean };
+    },
+    [appendLog],
+  );
+
+  const handleRenameCapture = useCallback(
+    async (id: string, rawTitle: string): Promise<{ ok: boolean; error?: string }> => {
+      const trimmed = rawTitle.trim();
+      if (!trimmed) {
+        return { ok: false, error: "Name cannot be empty." };
+      }
+      const target = capturesRef.current.find((c) => c.id === id);
+      if (!target) {
+        return { ok: false, error: "Capture not found." };
+      }
+      let updated: CaptureItem = { ...target, title: trimmed };
+      const handle = galleryFolderHandleRef.current;
+      const isUniqueFolderFile = Boolean(
+        target.folderFilename &&
+        capturesRef.current.filter((c) => c.folderFilename === target.folderFilename).length === 1,
+      );
+      if (
+        isUniqueFolderFile &&
+        target.folderFilename &&
+        galleryFolderStatusRef.current === "connected" &&
+        handle
+      ) {
+        const { basename } = splitFolderPath(target.folderFilename);
+        const newBasename = buildRenamedBasename(trimmed, basename);
+        const res = await renameOrMoveCaptureInFolder(handle, {
+          capture: updated,
+          oldRelativePath: target.folderFilename,
+          newProject: target.project,
+          newBasename,
+          manualScale: settingsRef.current.manualScale,
+        });
+        if (!res.ok) {
+          const msg = res.error ?? `Failed to rename "${target.folderFilename}".`;
+          setGalleryFolderError(msg);
+          appendLog(msg, "err");
+          return { ok: false, error: msg };
+        }
+        updated = { ...updated, folderFilename: res.filename };
+      }
+      setCaptures((prev) => {
+        const next = prev.map((c) => (c.id === id ? updated : c));
+        capturesRef.current = next;
+        return next;
+      });
+      void saveCaptureToDb(updated).then((dbRes) => {
+        if (!dbRes.ok) {
+          appendLog(`Failed to save renamed capture "${trimmed}" to IndexedDB: ${dbRes.error ?? "unknown error"}`, "err");
+        }
+      });
+      appendLog(`Renamed capture to "${trimmed}".`, "ok");
+      return { ok: true };
+    },
+    [appendLog],
+  );
+
+  const handleMoveCapture = useCallback(
+    async (id: string, targetProject: string | null): Promise<{ ok: boolean; error?: string }> => {
+      const nextProject = targetProject ? sanitizeProjectName(targetProject) || undefined : undefined;
+      const target = capturesRef.current.find((c) => c.id === id);
+      if (!target) {
+        return { ok: false, error: "Capture not found." };
+      }
+      if ((target.project ?? undefined) === nextProject) {
+        return { ok: true };
+      }
+      let updated: CaptureItem = { ...target, project: nextProject };
+      const handle = galleryFolderHandleRef.current;
+      const isUniqueFolderFile = Boolean(
+        target.folderFilename &&
+        capturesRef.current.filter((c) => c.folderFilename === target.folderFilename).length === 1,
+      );
+      if (
+        isUniqueFolderFile &&
+        target.folderFilename &&
+        galleryFolderStatusRef.current === "connected" &&
+        handle
+      ) {
+        const { basename } = splitFolderPath(target.folderFilename);
+        const res = await renameOrMoveCaptureInFolder(handle, {
+          capture: updated,
+          oldRelativePath: target.folderFilename,
+          newProject: nextProject,
+          newBasename: basename,
+          manualScale: settingsRef.current.manualScale,
+        });
+        if (!res.ok) {
+          const msg = res.error ?? `Failed to move "${target.folderFilename}".`;
+          setGalleryFolderError(msg);
+          appendLog(msg, "err");
+          return { ok: false, error: msg };
+        }
+        updated = { ...updated, folderFilename: res.filename };
+      }
+      setCaptures((prev) => {
+        const next = prev.map((c) => (c.id === id ? updated : c));
+        capturesRef.current = next;
+        return next;
+      });
+      if (nextProject) {
+        setSettings((s) =>
+          s.projects.includes(nextProject) ? s : { ...s, projects: [...s.projects, nextProject] },
+        );
+      }
+      void saveCaptureToDb(updated).then((dbRes) => {
+        if (!dbRes.ok) {
+          appendLog(`Failed to save moved capture "${target.title}" to IndexedDB: ${dbRes.error ?? "unknown error"}`, "err");
+        }
+      });
+      appendLog(`Moved "${target.title}" to ${nextProject ?? "Root"}.`, "ok");
+      return { ok: true };
+    },
+    [appendLog],
+  );
 
   const handleSaveCapture = (format: SaveFormat): void => {
     if (!activeCapture || activeCapture.kind === "lcd-screenshot") return;
@@ -2799,8 +3437,12 @@ export function App() {
   };
 
   const buildPngBlob = (): Promise<Blob> => {
-    if (!activeCapture) throw new Error("No active capture");
-    return renderCapturePngBlob(activeCapture, {
+    if (!activeCapture || !displayCapture) throw new Error("No active capture");
+    return renderCapturePngBlob(displayCapture, {
+      rawCapture: activeCapture,
+      measurementCapture,
+      showRawGhost: eresConfig.showRawGhost,
+      eresBadge,
       scale: resolvedScale,
       plotMode,
       xySwapAxes,
@@ -2825,6 +3467,7 @@ export function App() {
       showDeviceX,
       showDeviceY,
       useVisibleSlice: settings.useVisibleSlice,
+      timeZeroMode: settings.timeZeroMode ?? "trigger",
       cursors,
       theme: effectiveTheme,
       ch1Color,
@@ -2887,9 +3530,16 @@ export function App() {
   };
 
   const handleExportCsv = (): void => {
-    if (!activeCapture || activeCapture.kind === "lcd-screenshot") return;
-    const fullMath = computeMathTraces(activeCapture, resolvedScale, mathChannels, false);
-    const csv = exportCaptureCsv(activeCapture, resolvedScale, fullMath);
+    const csvCapture = measurementCapture ?? activeCapture;
+    if (!csvCapture || csvCapture.kind === "lcd-screenshot") return;
+    const timeZeroUnitX = resolveTimeZeroUnitX(
+      csvCapture,
+      resolvedScale,
+      false,
+      settings.timeZeroMode ?? "trigger",
+    );
+    const fullMath = computeMathTraces(csvCapture, resolvedScale, mathChannels, false, timeZeroUnitX);
+    const csv = exportCaptureCsv(csvCapture, resolvedScale, fullMath, timeZeroUnitX);
     if (!csv) return;
     downloadBlob(new Blob([csv], { type: "text/csv;charset=utf-8" }), `zeebench_${timestampSlug()}.csv`);
     appendLog(
@@ -3191,8 +3841,10 @@ export function App() {
 
   const handleImportGallerySlots = (slots: readonly FlashGallerySlot[]): void => {
     if (slots.length === 0) return;
+    const activeProj = settingsRef.current.activeProject ?? undefined;
     const created = slots.map((slot) => ({
       ...slot.capture,
+      project: slot.capture.project ?? activeProj,
       id:
         typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
           ? crypto.randomUUID()
@@ -3200,11 +3852,23 @@ export function App() {
     }));
     setReviewFrames(null);
     setLivePreview(null);
-    setCaptures((prev) => [...prev, ...created]);
+    setCaptures((prev) => {
+      const next = [...prev, ...created];
+      capturesRef.current = next;
+      return next;
+    });
     const first = created[0];
     if (first) setSelectedId(first.id);
+    ensurePersistentStorage();
     for (const item of created) {
-      void saveCaptureToDb(item);
+      void saveCaptureToDb(item).then((res) => {
+        if (!res.ok) {
+          const msg = `Failed to save imported capture "${item.title}" to IndexedDB: ${res.error ?? "unknown error"}`;
+          setStatusText(msg);
+          appendLog(msg, "err");
+        }
+      });
+      mirrorCaptureToFolder(item);
     }
     setPlotMode("yt");
     setToolsTab(null);
@@ -3227,6 +3891,7 @@ export function App() {
       showDeviceX: Boolean(slot.capture.scopeState?.cursorsXEnable),
       showDeviceY: Boolean(slot.capture.scopeState?.cursorsYEnable),
       useVisibleSlice: Boolean(slot.capture.visibleRange),
+      timeZeroMode: settings.timeZeroMode ?? "trigger",
       cursors: {
         xEnabled: false,
         yEnabled: false,
@@ -3580,7 +4245,19 @@ export function App() {
   }, [dmmStreaming, dmmViewOpen, flashingActive]);
 
   const handleClearLocalData = useCallback(async () => {
-    await clearAllCapturesFromDb();
+    const res = await clearAllCapturesFromDb();
+    if (!res.ok) {
+      const msg = `Failed to clear IndexedDB captures: ${res.error ?? "unknown error"}`;
+      setStatusText(msg);
+      appendLog(msg, "err");
+    }
+    await clearGalleryFolderHandle();
+    galleryFolderHandleRef.current = null;
+    galleryFolderStatusRef.current = "unlinked";
+    setGalleryFolderStatus("unlinked");
+    setGalleryFolderName(null);
+    setGalleryFolderError(null);
+    setFolderProjects([]);
     clearSavedSettings();
     cancelPendingLivePreview();
     resetWaveformHistory();
@@ -3894,6 +4571,21 @@ export function App() {
   }, [modalOrTourOpen, focusMode]);
 
   useEffect(() => {
+    const onHelpKeyDown = (e: KeyboardEvent): void => {
+      if (e.key !== "F1" || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return;
+      e.preventDefault();
+      if (e.shiftKey) {
+        setHelpMode(false);
+        openHelpTopic(HELP_TOPICS.index);
+      } else {
+        setHelpMode((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onHelpKeyDown);
+    return () => window.removeEventListener("keydown", onHelpKeyDown);
+  }, []);
+
+  useEffect(() => {
     if (modalOrTourOpen) return;
 
     const onKeyDown = (e: KeyboardEvent): void => {
@@ -3932,6 +4624,316 @@ export function App() {
     (!openOscSession || openOscSession.capabilities.preview);
   const focusLiveLabel = pollMode === "lcd" ? "Stop Live LCD" : pollMode === "fpga" ? "Stop Live" : "Live";
 
+  const pip = useDocumentPip({
+    theme: effectiveTheme,
+    ch1Color,
+    ch2Color,
+    primaryMathColor,
+    title: "zeebench",
+  });
+  const [pipPanes, setPipPanes] = useState<PipPaneState>({
+    showWave: true,
+    showMetrics: true,
+    showDmm: false,
+  });
+  const pipActive = Boolean(pip.pipContainer);
+
+  const handleOpenPip = useCallback(() => {
+    if (focusMode) {
+      void leaveFocusMode();
+    }
+    const nextPanes = initialPipPaneState({
+      dmmViewOpen,
+      showBigReadouts: settings.showBigReadouts ?? true,
+      miniDmmVisible,
+    });
+    setPipPanes(nextPanes);
+    void pip.openPip(initialPipDimensions(nextPanes));
+  }, [focusMode, leaveFocusMode, dmmViewOpen, settings.showBigReadouts, miniDmmVisible, pip]);
+
+  const handleReturnFromPip = useCallback(() => {
+    pip.closePip();
+    window.focus();
+  }, [pip]);
+
+  const handleTogglePipPane = useCallback((pane: PipPaneKey) => {
+    setPipPanes((prev) => togglePipPane(prev, pane));
+  }, []);
+
+  const currentPipPlotView =
+    plotMode === "xy" ? activeXyView : plotMode === "fft" ? activeFftView : activeView;
+  const canResetPipZoom = Boolean(displayCapture && !isUnitView(currentPipPlotView));
+  const handleResetPipZoom = useCallback(() => {
+    handlePlotViewChange(plotMode, UNIT_VIEW);
+  }, [handlePlotViewChange, plotMode]);
+
+  const scopeViewportProps: ScopeViewportProps = {
+    inert: drawerOpen && !showFocusMode,
+    focusMode: showFocusMode,
+    focusShortcut,
+    onToggleFocusMode: toggleFocusMode,
+    fullscreen,
+    fullscreenAvailable,
+    fullscreenError,
+    onToggleFullscreen: () => void toggleFullscreen(),
+    pipAvailable: pip.supported,
+    onOpenPip: handleOpenPip,
+    focusLiveStatus: pollMode === "fpga" && liveWaveformStatus && (
+      <>
+        {LIVE_ACQUISITION_LABELS[liveWaveformStatus.acquisition]}
+        {liveWaveformStatus.fps !== null && ` · ${liveWaveformStatus.fps.toFixed(1)} FPS`}
+      </>
+    ),
+    focusActions: showFocusMode && (
+      <>
+        <button
+          type="button"
+          aria-pressed={pollMode !== null}
+          disabled={!canFocusLive}
+          onClick={() => void handleTogglePoll(focusLiveMode)}
+        >
+          {focusLiveLabel}
+        </button>
+        <button
+          type="button"
+          disabled={!canFocusCapture && !canFocusFreeze}
+          onClick={() => void (canFocusFreeze ? handleFreezeLive() : handleCaptureFpga())}
+        >
+          {canFocusFreeze ? "Freeze" : "Capture"}
+        </button>
+      </>
+    ),
+    openOscConnected: openOscSession !== null,
+    waveformHistory:
+      waveformHistory.length > 0
+        ? {
+            frames: waveformHistory,
+            reviewedFrame: reviewedWaveform,
+            streaming: pollMode === "fpga",
+            rebuildingPersistence: historyReplay !== null && historyPersistence?.replay !== historyReplay,
+            onReview: handleReviewWaveform,
+            onSave: handleSaveHistoryFrame,
+            onSaveHistory: handleSaveWaveformHistory,
+          }
+        : null,
+    miniDmmSlot:
+      miniDmmVisible ? (
+        <MiniDmmBar
+          enabledOnScope={miniDmmEnabledOnScope}
+          valid={miniDmmValid}
+          fullscreenOnScope={miniDmmFullscreenOnScope}
+          latest={dmmLatest}
+          history={dmmHistory}
+          uiHold={dmmUiHold}
+          tare={dmmTare}
+          shunt={dmmShunt}
+          onToggleUiHold={() => setDmmUiHold((v) => !v)}
+          onTareChange={setDmmTare}
+          onShuntChange={(next: DmmShuntConfig) =>
+            setSettings((s) => ({ ...s, dmmShunt: next }))
+          }
+          onClearHistory={() => {
+            setDmmHistory([]);
+            setDmmLatest(null);
+          }}
+          onExportCsv={handleExportDmmCsv}
+          onOpenFullView={handleOpenFramedDmmView}
+          onHide={() => setMiniDmmUserPref("hide")}
+        />
+      ) : null,
+    remoteControlSlot:
+      remoteControlVisible ? (
+        <ScopeControlBar
+          state={remoteControlState}
+          busy={remoteControlBusy}
+          error={remoteControlError}
+          onRefresh={() =>
+            void runRemoteControl((l) => l.queryScopeState(), "State query", true)
+          }
+          onSetTimebase={(idx) =>
+            void runRemoteControl((l) => l.setScopeTimebase(idx), "Set timebase")
+          }
+          onSetVdiv={(ch, idx) =>
+            void runRemoteControl((l) => l.setScopeVdiv(ch, idx), `Set CH${ch + 1} V/div`)
+          }
+          onSetChannel={(ch, opts: SetChannelOptions) =>
+            void runRemoteControl(
+              (l) => l.setScopeChannel(ch, opts),
+              `Set CH${ch + 1} mode`,
+            )
+          }
+          onSetVertOffset={(ch, px) =>
+            void runRemoteControl(
+              (l) => l.setScopeVertOffset(ch, px),
+              `Set CH${ch + 1} offset`,
+            )
+          }
+          onSetTrigger={(opts: SetTriggerOptions) =>
+            void runRemoteControl((l) => l.setScopeTrigger(opts), "Set trigger")
+          }
+          onSetTriggerLevelPx={(px) =>
+            void runRemoteControl(
+              (l) => l.setScopeTriggerLevel(px, "pixels"),
+              "Set trigger level",
+            )
+          }
+          onSetRunState={(st) =>
+            void runRemoteControl((l) => l.setScopeRunState(st), "Set run state")
+          }
+          onRunAction={(act) =>
+            void runRemoteControl((l) => l.runScopeAction(act), "Scope action", true)
+          }
+          onSetSiggen={(opts: SetSiggenOptions) =>
+            void runRemoteControl((l) => l.setScopeSiggen(opts), "Set SigGen")
+          }
+          onHide={() => setSettings((s) => ({ ...s, remoteControlOpen: false }))}
+        />
+      ) : null,
+    remoteControlState: remoteControlOpen && !reviewedWaveform ? remoteControlState : null,
+    remoteControlEditable: remoteControlCanvasActive,
+    remoteControlLive: remoteControlLiveActive,
+    localCh1ShiftPx: activeLocalCh1ShiftPx,
+    localCh2ShiftPx: activeLocalCh2ShiftPx,
+    onLocalTraceShiftChange: (ch, deltaPx) => {
+      if (reviewingHistory) {
+        setHistoryView((previous) => ({
+          ...previous,
+          [ch === 0 ? "ch1ShiftPx" : "ch2ShiftPx"]: deltaPx,
+        }));
+        return;
+      }
+      const capId = activeCaptureId;
+      if (!capId) return;
+      setLocalTraceOffsetState((prev) => {
+        const same = prev.captureId === capId;
+        return {
+          captureId: capId,
+          ch1DeltaPx: ch === 0 ? deltaPx : same ? prev.ch1DeltaPx : 0,
+          ch2DeltaPx: ch === 1 ? deltaPx : same ? prev.ch2DeltaPx : 0,
+        };
+      });
+    },
+    onRemoteSetVertOffset: (ch, px) =>
+      void runRemoteControl(
+        (l) => l.setScopeVertOffset(ch, px),
+        `Set CH${ch + 1} offset`,
+      ),
+    onRemoteSetTriggerLevelPx: (px) =>
+      void runRemoteControl(
+        (l) => l.setScopeTriggerLevel(px, "pixels"),
+        "Set trigger level",
+      ),
+    onRemoteRunAction: (act) =>
+      void runRemoteControl((l) => l.runScopeAction(act), "Scope action", true),
+    capture: displayCapture,
+    rawCapture: activeCapture,
+    measurementCapture,
+    scale: resolvedScale,
+    plotMode,
+    xySwapAxes,
+    xyData,
+    fftConfig,
+    fftResult,
+    view: activeView,
+    xyView: activeXyView,
+    fftView: activeFftView,
+    waveformView,
+    previewFeaturesEnabled,
+    densityCenter,
+    densityAreas,
+    densityXResolution,
+    envelopeStyle: settings.envelopeStyle ?? "band",
+    persistenceMode,
+    persistence: activePersistence,
+    persistenceFrameCount: reviewedWaveform ? activePersistence?.frameCount ?? 0 : persistenceFrameCount,
+    persistenceRevision: reviewedWaveform ? 0 : persistenceRevision,
+    canvasFontScale: settings.canvasFontScale ?? 1,
+    showCh1,
+    showCh2,
+    showScales: settings.showScales,
+    showHoverProbe: settings.showHoverProbe ?? true,
+    showBigReadouts: settings.showBigReadouts ?? true,
+    pinnedMetrics: settings.pinnedMetrics ?? DEFAULT_PINNED_METRICS,
+    showDeviceX,
+    showDeviceY,
+    useVisibleSlice: settings.useVisibleSlice,
+    timeZeroMode: settings.timeZeroMode ?? "trigger",
+    theme: effectiveTheme,
+    ch1Color,
+    ch2Color,
+    mathChannels,
+    mathTraces,
+    eresConfig,
+    eresBadge,
+    protocolConfig,
+    protocolResult,
+    cursors,
+    capturesLoaded,
+    transportMode: activeTransportMode,
+    transportAvailable,
+    connected,
+    busy: busy || pollMode !== null || dmmStreaming,
+    tourOpen,
+    tourSeen: settings.tourSeen ?? false,
+    onConnect: handleRequestConnect,
+    onCaptureFpga: () => void handleCaptureFpga(),
+    onCaptureLcd: () => void handleCaptureLcd(),
+    onStartTour: handleStartTour,
+    onOpenDemos: () => setToolsTab("demos"),
+    onOpenLegal: (tab) => setLegalTab(tab),
+    onPlotModeChange: setPlotMode,
+    onToggleXySwapAxes: () => setXySwapAxes((v) => !v),
+    onFftConfigChange: (fft) => setSettings((s) => ({ ...s, fft })),
+    onToggleProtocol: (enabled) =>
+      setSettings((s) => ({
+        ...s,
+        protocol: { ...normalizeProtocolConfig(s.protocol), enabled },
+      })),
+    onEresConfigChange: (eres: EresConfig) =>
+      setSettings((s) => ({ ...s, eres })),
+    onViewChange: (view) => handlePlotViewChange("yt", view),
+    onXyViewChange: (view) => handlePlotViewChange("xy", view),
+    onFftViewChange: (view) => handlePlotViewChange("fft", view),
+    onCursorsChange: setCursors,
+    onToggleCh1: setShowCh1,
+    onToggleCh2: setShowCh2,
+    onToggleMathChannel: (id, enabled) => {
+      const target = mathChannels.find((c) => c.id === id);
+      if (target) handleUpdateMathChannel(id, { ...target, enabled });
+    },
+    onCh1ColorChange: (next) => setSettings((s) => ({ ...s, ch1Color: next })),
+    onCh2ColorChange: (next) => setSettings((s) => ({ ...s, ch2Color: next })),
+    onMathChannelColorChange: (id, color) => {
+      const target = mathChannels.find((c) => c.id === id);
+      if (target) handleUpdateMathChannel(id, { ...target, color });
+    },
+    onToggleDeviceX: setShowDeviceX,
+    onToggleDeviceY: setShowDeviceY,
+    onWaveformViewChange: (selection) => setSettings((s) => ({ ...s, ...waveformViewSettings(s, selection, plotMode) })),
+    onDensityCenterChange: (densityCenter) => setSettings((s) => ({ ...s, densityCenter })),
+    onDensityAreasChange: (densityAreas) => setSettings((s) => ({ ...s, densityAreas })),
+    onDensityXResolutionChange: (densityXResolution) => setSettings((s) => ({ ...s, densityXResolution })),
+    onEnvelopeStyleChange: (envelopeStyle) => setSettings((s) => ({ ...s, envelopeStyle })),
+    onPersistenceModeChange: handlePersistenceModeChange,
+    onClearPersistence: () => {
+      if (reviewedWaveform) setReviewFrames([reviewedWaveform]);
+      else clearPersistence();
+    },
+    onCanvasFontScaleChange: (canvasFontScale) =>
+      setSettings((s) => ({ ...s, canvasFontScale })),
+    onToggleScales: (showScales) => setSettings((s) => ({ ...s, showScales })),
+    onToggleHoverProbe: (showHoverProbe) =>
+      setSettings((s) => ({ ...s, showHoverProbe })),
+    onToggleBigReadouts: (showBigReadouts) =>
+      setSettings((s) => ({ ...s, showBigReadouts })),
+    onTogglePinnedMetric: handleTogglePinnedMetric,
+    onToggleVisibleSlice: (useVisibleSlice) =>
+      setSettings((s) => ({ ...s, useVisibleSlice })),
+    onTimeZeroModeChange: (timeZeroMode) =>
+      setSettings((s) => ({ ...s, timeZeroMode })),
+    onFilesDropped: (files) => void handleOpenFiles(files),
+  };
+
   return (
     <>
       {update.windowCount > 0 && (
@@ -3955,6 +4957,7 @@ export function App() {
         deviceFamily={activeDeviceFamily}
         transportMode={activeTransportMode}
         transportRemembered={Boolean(settings.hasConnectedOnce)}
+        canReconnect={canReconnect}
         webUsbAvailable={webUsbAvailable}
         webSerialAvailable={webSerialAvailable}
         connected={connected}
@@ -3993,7 +4996,7 @@ export function App() {
         }
         onCycleTheme={handleCycleTheme}
         onConnect={handleRequestConnect}
-        onReconnect={() => void handleReconnect()}
+        onReconnect={() => void handleReconnect(undefined, undefined, { fallbackToConnect: true })}
         onDisconnect={() => void disconnect()}
         onOpenConnectionSettings={() => {
           setConnectionModalHint(null);
@@ -4018,302 +5021,63 @@ export function App() {
           if (!flashingActive) setWhatsNewOpen(true);
         }}
         onOpenShortcuts={() => setShortcutsModalOpen(true)}
+        helpMode={helpMode}
+        onToggleHelpMode={() => setHelpMode((v) => !v)}
       />}
 
       {dmmViewOpen ? (
         <main className="workspace dmm-workspace">
-          <DmmView
-            connected={connected}
-            streaming={dmmStreaming || (connected && supportsDmm)}
-            probing={dmmProbing}
-            sourceMode={!dmmStreaming && connected && supportsDmm ? "framed" : "2400"}
-            currentBaud={currentBaud}
-            latest={dmmLatest}
-            history={dmmHistory}
-            uiHold={dmmUiHold}
-            tare={dmmTare}
-            shunt={dmmShunt}
-            theme={effectiveTheme}
-            ch1Color={ch1Color}
-            canvasFontScale={settings.canvasFontScale ?? 1}
-            onToggleUiHold={() => setDmmUiHold((v) => !v)}
-            onTareChange={setDmmTare}
-            onShuntChange={(next: DmmShuntConfig) =>
-              setSettings((s) => ({ ...s, dmmShunt: next }))
-            }
-            onClearHistory={() => {
-              setDmmHistory([]);
-              setDmmLatest(null);
-            }}
-            onExportCsv={handleExportDmmCsv}
-            onStartLiveDmm={() => void handleEnterDmm()}
-            onBackToScope={() => void handleBackToScope()}
-          />
+          {pipActive ? (
+            <div className="pip-placeholder">
+              <p>Multimeter view is open in a floating Picture-in-Picture window.</p>
+              <button type="button" className="primary" onClick={handleReturnFromPip}>
+                Return to main window
+              </button>
+            </div>
+          ) : (
+            <DmmView
+              connected={connected}
+              streaming={dmmStreaming || (connected && supportsDmm)}
+              probing={dmmProbing}
+              sourceMode={!dmmStreaming && connected && supportsDmm ? "framed" : "2400"}
+              currentBaud={currentBaud}
+              latest={dmmLatest}
+              history={dmmHistory}
+              uiHold={dmmUiHold}
+              tare={dmmTare}
+              shunt={dmmShunt}
+              theme={effectiveTheme}
+              ch1Color={ch1Color}
+              canvasFontScale={settings.canvasFontScale ?? 1}
+              onToggleUiHold={() => setDmmUiHold((v) => !v)}
+              onTareChange={setDmmTare}
+              onShuntChange={(next: DmmShuntConfig) =>
+                setSettings((s) => ({ ...s, dmmShunt: next }))
+              }
+              onClearHistory={() => {
+                setDmmHistory([]);
+                setDmmLatest(null);
+              }}
+              onExportCsv={handleExportDmmCsv}
+              onStartLiveDmm={() => void handleEnterDmm()}
+              onBackToScope={() => void handleBackToScope()}
+              pipAvailable={pip.supported}
+              onOpenPip={handleOpenPip}
+            />
+          )}
         </main>
       ) : (
         <main className="workspace">
-          <ScopeViewport
-            inert={drawerOpen && !showFocusMode}
-            focusMode={showFocusMode}
-            focusShortcut={focusShortcut}
-            onToggleFocusMode={toggleFocusMode}
-            fullscreen={fullscreen}
-            fullscreenAvailable={fullscreenAvailable}
-            fullscreenError={fullscreenError}
-            onToggleFullscreen={() => void toggleFullscreen()}
-            focusLiveStatus={pollMode === "fpga" && liveWaveformStatus && (
-              <>
-                {LIVE_ACQUISITION_LABELS[liveWaveformStatus.acquisition]}
-                {liveWaveformStatus.fps !== null && ` · ${liveWaveformStatus.fps.toFixed(1)} FPS`}
-              </>
-            )}
-            focusActions={showFocusMode && (
-              <>
-                <button
-                  type="button"
-                  aria-pressed={pollMode !== null}
-                  disabled={!canFocusLive}
-                  onClick={() => void handleTogglePoll(focusLiveMode)}
-                >
-                  {focusLiveLabel}
-                </button>
-                <button
-                  type="button"
-                  disabled={!canFocusCapture && !canFocusFreeze}
-                  onClick={() => void (canFocusFreeze ? handleFreezeLive() : handleCaptureFpga())}
-                >
-                  {canFocusFreeze ? "Freeze" : "Capture"}
-                </button>
-              </>
-            )}
-            openOscConnected={openOscSession !== null}
-            waveformHistory={
-              waveformHistory.length > 0
-                ? {
-                    frames: waveformHistory,
-                    reviewedFrame: reviewedWaveform,
-                    streaming: pollMode === "fpga",
-                    rebuildingPersistence: historyReplay !== null && historyPersistence?.replay !== historyReplay,
-                    onReview: handleReviewWaveform,
-                    onSave: handleSaveHistoryFrame,
-                    onSaveHistory: handleSaveWaveformHistory,
-                  }
-                : null
-            }
-            miniDmmSlot={
-              miniDmmVisible ? (
-                <MiniDmmBar
-                  enabledOnScope={miniDmmEnabledOnScope}
-                  valid={miniDmmValid}
-                  fullscreenOnScope={miniDmmFullscreenOnScope}
-                  latest={dmmLatest}
-                  history={dmmHistory}
-                  uiHold={dmmUiHold}
-                  tare={dmmTare}
-                  shunt={dmmShunt}
-                  onToggleUiHold={() => setDmmUiHold((v) => !v)}
-                  onTareChange={setDmmTare}
-                  onShuntChange={(next: DmmShuntConfig) =>
-                    setSettings((s) => ({ ...s, dmmShunt: next }))
-                  }
-                  onClearHistory={() => {
-                    setDmmHistory([]);
-                    setDmmLatest(null);
-                  }}
-                  onExportCsv={handleExportDmmCsv}
-                  onOpenFullView={handleOpenFramedDmmView}
-                  onHide={() => setMiniDmmUserPref("hide")}
-                />
-              ) : null
-            }
-            remoteControlSlot={
-              remoteControlVisible ? (
-                <ScopeControlBar
-                  state={remoteControlState}
-                  busy={remoteControlBusy}
-                  error={remoteControlError}
-                  onRefresh={() =>
-                    void runRemoteControl((l) => l.queryScopeState(), "State query", true)
-                  }
-                  onSetTimebase={(idx) =>
-                    void runRemoteControl((l) => l.setScopeTimebase(idx), "Set timebase")
-                  }
-                  onSetVdiv={(ch, idx) =>
-                    void runRemoteControl((l) => l.setScopeVdiv(ch, idx), `Set CH${ch + 1} V/div`)
-                  }
-                  onSetChannel={(ch, opts: SetChannelOptions) =>
-                    void runRemoteControl(
-                      (l) => l.setScopeChannel(ch, opts),
-                      `Set CH${ch + 1} mode`,
-                    )
-                  }
-                  onSetVertOffset={(ch, px) =>
-                    void runRemoteControl(
-                      (l) => l.setScopeVertOffset(ch, px),
-                      `Set CH${ch + 1} offset`,
-                    )
-                  }
-                  onSetTrigger={(opts: SetTriggerOptions) =>
-                    void runRemoteControl((l) => l.setScopeTrigger(opts), "Set trigger")
-                  }
-                  onSetTriggerLevelPx={(px) =>
-                    void runRemoteControl(
-                      (l) => l.setScopeTriggerLevel(px, "pixels"),
-                      "Set trigger level",
-                    )
-                  }
-                  onSetRunState={(st) =>
-                    void runRemoteControl((l) => l.setScopeRunState(st), "Set run state")
-                  }
-                  onRunAction={(act) =>
-                    void runRemoteControl((l) => l.runScopeAction(act), "Scope action", true)
-                  }
-                  onSetSiggen={(opts: SetSiggenOptions) =>
-                    void runRemoteControl((l) => l.setScopeSiggen(opts), "Set SigGen")
-                  }
-                  onHide={() => setSettings((s) => ({ ...s, remoteControlOpen: false }))}
-                />
-              ) : null
-            }
-            remoteControlState={remoteControlOpen && !reviewedWaveform ? remoteControlState : null}
-            remoteControlEditable={remoteControlCanvasActive}
-            remoteControlLive={remoteControlLiveActive}
-            localCh1ShiftPx={activeLocalCh1ShiftPx}
-            localCh2ShiftPx={activeLocalCh2ShiftPx}
-            onLocalTraceShiftChange={(ch, deltaPx) => {
-              if (reviewingHistory) {
-                setHistoryView((previous) => ({
-                  ...previous,
-                  [ch === 0 ? "ch1ShiftPx" : "ch2ShiftPx"]: deltaPx,
-                }));
-                return;
-              }
-              const capId = activeCaptureId;
-              if (!capId) return;
-              setLocalTraceOffsetState((prev) => {
-                const same = prev.captureId === capId;
-                return {
-                  captureId: capId,
-                  ch1DeltaPx: ch === 0 ? deltaPx : same ? prev.ch1DeltaPx : 0,
-                  ch2DeltaPx: ch === 1 ? deltaPx : same ? prev.ch2DeltaPx : 0,
-                };
-              });
-            }}
-            onRemoteSetVertOffset={(ch, px) =>
-              void runRemoteControl(
-                (l) => l.setScopeVertOffset(ch, px),
-                `Set CH${ch + 1} offset`,
-              )
-            }
-            onRemoteSetTriggerLevelPx={(px) =>
-              void runRemoteControl(
-                (l) => l.setScopeTriggerLevel(px, "pixels"),
-                "Set trigger level",
-              )
-            }
-            onRemoteRunAction={(act) =>
-              void runRemoteControl((l) => l.runScopeAction(act), "Scope action", true)
-            }
-            capture={activeCapture}
-            scale={resolvedScale}
-            plotMode={plotMode}
-            xySwapAxes={xySwapAxes}
-            xyData={xyData}
-            fftConfig={fftConfig}
-            fftResult={fftResult}
-            view={activeView}
-            xyView={activeXyView}
-            fftView={activeFftView}
-            waveformView={waveformView}
-            previewFeaturesEnabled={previewFeaturesEnabled}
-            densityCenter={densityCenter}
-            densityAreas={densityAreas}
-            densityXResolution={densityXResolution}
-            envelopeStyle={settings.envelopeStyle ?? "band"}
-            persistenceMode={persistenceMode}
-            persistence={activePersistence}
-            persistenceFrameCount={reviewedWaveform ? activePersistence?.frameCount ?? 0 : persistenceFrameCount}
-            persistenceRevision={reviewedWaveform ? 0 : persistenceRevision}
-            canvasFontScale={settings.canvasFontScale ?? 1}
-            showCh1={showCh1}
-            showCh2={showCh2}
-            showScales={settings.showScales}
-            showBigReadouts={settings.showBigReadouts ?? true}
-            pinnedMetrics={settings.pinnedMetrics ?? DEFAULT_PINNED_METRICS}
-            showDeviceX={showDeviceX}
-            showDeviceY={showDeviceY}
-            useVisibleSlice={settings.useVisibleSlice}
-            theme={effectiveTheme}
-            ch1Color={ch1Color}
-            ch2Color={ch2Color}
-            mathChannels={mathChannels}
-            mathTraces={mathTraces}
-            protocolConfig={protocolConfig}
-            protocolResult={protocolResult}
-            cursors={cursors}
-            capturesLoaded={capturesLoaded}
-            transportMode={activeTransportMode}
-            transportAvailable={transportAvailable}
-            connected={connected}
-            busy={busy || pollMode !== null || dmmStreaming}
-            tourOpen={tourOpen}
-            tourSeen={settings.tourSeen ?? false}
-            onConnect={handleRequestConnect}
-            onCaptureFpga={() => void handleCaptureFpga()}
-            onCaptureLcd={() => void handleCaptureLcd()}
-            onStartTour={handleStartTour}
-            onOpenDemos={() => setToolsTab("demos")}
-            onOpenLegal={(tab) => setLegalTab(tab)}
-            onPlotModeChange={setPlotMode}
-            onToggleXySwapAxes={() => setXySwapAxes((v) => !v)}
-            onFftConfigChange={(fft) => setSettings((s) => ({ ...s, fft }))}
-            onToggleProtocol={(enabled) =>
-              setSettings((s) => ({
-                ...s,
-                protocol: { ...normalizeProtocolConfig(s.protocol), enabled },
-              }))
-            }
-            onViewChange={(view) => handlePlotViewChange("yt", view)}
-            onXyViewChange={(view) => handlePlotViewChange("xy", view)}
-            onFftViewChange={(view) => handlePlotViewChange("fft", view)}
-            onCursorsChange={setCursors}
-            onToggleCh1={setShowCh1}
-            onToggleCh2={setShowCh2}
-            onToggleMathChannel={(id, enabled) => {
-              const target = mathChannels.find((c) => c.id === id);
-              if (target) handleUpdateMathChannel(id, { ...target, enabled });
-            }}
-            onCh1ColorChange={(next) => setSettings((s) => ({ ...s, ch1Color: next }))}
-            onCh2ColorChange={(next) => setSettings((s) => ({ ...s, ch2Color: next }))}
-            onMathChannelColorChange={(id, color) => {
-              const target = mathChannels.find((c) => c.id === id);
-              if (target) handleUpdateMathChannel(id, { ...target, color });
-            }}
-            onToggleDeviceX={setShowDeviceX}
-            onToggleDeviceY={setShowDeviceY}
-            onWaveformViewChange={(selection) => setSettings((s) => ({ ...s, ...waveformViewSettings(s, selection, plotMode) }))}
-            onDensityCenterChange={(densityCenter) => setSettings((s) => ({ ...s, densityCenter }))}
-            onDensityAreasChange={(densityAreas) => setSettings((s) => ({ ...s, densityAreas }))}
-            onDensityXResolutionChange={(densityXResolution) => setSettings((s) => ({ ...s, densityXResolution }))}
-            onEnvelopeStyleChange={(envelopeStyle) => setSettings((s) => ({ ...s, envelopeStyle }))}
-            onPersistenceModeChange={handlePersistenceModeChange}
-            onClearPersistence={() => {
-              if (reviewedWaveform) setReviewFrames([reviewedWaveform]);
-              else clearPersistence();
-            }}
-            onCanvasFontScaleChange={(canvasFontScale) =>
-              setSettings((s) => ({ ...s, canvasFontScale }))
-            }
-            onToggleScales={(showScales) => setSettings((s) => ({ ...s, showScales }))}
-            onToggleBigReadouts={(showBigReadouts) =>
-              setSettings((s) => ({ ...s, showBigReadouts }))
-            }
-            onTogglePinnedMetric={handleTogglePinnedMetric}
-            onToggleVisibleSlice={(useVisibleSlice) =>
-              setSettings((s) => ({ ...s, useVisibleSlice }))
-            }
-            onFilesDropped={(files) => void handleOpenFiles(files)}
-          />
+          {pipActive ? (
+            <div className="pip-placeholder">
+              <p>Waveform view is open in a floating Picture-in-Picture window.</p>
+              <button type="button" className="primary" onClick={handleReturnFromPip}>
+                Return to main window
+              </button>
+            </div>
+          ) : (
+            <ScopeViewport {...scopeViewportProps} />
+          )}
 
           {drawerOpen && !showFocusMode && (
             <div className="inspector-backdrop" aria-hidden="true" onClick={closeDrawer} />
@@ -4322,7 +5086,7 @@ export function App() {
             open={inspectorOpen && !showFocusMode}
             drawer={narrow}
             onClose={closeDrawer}
-            capture={activeCapture}
+            capture={measurementCapture}
             scale={resolvedScale}
             manualScale={settings.manualScale}
             plotMode={plotMode}
@@ -4331,6 +5095,8 @@ export function App() {
             fftConfig={fftConfig}
             fftResult={fftResult}
             useVisibleSlice={settings.useVisibleSlice}
+            eresConfig={eresConfig}
+            timeZeroMode={settings.timeZeroMode ?? "trigger"}
             theme={effectiveTheme}
             mathChannels={mathChannels}
             mathTraces={mathTraces}
@@ -4404,6 +5170,22 @@ export function App() {
         onCopyPng={() => void handleCopyPng()}
         onExportCsv={handleExportCsv}
         onToggleLog={() => toggleDiagnosticLog()}
+        folderSupported={galleryFolderSupported}
+        folderStatus={galleryFolderStatus}
+        folderName={galleryFolderName}
+        folderError={galleryFolderError}
+        unsyncedLocalCount={captures.filter((c) => !c.folderFilename).length}
+        onLinkFolder={() => void handleLinkGalleryFolder()}
+        onReconnectFolder={() => void handleReconnectGalleryFolder()}
+        onRefreshFolder={() => void handleRefreshGalleryFolder()}
+        onPushLocalToFolder={() => void handlePushLocalToFolder()}
+        onUnlinkFolder={() => void handleUnlinkGalleryFolder()}
+        projects={allProjects}
+        activeProject={settings.activeProject ?? null}
+        onActiveProjectChange={handleActiveProjectChange}
+        onCreateProject={handleCreateProject}
+        onRenameCapture={handleRenameCapture}
+        onMoveCapture={handleMoveCapture}
       />
 
       {logOpen && !showFocusMode && (
@@ -4520,6 +5302,10 @@ export function App() {
           }}
           firmwareConnection={firmwareConnectionRef.current}
           firmwareTransportBlock={firmwareTransportBlock}
+          legacySlotStatus={overlapsSlot && typeof legacySlot === "string" ? legacySlot : null}
+          downloadLegacySlot={overlapsSlot && legacySlot instanceof Uint8Array ? () =>
+            downloadBlob(new Blob([new Uint8Array(legacySlot)], { type: "application/octet-stream" }),
+              `fpga_legacy_slot_0_${timestampSlug()}.zwdump`) : undefined}
           firmwareBaudRestoreFailed={!!linkRef.current?.dmmBaudRestoreError}
           onRetryFirmwareBaudRestore={() => void handleRetryFirmwareBaudRestore()}
           suspended={connectionModalMode !== null}
@@ -4663,7 +5449,70 @@ export function App() {
         onClose={() => setTourOpen(false)}
         onLoadDemoTrace={handleLoadPhosphorDemo}
       />
+
+      <HelpModeOverlay active={helpMode} onExit={() => setHelpMode(false)} />
     </div>
+    {pip.pipContainer &&
+      createPortal(
+        <PipWindowContent
+          panes={pipPanes}
+          onTogglePane={handleTogglePipPane}
+          onReturnToMain={handleReturnFromPip}
+          canLive={canFocusLive}
+          liveActive={pollMode !== null}
+          liveLabel={focusLiveLabel}
+          liveStatus={
+            pollMode === "fpga" && liveWaveformStatus ? (
+              <>
+                {LIVE_ACQUISITION_LABELS[liveWaveformStatus.acquisition]}
+                {liveWaveformStatus.fps !== null && ` · ${liveWaveformStatus.fps.toFixed(1)} FPS`}
+              </>
+            ) : null
+          }
+          onToggleLive={() => void handleTogglePoll(focusLiveMode)}
+          canCaptureOrFreeze={canFocusCapture || canFocusFreeze}
+          captureLabel={canFocusFreeze ? "Freeze" : "Capture"}
+          onCaptureOrFreeze={() =>
+            void (canFocusFreeze ? handleFreezeLive() : handleCaptureFpga())
+          }
+          canResetZoom={canResetPipZoom}
+          onResetZoom={handleResetPipZoom}
+          waveformSlot={pipPanes.showWave ? <ScopeViewport {...scopeViewportProps} pipMode /> : null}
+          metricsSlot={
+            displayCapture ? (
+              <PinnedMetricsBar
+                capture={measurementCapture ?? displayCapture}
+                scale={resolvedScale}
+                plotMode={plotMode}
+                xyData={xyData}
+                fftResult={fftResult}
+                showCh1={showCh1}
+                showCh2={showCh2}
+                useVisibleSlice={settings.useVisibleSlice}
+                eresConfig={eresConfig}
+                theme={effectiveTheme}
+                mathTraces={mathTraces}
+                cursors={cursors}
+                pinnedMetrics={settings.pinnedMetrics ?? DEFAULT_PINNED_METRICS}
+                onToggleMetric={handleTogglePinnedMetric}
+              />
+            ) : null
+          }
+          connected={connected}
+          dmmStreaming={dmmStreaming}
+          dmmEnabledOnScope={miniDmmEnabledOnScope}
+          dmmValid={miniDmmValid}
+          dmmFullscreenOnScope={miniDmmFullscreenOnScope}
+          dmmLatest={dmmLatest}
+          dmmHistory={dmmHistory}
+          dmmUiHold={dmmUiHold}
+          dmmTare={dmmTare}
+          dmmShunt={dmmShunt}
+          onToggleDmmHold={() => setDmmUiHold((v) => !v)}
+          onDmmTareChange={setDmmTare}
+        />,
+        pip.pipContainer,
+      )}
     </>
   );
 }

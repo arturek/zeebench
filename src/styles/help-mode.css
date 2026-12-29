@@ -1,0 +1,138 @@
+.help-mode,
+.help-mode * {
+  cursor: help !important;
+}
+
+.help-mode [data-help-ignore],
+.help-mode [data-help-ignore] * {
+  cursor: pointer !important;
+}
+
+.help-overlay-layer {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 9998;
+}
+
+.help-overlay-layer .help-banner {
+  pointer-events: auto;
+}
+
+.help-highlight {
+  position: fixed;
+  z-index: 9998;
+  pointer-events: none;
+  border: 2px solid var(--accent);
+  border-radius: 6px;
+  background: var(--tour-ring-glow);
+  box-shadow: 0 0 0 2px var(--tour-ring-glow);
+}
+
+.help-pill {
+  position: fixed;
+  z-index: 9998;
+  pointer-events: none;
+  max-width: 320px;
+  padding: 3px 8px;
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #fff;
+  background: var(--accent-bg);
+  border-radius: 5px;
+  box-shadow: var(--tour-card-shadow);
+}
+
+.help-banner {
+  position: fixed;
+  z-index: 9999;
+  top: 48px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100vw - 16px);
+  padding: 6px 12px;
+  font-size: 12px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-hi);
+  border-radius: 8px;
+  box-shadow: var(--tour-card-shadow);
+}
+
+.help-banner a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.help-banner a:hover {
+  text-decoration: underline;
+}
+
+.connection-bar button.help-mode-trigger {
+  min-width: 26px;
+  padding-inline: 8px;
+  font-weight: 800;
+}
+
+.connection-bar button.help-mode-trigger.active {
+  color: #fff;
+  background: var(--accent-bg);
+  border-color: var(--accent);
+}
+
+.popover-help-footer {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.popover-help-btn {
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.popover-help-btn:hover {
+  color: var(--text);
+  border-color: var(--border-hi);
+  background: var(--btn-hover);
+}
+
+.modal-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.help-icon-btn {
+  min-width: 26px;
+  padding-inline: 8px;
+  font-weight: 800;
+  color: var(--muted);
+}
+
+.help-icon-btn:hover {
+  color: var(--text);
+}
