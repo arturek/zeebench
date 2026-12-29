@@ -3,28 +3,38 @@ import { DEFAULT_MANUAL_SCALE, type CaptureItem } from "../model/capture.ts";
 import { crc32 } from "../protocol/crc.ts";
 import {
   buildCaptureFilename,
+  buildRenamedBasename,
   deleteCaptureFromFolder,
+  ensureProjectDirectory,
+  joinFolderPath,
   reconcileFolderCaptures,
+  renameOrMoveCaptureInFolder,
+  sanitizeProjectName,
   scanGalleryFolder,
+  splitFolderPath,
   writeCaptureToFolder,
-  type GalleryDirectoryEntry,
   type GalleryDirectoryHandle,
   type GalleryFileHandle,
 } from "./gallery-folder.ts";
 
-function createMockDirectory(name = "MockGallery"): {
+interface MockDirNode {
+  files: Map<string, Uint8Array>;
+  subdirs: Map<string, MockDirNode>;
+}
+
+function createMockDirectory(
+  name = "MockGallery",
+  node: MockDirNode = { files: new Map(), subdirs: new Map() },
+): {
   handle: GalleryDirectoryHandle;
   files: Map<string, Uint8Array>;
-  dirs: Set<string>;
+  subdirs: Map<string, MockDirNode>;
 } {
-  const files = new Map<string, Uint8Array>();
-  const dirs = new Set<string>();
-
-  const makeFileHandle = (fileName: string): GalleryFileHandle => ({
+  const makeFileHandle = (target: MockDirNode, fileName: string): GalleryFileHandle => ({
     kind: "file",
     name: fileName,
     getFile: async () => {
-      const data = files.get(fileName);
+      const data = target.files.get(fileName);
       if (!data) {
         const err = new Error(`File not found: ${fileName}`);
         err.name = "NotFoundError";
@@ -58,44 +68,61 @@ function createMockDirectory(name = "MockGallery"): {
             merged.set(chunk, offset);
             offset += chunk.byteLength;
           }
-          files.set(fileName, merged);
+          target.files.set(fileName, merged);
         },
       };
     },
   });
 
-  const handle: GalleryDirectoryHandle = {
+  const makeDirHandle = (dirName: string, target: MockDirNode): GalleryDirectoryHandle => ({
     kind: "directory",
-    name,
-    async *values(): AsyncIterableIterator<GalleryFileHandle | GalleryDirectoryEntry> {
-      for (const dirName of dirs) {
-        yield { kind: "directory", name: dirName };
+    name: dirName,
+    async *values(): AsyncIterableIterator<GalleryFileHandle | GalleryDirectoryHandle> {
+      for (const [subName, subNode] of target.subdirs.entries()) {
+        yield makeDirHandle(subName, subNode);
       }
-      for (const fileName of files.keys()) {
-        yield makeFileHandle(fileName);
+      for (const fileName of target.files.keys()) {
+        yield makeFileHandle(target, fileName);
       }
     },
     getFileHandle: async (fileName: string, options?: { create?: boolean }) => {
-      if (!files.has(fileName)) {
+      if (!target.files.has(fileName)) {
         if (!options?.create) {
           const err = new Error(`File not found: ${fileName}`);
           err.name = "NotFoundError";
           throw err;
         }
-        files.set(fileName, new Uint8Array(0));
+        target.files.set(fileName, new Uint8Array(0));
       }
-      return makeFileHandle(fileName);
+      return makeFileHandle(target, fileName);
     },
-    removeEntry: async (fileName: string) => {
-      if (!files.delete(fileName)) {
-        const err = new Error(`File not found: ${fileName}`);
+    getDirectoryHandle: async (subName: string, options?: { create?: boolean }) => {
+      let sub = target.subdirs.get(subName);
+      if (!sub) {
+        if (!options?.create) {
+          const err = new Error(`Directory not found: ${subName}`);
+          err.name = "NotFoundError";
+          throw err;
+        }
+        sub = { files: new Map(), subdirs: new Map() };
+        target.subdirs.set(subName, sub);
+      }
+      return makeDirHandle(subName, sub);
+    },
+    removeEntry: async (entryName: string) => {
+      if (!target.files.delete(entryName) && !target.subdirs.delete(entryName)) {
+        const err = new Error(`Entry not found: ${entryName}`);
         err.name = "NotFoundError";
         throw err;
       }
     },
-  };
+  });
 
-  return { handle, files, dirs };
+  return {
+    handle: makeDirHandle(name, node),
+    files: node.files,
+    subdirs: node.subdirs,
+  };
 }
 
 function makeWaveformCapture(overrides: Partial<CaptureItem> = {}): CaptureItem {
@@ -144,6 +171,19 @@ function buildValidZwShot(width = 2, height = 2): Uint8Array {
 }
 
 describe("gallery-folder", () => {
+  it("sanitizes project names, splits/joins paths, and builds renamed basenames", () => {
+    expect(sanitizeProjectName('  Power: Supply/Rev*1?  ')).toBe("Power Supply Rev 1");
+    expect(sanitizeProjectName("..")).toBe("");
+    expect(sanitizeProjectName("   ")).toBe("");
+    expect(splitFolderPath("PSU/test.zbs")).toEqual({ project: "PSU", basename: "test.zbs" });
+    expect(splitFolderPath("test.zbs")).toEqual({ basename: "test.zbs" });
+    expect(joinFolderPath("PSU", "test.zbs")).toBe("PSU/test.zbs");
+    expect(joinFolderPath(undefined, "test.zbs")).toBe("test.zbs");
+    expect(buildRenamedBasename("Rail Ripple 5V", "old.zbs")).toBe("Rail Ripple 5V.zbs");
+    expect(buildRenamedBasename("Rail Ripple 5V.zbs", "old.zbs")).toBe("Rail Ripple 5V.zbs");
+    expect(buildRenamedBasename("///", "old.zwshot")).toBe("capture.zwshot");
+  });
+
   it("builds safe, deterministic filenames for OneDrive/Google Drive", () => {
     const cap = makeWaveformCapture({
       title: 'CH1: Test/Wave*?"<>|  Very Long Title Exceeding Forty Eight Characters Easily',
@@ -193,18 +233,91 @@ describe("gallery-folder", () => {
     expect(scan.warnings).toEqual([]);
     expect(scan.captures).toHaveLength(2);
     expect(scan.captures[0]?.folderFilename).toBe(wRes.filename);
+    expect(scan.captures[0]?.project).toBeUndefined();
     expect(scan.captures[0]?.ch1?.kind).toBe("raw");
     expect(scan.captures[1]?.folderFilename).toBe(lRes.filename);
     expect(scan.captures[1]?.kind).toBe("lcd-screenshot");
   });
 
-  it("skips dotfiles, subdirectories, and unrelated extensions and reuses cached items", async () => {
-    const { handle, files, dirs } = createMockDirectory();
+  it("scans project subfolders including empty ones and deletes nested files", async () => {
+    const { handle, subdirs } = createMockDirectory();
+    expect((await ensureProjectDirectory(handle, "EmptyProject")).ok).toBe(true);
+
+    const projCap = makeWaveformCapture({
+      id: "proj-0001-11223344",
+      title: "Gate Drive",
+      project: "Inverter",
+    });
+    const wRes = await writeCaptureToFolder(handle, projCap, DEFAULT_MANUAL_SCALE);
+    expect(wRes.ok).toBe(true);
+    expect(wRes.filename?.startsWith("Inverter/")).toBe(true);
+
+    const scan = await scanGalleryFolder(handle, { deviceVariant: "dso3d12" });
+    expect(scan.projects).toEqual(["EmptyProject", "Inverter"]);
+    expect(scan.captures).toHaveLength(1);
+    expect(scan.captures[0]?.project).toBe("Inverter");
+    expect(scan.captures[0]?.folderFilename).toBe(wRes.filename);
+
+    expect(await deleteCaptureFromFolder(handle, wRes.filename!)).toEqual({ ok: true });
+    expect(subdirs.get("Inverter")?.files.size).toBe(0);
+  });
+
+  it("renames .zbs captures, updates embedded title, rejects collisions, and moves between projects", async () => {
+    const { handle, files, subdirs } = createMockDirectory();
+    const cap1 = makeWaveformCapture({ id: "ren-0001-aaaa1111", title: "Original" });
+    const w1 = await writeCaptureToFolder(handle, cap1, DEFAULT_MANUAL_SCALE);
+    expect(w1.ok && w1.filename).toBeTruthy();
+
+    const cap2 = makeWaveformCapture({ id: "ren-0002-bbbb2222", title: "Existing" });
+    await handle.getFileHandle("Existing.zbs", { create: true });
+    files.set("Existing.zbs", new Uint8Array([1]));
+
+    const collision = await renameOrMoveCaptureInFolder(handle, {
+      capture: { ...cap1, title: "Existing" },
+      oldRelativePath: w1.filename!,
+      newProject: undefined,
+      newBasename: "Existing.zbs",
+      manualScale: DEFAULT_MANUAL_SCALE,
+    });
+    expect(collision.ok).toBe(false);
+    expect(collision.error).toContain("already exists");
+
+    const renamed = await renameOrMoveCaptureInFolder(handle, {
+      capture: { ...cap1, title: "Renamed Wave" },
+      oldRelativePath: w1.filename!,
+      newProject: undefined,
+      newBasename: "Renamed Wave.zbs",
+      manualScale: DEFAULT_MANUAL_SCALE,
+    });
+    expect(renamed).toEqual({ ok: true, filename: "Renamed Wave.zbs" });
+    expect(files.has(w1.filename!)).toBe(false);
+    expect(files.has("Renamed Wave.zbs")).toBe(true);
+
+    const moved = await renameOrMoveCaptureInFolder(handle, {
+      capture: { ...cap1, title: "Renamed Wave", project: "Bench A" },
+      oldRelativePath: "Renamed Wave.zbs",
+      newProject: "Bench A",
+      newBasename: "Renamed Wave.zbs",
+      manualScale: DEFAULT_MANUAL_SCALE,
+    });
+    expect(moved).toEqual({ ok: true, filename: "Bench A/Renamed Wave.zbs" });
+    expect(files.has("Renamed Wave.zbs")).toBe(false);
+    expect(subdirs.get("Bench A")?.files.has("Renamed Wave.zbs")).toBe(true);
+
+    const scan = await scanGalleryFolder(handle, { deviceVariant: "dso3d12" });
+    const loaded = scan.captures.find((c) => c.folderFilename === "Bench A/Renamed Wave.zbs");
+    expect(loaded?.title).toBe("Renamed Wave");
+    expect(loaded?.project).toBe("Bench A");
+    expect(cap2.id).toBeTruthy();
+  });
+
+  it("skips dotfiles and unrelated extensions and reuses cached items", async () => {
+    const { handle, files, subdirs } = createMockDirectory();
     const waveform = makeWaveformCapture();
     const wRes = await writeCaptureToFolder(handle, waveform, DEFAULT_MANUAL_SCALE);
     expect(wRes.filename).toBeDefined();
 
-    dirs.add("Subfolder");
+    subdirs.set(".hiddenDir", { files: new Map([["x.zbs", new Uint8Array([1])]]), subdirs: new Map() });
     files.set(".hidden.zbs", new Uint8Array([1, 2, 3]));
     files.set("firmware.fls", new Uint8Array([1, 2, 3]));
     files.set("image.png", new Uint8Array([1, 2, 3]));
@@ -219,6 +332,7 @@ describe("gallery-folder", () => {
       existingByFilename,
     });
     expect(scan.captures).toEqual([cached]);
+    expect(scan.projects).toEqual([]);
     expect(scan.warnings).toHaveLength(1);
     expect(scan.warnings[0]).toContain("broken.zbs");
   });

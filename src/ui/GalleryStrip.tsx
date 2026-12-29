@@ -1,3 +1,4 @@
+import { getHelpTopic, openHelpTopic } from "../help/topics.ts";
 import { CAPTURE_FILE_ACCEPT } from "../parsers/detect.ts";
 import { useEffect, useRef, useState } from "react";
 import { normalizeSaveFormat, type SaveFormat } from "../storage/db.ts";
@@ -47,9 +48,16 @@ export interface GalleryStripProps {
   onRefreshFolder: () => void;
   onPushLocalToFolder: () => void;
   onUnlinkFolder: () => void;
+  projects: readonly string[];
+  activeProject: string | null;
+  onActiveProjectChange: (project: string | null) => void;
+  onCreateProject: (name: string) => Promise<{ ok: boolean; name?: string; error?: string }>;
+  onRenameCapture: (id: string, newTitle: string) => Promise<{ ok: boolean; error?: string }>;
+  onMoveCapture: (id: string, targetProject: string | null) => Promise<{ ok: boolean; error?: string }>;
 }
 
 const galleryFilters = ["All", "FPGA", "LCD", "Other"] as const;
+let undoHighlightShownThisSession = false;
 const captureTimeFormat = new Intl.DateTimeFormat(undefined, {
   month: "2-digit",
   day: "2-digit",
@@ -80,14 +88,84 @@ function tagFor(cap: CaptureItem): { label: string; cls: string; detail: string 
   return { label: "FPGA", cls: "", detail: `${getSampleCount(cap).toLocaleString()} pts` };
 }
 
+function FolderIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.8h4.5A1.5 1.5 0 0 1 14 6.3v5.2A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z" />
+    </svg>
+  );
+}
+
+function FolderPlusIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.8h4.5A1.5 1.5 0 0 1 14 6.3v5.2A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z" />
+      <path d="M8 7.5v3.5M6.25 9.25h3.5" />
+    </svg>
+  );
+}
+
+function UploadToFolderIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M8 11V3.5M5 6.5 8 3.5l3 3" />
+      <path d="M2.5 11.5v1.2A1.3 1.3 0 0 0 3.8 14h8.4a1.3 1.3 0 0 0 1.3-1.3v-1.2" />
+    </svg>
+  );
+}
+
+function RefreshIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9" />
+      <path d="M13.5 3v3.2h-3.2" />
+    </svg>
+  );
+}
+
+function FolderSwitchIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.8h4.5A1.5 1.5 0 0 1 14 6.3v5.2A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z" />
+      <path d="M6.2 9h3.6M8.3 7.4 10 9l-1.7 1.6" />
+    </svg>
+  );
+}
+
+function UnlinkIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M9.5 6.5 11.2 4.8a2.3 2.3 0 1 1 3.3 3.3l-1.7 1.7" />
+      <path d="M6.5 9.5 4.8 11.2a2.3 2.3 0 1 1-3.3-3.3l1.7-1.7" />
+      <path d="M3 3l10 10" />
+    </svg>
+  );
+}
+
+function LinkIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2-2a2.6 2.6 0 0 0-3.7-3.7L7.6 4.7" />
+      <path d="M9.2 6.8a2.6 2.6 0 0 0-3.7 0l-2 2a2.6 2.6 0 0 0 3.7 3.7l1.2-1.2" />
+    </svg>
+  );
+}
+
+function UndoIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3.5 6.5H10a3.5 3.5 0 0 1 0 7H7" />
+      <path d="M6 4 3.5 6.5 6 9" />
+    </svg>
+  );
+}
+
 function StorageLocationIcon({ folderFilename }: { folderFilename?: string }) {
   if (folderFilename) {
     const label = `Saved in linked folder (${folderFilename})`;
     return (
       <span className="gallery-storage-icon folder" title={label} aria-label={label}>
-        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.8h4.5A1.5 1.5 0 0 1 14 6.3v5.2A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z" />
-        </svg>
+        <FolderIcon />
       </span>
     );
   }
@@ -107,6 +185,16 @@ export function GalleryStrip(props: GalleryStripProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const closeGalleryRef = useRef<HTMLButtonElement>(null);
   const [filter, setFilter] = useState<(typeof galleryFilters)[number]>("All");
+  const [projectFilter, setProjectFilter] = useState<string>(() => props.activeProject ?? "__all__");
+  const [creatingProject, setCreatingProject] = useState(false);
+  const [newProjectName, setNewProjectName] = useState("");
+  const [projectActionError, setProjectActionError] = useState<string | null>(null);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [renameBusy, setRenameBusy] = useState(false);
+  const [movingId, setMovingId] = useState<string | null>(null);
+  const [moveBusy, setMoveBusy] = useState(false);
+  const [highlightUndo, setHighlightUndo] = useState(false);
   const [search, setSearch] = useState("");
   const { captures } = props;
   const showSearch = captures.length > 6;
@@ -117,7 +205,14 @@ export function GalleryStrip(props: GalleryStripProps) {
     : `Gallery (${selectedIndex + 1}/${captures.length})`;
   const visibleCaptures = captures.map((cap, index) => ({ cap, index })).filter(({ cap }) => {
     const type = cap.kind === "fpga-dump" ? "FPGA" : cap.kind === "lcd-screenshot" ? "LCD" : "Other";
-    return (filter === "All" || type === filter) &&
+    const matchesProject =
+      projectFilter === "__all__"
+        ? true
+        : projectFilter === "__root__"
+          ? !cap.project
+          : cap.project === projectFilter;
+    return matchesProject &&
+      (filter === "All" || type === filter) &&
       (!query || cap.title.toLowerCase().includes(query) || cap.deviceModel.toLowerCase().includes(query));
   });
   const unread = props.unreadFpgaDiagnostics;
@@ -130,10 +225,73 @@ export function GalleryStrip(props: GalleryStripProps) {
     if (captures.length === 0) setFilter("All");
   }, [captures.length, showSearch]);
 
+  useEffect(() => {
+    if (projectFilter !== "__all__" && projectFilter !== "__root__" && !props.projects.includes(projectFilter)) {
+      setProjectFilter("__all__");
+    }
+  }, [projectFilter, props.projects]);
+
+  useEffect(() => {
+    if (!props.undoLabel || undoHighlightShownThisSession) return;
+    undoHighlightShownThisSession = true;
+    setHighlightUndo(true);
+    const timer = window.setTimeout(() => setHighlightUndo(false), 1600);
+    return () => window.clearTimeout(timer);
+  }, [props.undoLabel]);
+
+  const submitNewProject = async (): Promise<void> => {
+    setProjectActionError(null);
+    const res = await props.onCreateProject(newProjectName);
+    if (!res.ok) {
+      setProjectActionError(res.error ?? "Failed to create project.");
+      return;
+    }
+    if (res.name) setProjectFilter(res.name);
+    setNewProjectName("");
+    setCreatingProject(false);
+  };
+
+  const submitRename = async (id: string): Promise<void> => {
+    if (renameBusy) return;
+    setProjectActionError(null);
+    setRenameBusy(true);
+    try {
+      const res = await props.onRenameCapture(id, renameDraft);
+      if (!res.ok) {
+        setProjectActionError(res.error ?? "Failed to rename capture.");
+        return;
+      }
+      setRenamingId(null);
+      setRenameDraft("");
+    } finally {
+      setRenameBusy(false);
+    }
+  };
+
+  const submitMove = async (id: string, value: string): Promise<void> => {
+    if (moveBusy) return;
+    setProjectActionError(null);
+    setMoveBusy(true);
+    try {
+      const targetProject = value === "__root__" ? null : value;
+      const res = await props.onMoveCapture(id, targetProject);
+      if (!res.ok) {
+        setProjectActionError(res.error ?? "Failed to move capture.");
+        return;
+      }
+      setMovingId(null);
+    } finally {
+      setMoveBusy(false);
+    }
+  };
+
   const renderUndoControls = (onUndo: () => void) => props.undoLabel && (
     <>
       <span role="status" title={props.undoLabel}>Removed {props.undoLabel}</span>
-      <button type="button" onClick={onUndo}>Undo</button>
+      <button type="button" className="gallery-icon-btn" onClick={onUndo}>
+        <UndoIcon />
+        <span>Undo</span>
+      </button>
     </>
   );
 
@@ -144,6 +302,7 @@ export function GalleryStrip(props: GalleryStripProps) {
           <ViewportPopover
             label={galleryLabel}
             help="gallery"
+            showHelpButton={false}
             tour={props.folderSupported || props.folderStatus !== "unlinked" ? "gallery-folder" : undefined}
             trigger={<>{galleryLabel} <span aria-hidden="true">▴</span></>}
             panelClassName="gallery-popover"
@@ -171,14 +330,97 @@ export function GalleryStrip(props: GalleryStripProps) {
                       onChange={(event) => setSearch(event.currentTarget.value)}
                     />
                   )}
-                  <button ref={closeGalleryRef} type="button" aria-label="Close Gallery" onClick={close}>×</button>
+                  <div className="gallery-popover-head-actions">
+                    <button
+                      type="button"
+                      className="popover-help-btn"
+                      title={`Open ${getHelpTopic("gallery").title} help`}
+                      onClick={() => openHelpTopic(getHelpTopic("gallery"))}
+                    >
+                      ? Help
+                    </button>
+                    <button ref={closeGalleryRef} type="button" aria-label="Close Gallery" onClick={close}>×</button>
+                  </div>
                   {props.undoLabel && (
-                    <div className="gallery-undo">
+                    <div className={highlightUndo ? "gallery-undo gallery-undo-flash" : "gallery-undo"}>
                       {renderUndoControls(() => {
                         closeGalleryRef.current?.focus();
                         props.onUndoDelete();
                       })}
                     </div>
+                  )}
+                </div>
+                <div className="gallery-project-bar">
+                  <label className="gallery-project-field">
+                    <FolderIcon />
+                    <span>Project</span>
+                    <select
+                      aria-label="Project (filters list and sets destination for new traces)"
+                      title="Filter by project; when a project is selected, new traces are saved into it"
+                      value={projectFilter}
+                      onChange={(event) => {
+                        const v = event.currentTarget.value;
+                        setProjectFilter(v);
+                        props.onActiveProjectChange(v === "__all__" || v === "__root__" ? null : v);
+                      }}
+                    >
+                      <option value="__all__">All projects</option>
+                      <option value="__root__">Root (unfiled)</option>
+                      {props.projects.map((p) => (
+                        <option key={p} value={p}>{p}</option>
+                      ))}
+                    </select>
+                  </label>
+                  {creatingProject ? (
+                    <div className="gallery-project-create">
+                      <input
+                        type="text"
+                        autoFocus
+                        aria-label="New project name"
+                        placeholder="Project name…"
+                        value={newProjectName}
+                        onChange={(event) => setNewProjectName(event.currentTarget.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") {
+                            event.preventDefault();
+                            void submitNewProject();
+                          } else if (event.key === "Escape") {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            setCreatingProject(false);
+                            setNewProjectName("");
+                            setProjectActionError(null);
+                          }
+                        }}
+                      />
+                      <button type="button" onClick={() => void submitNewProject()}>Add</button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCreatingProject(false);
+                          setNewProjectName("");
+                          setProjectActionError(null);
+                        }}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="gallery-icon-btn"
+                      onClick={() => {
+                        setCreatingProject(true);
+                        setProjectActionError(null);
+                      }}
+                      title="Create a new project (subfolder in a linked folder)"
+                    >
+                      <FolderPlusIcon />
+                      <span>Project</span>
+                    </button>
+                  )}
+                  {projectActionError && (
+                    <p className="gallery-folder-error" role="alert">{projectActionError}</p>
                   )}
                 </div>
                 <div className="gallery-grid">
@@ -188,48 +430,195 @@ export function GalleryStrip(props: GalleryStripProps) {
                     </p>
                   ) : visibleCaptures.length === 0 ? (
                     <div className="gallery-empty">
-                      No captures match the current filters.
-                      <button type="button" onClick={() => {
-                        closeGalleryRef.current?.focus();
-                        setFilter("All");
-                        setSearch("");
-                      }}>Clear filter</button>
+                      {projectFilter !== "__all__" && filter === "All" && !query ? (
+                        <>
+                          {projectFilter === "__root__"
+                            ? "No unfiled captures in Root."
+                            : `No captures in "${projectFilter}" yet. New traces will be saved here.`}
+                          <button type="button" onClick={() => {
+                            closeGalleryRef.current?.focus();
+                            setProjectFilter("__all__");
+                            props.onActiveProjectChange(null);
+                          }}>Show all projects</button>
+                        </>
+                      ) : (
+                        <>
+                          No captures match the current filters.
+                          <button type="button" onClick={() => {
+                            closeGalleryRef.current?.focus();
+                            setFilter("All");
+                            setProjectFilter("__all__");
+                            props.onActiveProjectChange(null);
+                            setSearch("");
+                          }}>Clear filter</button>
+                        </>
+                      )}
                     </div>
                   ) : visibleCaptures.map(({ cap, index }) => {
                     const tag = tagFor(cap);
                     const selected = index === selectedIndex;
                     const timestamp = new Date(cap.createdAt);
+                    const isRenaming = renamingId === cap.id;
+                    const isMoving = movingId === cap.id;
                     return (
                       <div key={cap.id} className={`gallery-card${selected ? " selected" : ""}`}>
-                        <button
-                          type="button"
-                          className="gallery-card-select"
-                          aria-pressed={selected}
-                          onClick={() => props.onSelect(cap.id)}
-                        >
-                          <span className="gallery-card-text">
-                            <span className="gallery-card-title">
-                              <span className={`thumb-tag ${tag.cls}`}>{tag.label}</span>
-                              <StorageLocationIcon folderFilename={cap.folderFilename} />
-                              <span>#{index + 1}</span>
-                              <span title={cap.folderFilename ? `${cap.title} (${cap.folderFilename})` : cap.title}>{cap.title}</span>
-                            </span>
-                            <span className="gallery-card-detail">
-                              {tag.detail}
-                              {!Number.isNaN(timestamp.getTime()) && (
-                                <> · <time dateTime={timestamp.toISOString()}>{captureTimeFormat.format(timestamp)}</time></>
+                        {isRenaming ? (
+                          <div className="gallery-inline-edit">
+                            <input
+                              type="text"
+                              autoFocus
+                              disabled={renameBusy}
+                              aria-label={`New name for ${cap.title}`}
+                              value={renameDraft}
+                              onChange={(event) => setRenameDraft(event.currentTarget.value)}
+                              onKeyDown={(event) => {
+                                if (event.key === "Enter") {
+                                  event.preventDefault();
+                                  void submitRename(cap.id);
+                                } else if (event.key === "Escape") {
+                                  event.preventDefault();
+                                  event.stopPropagation();
+                                  setRenamingId(null);
+                                  setRenameDraft("");
+                                  setProjectActionError(null);
+                                }
+                              }}
+                            />
+                            <button
+                              type="button"
+                              className="gallery-card-action"
+                              disabled={renameBusy}
+                              aria-label="Save name"
+                              title="Save name"
+                              onClick={() => void submitRename(cap.id)}
+                            >
+                              ✓
+                            </button>
+                            <button
+                              type="button"
+                              className="gallery-card-action"
+                              disabled={renameBusy}
+                              aria-label="Cancel rename"
+                              title="Cancel rename"
+                              onClick={() => {
+                                setRenamingId(null);
+                                setRenameDraft("");
+                                setProjectActionError(null);
+                              }}
+                            >
+                              ×
+                            </button>
+                          </div>
+                        ) : isMoving ? (
+                          <div className="gallery-inline-edit">
+                            <select
+                              autoFocus
+                              disabled={moveBusy}
+                              aria-label={`Move ${cap.title} to project`}
+                              value={cap.project ?? "__root__"}
+                              onChange={(event) => void submitMove(cap.id, event.currentTarget.value)}
+                              onKeyDown={(event) => {
+                                if (event.key === "Escape") {
+                                  event.preventDefault();
+                                  event.stopPropagation();
+                                  setMovingId(null);
+                                  setProjectActionError(null);
+                                }
+                              }}
+                            >
+                              <option value="__root__">Root (unfiled)</option>
+                              {props.projects.map((p) => (
+                                <option key={p} value={p}>{p}</option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              className="gallery-card-action"
+                              disabled={moveBusy}
+                              aria-label="Cancel move"
+                              title="Cancel move"
+                              onClick={() => {
+                                setMovingId(null);
+                                setProjectActionError(null);
+                              }}
+                            >
+                              ×
+                            </button>
+                          </div>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              className="gallery-card-select"
+                              aria-pressed={selected}
+                              onClick={() => props.onSelect(cap.id)}
+                            >
+                              <span className="gallery-card-text">
+                                <span className="gallery-card-title">
+                                  <span className={`thumb-tag ${tag.cls}`}>{tag.label}</span>
+                                  <StorageLocationIcon folderFilename={cap.folderFilename} />
+                                  <span>#{index + 1}</span>
+                                  <span title={cap.folderFilename ? `${cap.title} (${cap.folderFilename})` : cap.title}>{cap.title}</span>
+                                </span>
+                                <span className="gallery-card-detail">
+                                  {cap.project && <span className="gallery-project-pill">{cap.project}</span>}
+                                  {tag.detail}
+                                  {!Number.isNaN(timestamp.getTime()) && (
+                                    <> · <time dateTime={timestamp.toISOString()}>{captureTimeFormat.format(timestamp)}</time></>
+                                  )}
+                                </span>
+                              </span>
+                              {cap.kind !== "lcd-screenshot" && getSampleCount(cap) > 0 && (
+                                <GalleryWaveformPreview capture={cap} theme={props.theme}
+                                  ch1Color={props.ch1Color} ch2Color={props.ch2Color} />
                               )}
-                            </span>
-                          </span>
-                          {cap.kind !== "lcd-screenshot" && getSampleCount(cap) > 0 && (
-                            <GalleryWaveformPreview capture={cap} theme={props.theme}
-                              ch1Color={props.ch1Color} ch2Color={props.ch2Color} />
-                          )}
-                        </button>
-                        <button type="button" className="thumb-del" aria-label={`Remove ${cap.title}`} onClick={() => {
-                          closeGalleryRef.current?.focus();
-                          props.onDelete(cap.id);
-                        }}>×</button>
+                            </button>
+                            <div className="gallery-card-actions">
+                              <button
+                                type="button"
+                                className="gallery-card-action"
+                                aria-label={`Rename ${cap.title}`}
+                                title="Rename"
+                                onClick={() => {
+                                  setMovingId(null);
+                                  setRenamingId(cap.id);
+                                  setRenameDraft(cap.title);
+                                  setProjectActionError(null);
+                                }}
+                              >
+                                <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                  <path d="M11.5 2.5a1.5 1.5 0 0 1 2.1 2.1L5.2 13 2 14l1-3.2z" />
+                                </svg>
+                              </button>
+                              <button
+                                type="button"
+                                className="gallery-card-action"
+                                aria-label={`Move ${cap.title} to project`}
+                                title="Move to project"
+                                onClick={() => {
+                                  setRenamingId(null);
+                                  setMovingId(cap.id);
+                                  setProjectActionError(null);
+                                }}
+                              >
+                                <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                  <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.8h4.5A1.5 1.5 0 0 1 14 6.3v5.2A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z" />
+                                  <path d="M6.5 9h3.5M8.5 7.5 10 9l-1.5 1.5" />
+                                </svg>
+                              </button>
+                              <button
+                                type="button"
+                                className="thumb-del"
+                                aria-label={`Remove ${cap.title}`}
+                                title={cap.folderFilename ? "Remove (also deletes file from linked folder)" : "Remove"}
+                                onClick={() => {
+                                  closeGalleryRef.current?.focus();
+                                  props.onDelete(cap.id);
+                                }}
+                              >×</button>
+                            </div>
+                          </>
+                        )}
                       </div>
                     );
                   })}
@@ -237,28 +626,52 @@ export function GalleryStrip(props: GalleryStripProps) {
                 {props.folderStatus === "connected" || props.folderStatus === "syncing" ? (
                   <div className="gallery-folder-bar connected" role="status">
                     <span className="gallery-folder-label">
-                      Folder: <strong title={props.folderName ?? undefined}>{props.folderName ?? "Linked"}</strong>
+                      <span className="gallery-storage-icon folder"><FolderIcon /></span>
+                      <strong title={props.folderName ?? undefined}>{props.folderName ?? "Linked"}</strong>
                       {props.folderStatus === "syncing" && " · Syncing…"}
                     </span>
                     <div className="gallery-folder-actions">
                       {props.unsyncedLocalCount > 0 && (
                         <button
                           type="button"
+                          className="gallery-icon-btn"
                           disabled={props.folderStatus === "syncing"}
                           onClick={props.onPushLocalToFolder}
                           title="Save browser-only captures into the linked folder"
                         >
-                          Save {props.unsyncedLocalCount} local
+                          <UploadToFolderIcon />
+                          <span>Save {props.unsyncedLocalCount} local</span>
                         </button>
                       )}
-                      <button type="button" disabled={props.folderStatus === "syncing"} onClick={props.onRefreshFolder}>
-                        Refresh
+                      <button
+                        type="button"
+                        className="gallery-icon-btn"
+                        disabled={props.folderStatus === "syncing"}
+                        aria-label="Refresh linked folder"
+                        title="Refresh folder"
+                        onClick={props.onRefreshFolder}
+                      >
+                        <RefreshIcon />
                       </button>
-                      <button type="button" disabled={props.folderStatus === "syncing"} onClick={props.onLinkFolder}>
-                        Change…
+                      <button
+                        type="button"
+                        className="gallery-icon-btn"
+                        disabled={props.folderStatus === "syncing"}
+                        aria-label="Change linked folder"
+                        title="Change folder…"
+                        onClick={props.onLinkFolder}
+                      >
+                        <FolderSwitchIcon />
                       </button>
-                      <button type="button" disabled={props.folderStatus === "syncing"} onClick={props.onUnlinkFolder}>
-                        Unlink
+                      <button
+                        type="button"
+                        className="gallery-icon-btn"
+                        disabled={props.folderStatus === "syncing"}
+                        aria-label="Unlink folder"
+                        title="Unlink folder (keeps files on disk)"
+                        onClick={props.onUnlinkFolder}
+                      >
+                        <UnlinkIcon />
                       </button>
                     </div>
                     {props.folderError && (
@@ -268,11 +681,23 @@ export function GalleryStrip(props: GalleryStripProps) {
                 ) : props.folderStatus === "needs-permission" ? (
                   <div className="gallery-folder-bar pending" role="status">
                     <span className="gallery-folder-label">
-                      Folder: <strong title={props.folderName ?? undefined}>{props.folderName ?? "Linked"}</strong> — reconnect to sync
+                      <span className="gallery-storage-icon"><FolderIcon /></span>
+                      <strong title={props.folderName ?? undefined}>{props.folderName ?? "Linked"}</strong> — reconnect to sync
                     </span>
                     <div className="gallery-folder-actions">
-                      <button type="button" onClick={props.onReconnectFolder}>Reconnect</button>
-                      <button type="button" onClick={props.onUnlinkFolder}>Unlink</button>
+                      <button type="button" className="gallery-icon-btn" onClick={props.onReconnectFolder}>
+                        <LinkIcon />
+                        <span>Reconnect</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="gallery-icon-btn"
+                        aria-label="Unlink folder"
+                        title="Unlink folder (keeps files on disk)"
+                        onClick={props.onUnlinkFolder}
+                      >
+                        <UnlinkIcon />
+                      </button>
                     </div>
                     {props.folderError && (
                       <p className="gallery-folder-error" role="alert">{props.folderError}</p>
@@ -286,10 +711,12 @@ export function GalleryStrip(props: GalleryStripProps) {
                     {props.folderSupported && (
                       <button
                         type="button"
+                        className="gallery-icon-btn"
                         onClick={props.onLinkFolder}
                         title="Link a local, Google Drive, or OneDrive folder to save and load gallery captures"
                       >
-                        Link Folder…
+                        <LinkIcon />
+                        <span>Link Folder…</span>
                       </button>
                     )}
                     {props.folderError && (

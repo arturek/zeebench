@@ -68,7 +68,7 @@ import {
   type TransportMode,
 } from "../transport/platform.ts";
 
-import type { GalleryDirectoryHandle } from "./gallery-folder.ts";
+import { sanitizeProjectName, type GalleryDirectoryHandle } from "./gallery-folder.ts";
 
 const DB_NAME = "zeebench-v1";
 const DB_VERSION = 2;
@@ -89,6 +89,8 @@ export function normalizeSaveFormat(value: unknown): SaveFormat {
 
 export interface AppSettings {
   defaultSaveFormat: SaveFormat;
+  projects: string[];
+  activeProject: string | null;
   deviceFamily: DeviceFamily;
   whatsNewDevices: ReleaseDevice[];
   transportMode: TransportMode | null;
@@ -134,6 +136,8 @@ export interface AppSettings {
 
 export const DEFAULT_SETTINGS: AppSettings = {
   defaultSaveFormat: "zbs",
+  projects: [],
+  activeProject: null,
   deviceFamily: "auto",
   whatsNewDevices: [],
   transportMode: null,
@@ -177,6 +181,28 @@ export const DEFAULT_SETTINGS: AppSettings = {
   // Start fresh profiles without a backlog for features that are already available.
   seenFeatureIds: featureIds(withPreviewFeatures(releases)),
 };
+
+function normalizeProjects(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of value) {
+    if (typeof item !== "string") continue;
+    const clean = sanitizeProjectName(item);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+  }
+  return out;
+}
+
+function normalizeActiveProject(value: unknown, projects: string[]): string | null {
+  if (typeof value !== "string") return null;
+  const clean = sanitizeProjectName(value);
+  if (!clean) return null;
+  if (!projects.includes(clean)) projects.push(clean);
+  return clean;
+}
 
 function normalizeAckWindow(value: unknown): number {
   if (typeof value !== "number" || !Number.isFinite(value)) return 4;
@@ -229,9 +255,13 @@ export function loadSettings(): AppSettings {
     const seen = new Set(Array.isArray(parsed.seenFeatureIds) ? parsed.seenFeatureIds : []);
     const deviceFamily = normalizeDeviceFamily(parsed.deviceFamily);
     const hasConnectedOnce = Boolean(parsed.hasConnectedOnce);
+    const projects = normalizeProjects(parsed.projects);
+    const activeProject = normalizeActiveProject(parsed.activeProject, projects);
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
+      projects,
+      activeProject,
       // Profiles saved before What's New should see the first announcement.
       seenFeatureIds: catalogueFeatureIds.filter((id) => seen.has(id)),
       deviceFamily,

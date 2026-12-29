@@ -27,12 +27,13 @@ export const releases: readonly Release[] = [
     features: [
       {
         id: "gallery-linked-folder",
-        title: "Link a local, Google Drive, or OneDrive folder to the Gallery",
-        summary: "Open the Gallery popover and click Link Folder… to save and load captures directly in any local or cloud-synced folder (Google Drive for Desktop, Microsoft OneDrive, Dropbox, or ChromeOS Drive).",
+        title: "Link a local, Google Drive, or OneDrive folder and organize traces into projects",
+        summary: "Open the Gallery popover to organize captures into projects (subfolders), rename :pencil: or move :folder-move: traces, and click :link: Link Folder… to sync with any local, Google Drive, or OneDrive folder.",
         details: [
-          "New waveform captures are automatically saved as .zbs files and LCD screenshots as .zwshot files, while supported capture files already in the folder load into the Gallery.",
-          "Each capture card shows a green folder icon when saved on disk or a muted database icon when stored only in temporary browser memory. Use Save N local to copy existing browser captures into the folder, or Refresh to pull in newly synced files.",
-          "All files stay on your device with no cloud APIs or uploads. Use Reconnect after a browser restart to re-grant folder access, or Unlink to disconnect without deleting files on disk.",
+          "New waveform captures are automatically saved as .zbs files and LCD screenshots as .zwshot files, while supported capture files in the root folder and project subfolders load into the Gallery.",
+          "Create projects (:folder-plus: Project) to organize traces into subfolders. The selected Project also receives new traces automatically. Hover a capture card to rename :pencil: it inline (also renaming the file and updating .zbs metadata), move :folder-move: it between projects, or remove it (×).",
+          "Each capture card shows :folder-ok: when saved on disk or :db: when stored only in temporary browser memory. Use :upload: Save N local to copy existing browser captures into the folder, or :refresh: to pull in newly synced files.",
+          "All files stay on your device with no cloud APIs or uploads. Use :link: Reconnect after a browser restart to re-grant folder access, or :unlink: to disconnect without deleting files on disk.",
         ],
         tour: [
           {
@@ -40,7 +41,7 @@ export const releases: readonly Release[] = [
             targetId: "gallery-folder",
             placement: "top",
             title: "Linked Gallery Folder",
-            summary: "Open Gallery and click Link Folder… at the bottom to sync captures with a local, Google Drive, or OneDrive folder (or use Save local, Refresh, Change…, and Unlink once linked).",
+            summary: "Open Gallery to filter or create projects, rename or move traces on hover, and click Link Folder… at the bottom to sync with a local, Google Drive, or OneDrive folder.",
           },
         ],
       },

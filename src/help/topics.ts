@@ -165,7 +165,7 @@ export const HELP_TOPICS: Readonly<Record<HelpTopicId, HelpTopic>> = {
   "inspector-scales": { id: "inspector-scales", title: "Capture Scales", summary: "Inspect or edit capture timebase and channel scales.", path: "/help/inspector.html#scales", ready: true },
   "inspector-measurements": { id: "inspector-measurements", title: "Measurements", summary: "Read automatic waveform measurements.", path: "/help/inspector.html#measurements", ready: true },
   "inspector-pinned-metrics": { id: "inspector-pinned-metrics", title: "Pinned Metrics", summary: "Keep selected measurements visible above the viewport.", path: "/help/inspector.html#pinned-metrics", ready: true },
-  gallery: { id: "gallery", title: "Gallery & Export", summary: "Saved captures, linked folder sync, saving, copying and exporting.", path: "/help/gallery.html", ready: true },
+  gallery: { id: "gallery", title: "Gallery & Export", summary: "Saved captures, projects, linked folder sync, saving, copying and exporting.", path: "/help/gallery.html", ready: true },
   dmm: { id: "dmm", title: "Multimeter (DMM)", summary: "DMM view and the Mini-DMM strip.", path: "/help/dmm.html", ready: true },
   "dmm-mini": { id: "dmm-mini", title: "Mini-DMM", summary: "Live readings and controls in the compact DMM strip.", path: "/help/dmm.html#mini-dmm", ready: true },
   remote: { id: "remote", title: "Remote Control", summary: "Remote oscilloscope and signal generator controls.", path: "/help/remote.html", ready: true },

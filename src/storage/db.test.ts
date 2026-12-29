@@ -175,6 +175,9 @@ describe("workbench settings", () => {
       getFileHandle: async () => {
         throw new Error("unused");
       },
+      getDirectoryHandle: async () => {
+        throw new Error("unused");
+      },
       removeEntry: async () => {},
     };
     expect(await saveGalleryFolderHandle(dummyHandle)).toEqual({
@@ -185,5 +188,18 @@ describe("workbench settings", () => {
       ok: false,
       error: "IndexedDB unavailable",
     });
+  });
+
+  it("normalizes and persists projects and activeProject settings", () => {
+    fakeLocalStorage({
+      projects: ["Power: Supply", "Power Supply", "..", "", 123],
+      activeProject: "Lab/Bench",
+    });
+    const loaded = loadSettings();
+    expect(loaded.projects).toEqual(["Power Supply", "Lab Bench"]);
+    expect(loaded.activeProject).toBe("Lab Bench");
+
+    saveSettings({ ...loaded, activeProject: "Power Supply" });
+    expect(loadSettings().activeProject).toBe("Power Supply");
   });
 });

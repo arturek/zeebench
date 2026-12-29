@@ -4,6 +4,9 @@
  * Lets users pick any local directory — including Google Drive for Desktop,
  * Microsoft OneDrive, Dropbox, or ChromeOS Google Drive folders — to store and
  * load captures directly on disk without cloud APIs or external accounts.
+ *
+ * Supports one level of project subdirectories, capture renaming, and moving
+ * captures between projects and the root folder.
  */
 
 import {
@@ -41,16 +44,12 @@ export interface GalleryFileHandle {
   createWritable(): Promise<GalleryWritableFileStream>;
 }
 
-export interface GalleryDirectoryEntry {
-  readonly kind: "directory";
-  readonly name: string;
-}
-
 export interface GalleryDirectoryHandle {
   readonly kind: "directory";
   readonly name: string;
-  values(): AsyncIterableIterator<GalleryFileHandle | GalleryDirectoryEntry>;
+  values(): AsyncIterableIterator<GalleryFileHandle | GalleryDirectoryHandle>;
   getFileHandle(name: string, options?: { create?: boolean }): Promise<GalleryFileHandle>;
+  getDirectoryHandle(name: string, options?: { create?: boolean }): Promise<GalleryDirectoryHandle>;
   removeEntry(name: string): Promise<void>;
   queryPermission?(descriptor?: { mode?: "read" | "readwrite" }): Promise<GalleryPermissionState>;
   requestPermission?(descriptor?: { mode?: "read" | "readwrite" }): Promise<GalleryPermissionState>;
@@ -79,6 +78,10 @@ const RECOGNIZED_EXTENSIONS = [
 
 function formatError(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+function isNotFoundError(err: unknown): boolean {
+  return Boolean(err && typeof err === "object" && "name" in err && err.name === "NotFoundError");
 }
 
 function hasRecognizedExtension(filename: string): boolean {
@@ -160,6 +163,52 @@ function extractShortId(id: string): string {
   return (alnum.slice(-8) || "00000000").toLowerCase();
 }
 
+export function sanitizeProjectName(name: string): string {
+  const cleaned = name
+    .trim()
+    .replace(/[<>:"/\\|?*\x00-\x1f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/^[.\s]+|[.\s]+$/g, "");
+  if (!cleaned || cleaned === "." || cleaned === "..") return "";
+  return cleaned.slice(0, 64).replace(/[.\s]+$/g, "");
+}
+
+export function sanitizeUserFilenameStem(name: string): string {
+  const cleaned = name
+    .trim()
+    .replace(/[<>:"/\\|?*\x00-\x1f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/^[.\s]+|[.\s]+$/g, "");
+  if (!cleaned || cleaned === "." || cleaned === "..") return "";
+  return cleaned.slice(0, 80).replace(/[.\s]+$/g, "");
+}
+
+export function splitFolderPath(relativePath: string): { project?: string; basename: string } {
+  const normalized = relativePath.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+  const slash = normalized.indexOf("/");
+  if (slash <= 0) {
+    return { basename: normalized };
+  }
+  const project = normalized.slice(0, slash);
+  const basename = normalized.slice(slash + 1);
+  return { project, basename };
+}
+
+export function joinFolderPath(project: string | undefined, basename: string): string {
+  return project ? `${project}/${basename}` : basename;
+}
+
+export function buildRenamedBasename(newTitle: string, currentBasename: string): string {
+  const dot = currentBasename.lastIndexOf(".");
+  const ext = dot > 0 ? currentBasename.slice(dot) : "";
+  const raw =
+    ext && newTitle.trim().toLowerCase().endsWith(ext.toLowerCase())
+      ? newTitle.trim().slice(0, -ext.length)
+      : newTitle;
+  const stem = sanitizeUserFilenameStem(raw) || "capture";
+  return `${stem}${ext}`;
+}
+
 export function buildCaptureFilename(capture: CaptureItem, ext: "zbs" | "zwshot"): string {
   const stamp = formatUtcStamp(capture.createdAt);
   const safeTitle = sanitizeTitlePart(capture.title);
@@ -171,6 +220,7 @@ export function serializeCaptureForFolder(
   capture: CaptureItem,
   manualScale: ManualScale,
 ): { filename: string; bytes: Uint8Array<ArrayBuffer> } | null {
+  const cleanProject = capture.project ? sanitizeProjectName(capture.project) || undefined : undefined;
   if (capture.kind === "lcd-screenshot") {
     if (capture.rawBytes.length === 0 || !isZwShot(capture.rawBytes)) {
       return null;
@@ -178,7 +228,7 @@ export function serializeCaptureForFolder(
     const copy = new Uint8Array(capture.rawBytes.byteLength);
     copy.set(capture.rawBytes);
     return {
-      filename: capture.folderFilename ?? buildCaptureFilename(capture, "zwshot"),
+      filename: capture.folderFilename ?? joinFolderPath(cleanProject, buildCaptureFilename(capture, "zwshot")),
       bytes: copy,
     };
   }
@@ -187,9 +237,34 @@ export function serializeCaptureForFolder(
   }
   const bytes = serializeCaptureContainer(capture, { format: "zbs", manualScale });
   return {
-    filename: capture.folderFilename ?? buildCaptureFilename(capture, "zbs"),
+    filename: capture.folderFilename ?? joinFolderPath(cleanProject, buildCaptureFilename(capture, "zbs")),
     bytes,
   };
+}
+
+async function resolveDirectory(
+  root: GalleryDirectoryHandle,
+  project: string | undefined,
+  create: boolean,
+): Promise<GalleryDirectoryHandle> {
+  if (!project) return root;
+  return root.getDirectoryHandle(project, { create });
+}
+
+export async function ensureProjectDirectory(
+  root: GalleryDirectoryHandle,
+  project: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const clean = sanitizeProjectName(project);
+  if (!clean) {
+    return { ok: false, error: "Invalid project name." };
+  }
+  try {
+    await root.getDirectoryHandle(clean, { create: true });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: formatError(err) };
+  }
 }
 
 export interface FolderWriteResult {
@@ -209,7 +284,9 @@ export async function writeCaptureToFolder(
     if (!serialized) {
       return { ok: true, skipped: true };
     }
-    const fileHandle = await handle.getFileHandle(serialized.filename, { create: true });
+    const { project, basename } = splitFolderPath(serialized.filename);
+    const dir = await resolveDirectory(handle, project, true);
+    const fileHandle = await dir.getFileHandle(basename, { create: true });
     const writable = await fileHandle.createWritable();
     await writable.write(serialized.bytes);
     await writable.close();
@@ -221,15 +298,84 @@ export async function writeCaptureToFolder(
 
 export async function deleteCaptureFromFolder(
   handle: GalleryDirectoryHandle,
-  filename: string,
+  relativePath: string,
 ): Promise<{ ok: boolean; error?: string }> {
   try {
-    await handle.removeEntry(filename);
+    const { project, basename } = splitFolderPath(relativePath);
+    const dir = await resolveDirectory(handle, project, false);
+    await dir.removeEntry(basename);
     return { ok: true };
   } catch (err) {
-    if (err && typeof err === "object" && "name" in err && err.name === "NotFoundError") {
+    if (isNotFoundError(err)) {
       return { ok: true };
     }
+    return { ok: false, error: formatError(err) };
+  }
+}
+
+export async function renameOrMoveCaptureInFolder(
+  root: GalleryDirectoryHandle,
+  opts: {
+    capture: CaptureItem;
+    oldRelativePath: string;
+    newProject: string | undefined;
+    newBasename: string;
+    manualScale: ManualScale;
+  },
+): Promise<{ ok: boolean; filename?: string; error?: string }> {
+  const cleanProject = opts.newProject ? sanitizeProjectName(opts.newProject) || undefined : undefined;
+  const targetRelativePath = joinFolderPath(cleanProject, opts.newBasename);
+
+  try {
+    const destDir = await resolveDirectory(root, cleanProject, true);
+    if (targetRelativePath !== opts.oldRelativePath) {
+      let exists = false;
+      try {
+        await destDir.getFileHandle(opts.newBasename, { create: false });
+        exists = true;
+      } catch (err) {
+        if (!isNotFoundError(err)) throw err;
+      }
+      if (exists) {
+        return {
+          ok: false,
+          error: `A file named "${opts.newBasename}" already exists in ${cleanProject ?? "the root folder"}.`,
+        };
+      }
+    }
+
+    let bytesToWrite: Uint8Array<ArrayBuffer>;
+    if (
+      opts.newBasename.toLowerCase().endsWith(".zbs") &&
+      opts.capture.kind !== "lcd-screenshot" &&
+      getSampleCount(opts.capture) > 0
+    ) {
+      bytesToWrite = serializeCaptureContainer(opts.capture, {
+        format: "zbs",
+        manualScale: opts.manualScale,
+      });
+    } else {
+      const old = splitFolderPath(opts.oldRelativePath);
+      const oldDir = await resolveDirectory(root, old.project, false);
+      const oldHandle = await oldDir.getFileHandle(old.basename, { create: false });
+      const oldFile = await oldHandle.getFile();
+      const buf = await oldFile.arrayBuffer();
+      const copy = new Uint8Array(buf.byteLength);
+      copy.set(new Uint8Array(buf));
+      bytesToWrite = copy;
+    }
+
+    const destFileHandle = await destDir.getFileHandle(opts.newBasename, { create: true });
+    const writable = await destFileHandle.createWritable();
+    await writable.write(bytesToWrite);
+    await writable.close();
+
+    if (targetRelativePath !== opts.oldRelativePath) {
+      await deleteCaptureFromFolder(root, opts.oldRelativePath);
+    }
+
+    return { ok: true, filename: targetRelativePath };
+  } catch (err) {
     return { ok: false, error: formatError(err) };
   }
 }
@@ -237,8 +383,125 @@ export async function deleteCaptureFromFolder(
 export interface FolderScanResult {
   captures: CaptureItem[];
   presentFilenames: Set<string>;
+  projects: string[];
   warnings: string[];
   skippedCount: number;
+}
+
+async function scanDirectoryFiles(
+  dir: GalleryDirectoryHandle,
+  project: string | undefined,
+  opts: {
+    deviceVariant: DeviceVariant;
+    existingByFilename?: ReadonlyMap<string, CaptureItem[]>;
+  },
+  out: {
+    captures: CaptureItem[];
+    presentFilenames: Set<string>;
+    warnings: string[];
+    skippedCount: number;
+  },
+): Promise<GalleryDirectoryHandle[]> {
+  const fileEntries: GalleryFileHandle[] = [];
+  const subdirs: GalleryDirectoryHandle[] = [];
+
+  for await (const entry of dir.values()) {
+    if (entry.name.startsWith(".")) continue;
+    if (entry.kind === "directory") {
+      if (project === undefined) subdirs.push(entry);
+      continue;
+    }
+    if (!hasRecognizedExtension(entry.name)) continue;
+    fileEntries.push(entry);
+  }
+  fileEntries.sort((a, b) => a.name.localeCompare(b.name));
+  subdirs.sort((a, b) => a.name.localeCompare(b.name));
+
+  for (const entry of fileEntries) {
+    const name = entry.name;
+    const relativePath = joinFolderPath(project, name);
+    const lower = name.toLowerCase();
+    out.presentFilenames.add(relativePath);
+
+    const existing = opts.existingByFilename?.get(relativePath);
+    if (existing && existing.length > 0) {
+      for (const item of existing) {
+        out.captures.push(
+          item.project === project ? item : { ...item, project },
+        );
+      }
+      continue;
+    }
+
+    try {
+      const file = await entry.getFile();
+      if (file.size > MAX_CONTAINER_FILE_BYTES) {
+        out.skippedCount++;
+        out.warnings.push(`Skipped ${relativePath}: exceeds 128 MiB limit.`);
+        continue;
+      }
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (lower.endsWith(".zbs") || lower.endsWith(".sr") || isSrOrZbsArchive(bytes)) {
+        const items = await parseCaptureContainer(bytes, name, (msg) => out.warnings.push(msg));
+        for (const item of items) {
+          out.captures.push({ ...item, project, folderFilename: relativePath });
+        }
+        continue;
+      }
+      const parsed = detectAndParse(bytes, opts.deviceVariant);
+      if (!parsed) {
+        out.skippedCount++;
+        continue;
+      }
+      if (parsed.kind === "zwflsh") {
+        out.presentFilenames.delete(relativePath);
+        out.skippedCount++;
+        continue;
+      }
+      if (parsed.kind === "zwcap") {
+        parsed.records.forEach((rec, i) => {
+          out.captures.push({ ...captureFromZwCapRecord(rec, i), project, folderFilename: relativePath });
+        });
+      } else if (parsed.kind === "zwshot") {
+        out.captures.push({
+          ...captureFromZwShot(parsed.image, bytes, name),
+          project,
+          folderFilename: relativePath,
+        });
+      } else if (parsed.kind === "zwdump") {
+        out.captures.push({
+          ...captureFromZwDump(parsed.dump, bytes, name),
+          project,
+          folderFilename: relativePath,
+        });
+      } else if (parsed.kind === "zwenv") {
+        out.captures.push({
+          ...captureFromZwEnv(parsed.env, bytes, name),
+          project,
+          folderFilename: relativePath,
+        });
+      } else if (parsed.kind === "screenshot") {
+        out.captures.push({
+          ...captureFromScreenshotPacket(parsed.packet, bytes, name),
+          project,
+          folderFilename: relativePath,
+        });
+      } else if (parsed.kind === "ascii") {
+        parsed.captures.forEach((cap, idx) => {
+          const title = parsed.captures.length > 1 ? `${name} #${idx + 1}` : name;
+          out.captures.push({
+            ...captureFromAscii(cap, bytes, title),
+            project,
+            folderFilename: relativePath,
+          });
+        });
+      }
+    } catch (err) {
+      out.warnings.push(`Failed to load ${relativePath}: ${formatError(err)}`);
+    }
+  }
+
+  return subdirs;
 }
 
 export async function scanGalleryFolder(
@@ -248,86 +511,31 @@ export async function scanGalleryFolder(
     existingByFilename?: ReadonlyMap<string, CaptureItem[]>;
   },
 ): Promise<FolderScanResult> {
-  const entries: GalleryFileHandle[] = [];
-  for await (const entry of handle.values()) {
-    if (entry.kind !== "file") continue;
-    if (entry.name.startsWith(".")) continue;
-    if (!hasRecognizedExtension(entry.name)) continue;
-    entries.push(entry);
-  }
-  entries.sort((a, b) => a.name.localeCompare(b.name));
+  const out = {
+    captures: [] as CaptureItem[],
+    presentFilenames: new Set<string>(),
+    warnings: [] as string[],
+    skippedCount: 0,
+  };
 
-  const captures: CaptureItem[] = [];
-  const presentFilenames = new Set<string>();
-  const warnings: string[] = [];
-  let skippedCount = 0;
+  const subdirs = await scanDirectoryFiles(handle, undefined, opts, out);
+  const projects: string[] = [];
 
-  for (const entry of entries) {
-    const name = entry.name;
-    const lower = name.toLowerCase();
-    presentFilenames.add(name);
-
-    const existing = opts.existingByFilename?.get(name);
-    if (existing && existing.length > 0) {
-      for (const item of existing) {
-        captures.push(item);
-      }
-      continue;
-    }
-
-    try {
-      const file = await entry.getFile();
-      if (file.size > MAX_CONTAINER_FILE_BYTES) {
-        skippedCount++;
-        warnings.push(`Skipped ${name}: exceeds 128 MiB limit.`);
-        continue;
-      }
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      if (lower.endsWith(".zbs") || lower.endsWith(".sr") || isSrOrZbsArchive(bytes)) {
-        const items = await parseCaptureContainer(bytes, name, (msg) => warnings.push(msg));
-        for (const item of items) {
-          captures.push({ ...item, folderFilename: name });
-        }
-        continue;
-      }
-      const parsed = detectAndParse(bytes, opts.deviceVariant);
-      if (!parsed) {
-        skippedCount++;
-        continue;
-      }
-      if (parsed.kind === "zwflsh") {
-        presentFilenames.delete(name);
-        skippedCount++;
-        continue;
-      }
-      if (parsed.kind === "zwcap") {
-        parsed.records.forEach((rec, i) => {
-          captures.push({ ...captureFromZwCapRecord(rec, i), folderFilename: name });
-        });
-      } else if (parsed.kind === "zwshot") {
-        captures.push({ ...captureFromZwShot(parsed.image, bytes, name), folderFilename: name });
-      } else if (parsed.kind === "zwdump") {
-        captures.push({ ...captureFromZwDump(parsed.dump, bytes, name), folderFilename: name });
-      } else if (parsed.kind === "zwenv") {
-        captures.push({ ...captureFromZwEnv(parsed.env, bytes, name), folderFilename: name });
-      } else if (parsed.kind === "screenshot") {
-        captures.push({
-          ...captureFromScreenshotPacket(parsed.packet, bytes, name),
-          folderFilename: name,
-        });
-      } else if (parsed.kind === "ascii") {
-        parsed.captures.forEach((cap, idx) => {
-          const title = parsed.captures.length > 1 ? `${name} #${idx + 1}` : name;
-          captures.push({ ...captureFromAscii(cap, bytes, title), folderFilename: name });
-        });
-      }
-    } catch (err) {
-      warnings.push(`Failed to load ${name}: ${formatError(err)}`);
-    }
+  for (const subdir of subdirs) {
+    projects.push(subdir.name);
+    await scanDirectoryFiles(subdir, subdir.name, opts, out);
   }
 
-  captures.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  return { captures, presentFilenames, warnings, skippedCount };
+  out.captures.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  projects.sort((a, b) => a.localeCompare(b));
+
+  return {
+    captures: out.captures,
+    presentFilenames: out.presentFilenames,
+    projects,
+    warnings: out.warnings,
+    skippedCount: out.skippedCount,
+  };
 }
 
 export interface ReconcileFolderResult {

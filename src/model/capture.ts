@@ -76,7 +76,9 @@ export interface CaptureItem {
   triggerSample?: number | null;
   /** True when captured in Roll mode (no fixed trigger point). */
   rollMode?: boolean;
-  /** Filename inside the linked gallery folder when synced. */
+  /** Optional project / subfolder name (undefined = root / unfiled). */
+  project?: string;
+  /** Relative path inside the linked gallery folder when synced (e.g. "file.zbs" or "Project/file.zbs"). */
   folderFilename?: string;
   scopeState: ScopeState | null;
   lcd: LcdImageData | null;

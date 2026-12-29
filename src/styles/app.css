@@ -1639,8 +1639,15 @@ button.ghost:hover:not(:disabled) {
   font-size: 13px;
 }
 
-.gallery-popover-head > button {
+.gallery-popover-head > button,
+.gallery-popover-head-actions {
   grid-column: -2 / -1;
+}
+
+.gallery-popover-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .gallery-popover-head input {
@@ -1733,10 +1740,20 @@ button.ghost:hover:not(:disabled) {
 }
 
 .gallery-folder-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.gallery-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
 }
 
 .gallery-folder-actions {
@@ -1754,6 +1771,7 @@ button.ghost:hover:not(:disabled) {
 }
 
 .gallery-card {
+  position: relative;
   display: flex;
   align-items: center;
   min-width: 0;
@@ -1792,8 +1810,8 @@ button.gallery-card-select:hover {
 
 .gallery-waveform-preview {
   flex: none;
-  width: 68px;
-  height: 30px;
+  width: 86px;
+  height: 34px;
   border-radius: 3px;
   outline: 1px solid var(--border);
   background: var(--stage-bg);
@@ -1833,12 +1851,131 @@ button.gallery-card-select:hover {
   font: 11px var(--mono);
 }
 
+.gallery-project-bar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+  font-size: 11px;
+}
+
+.gallery-project-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+}
+
+.gallery-project-field select {
+  max-width: 160px;
+  font-size: 11px;
+  padding: 2px 4px;
+}
+
+.gallery-project-create {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.gallery-project-create input {
+  width: 140px;
+  font-size: 11px;
+  padding: 2px 6px;
+}
+
+.gallery-project-pill {
+  display: inline-block;
+  margin-right: 5px;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 10px;
+  vertical-align: baseline;
+}
+
+.gallery-card-actions {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  flex: none;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms ease;
+}
+
+.gallery-card:hover .gallery-card-actions,
+.gallery-card:focus-within .gallery-card-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: none) {
+  .gallery-card-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+button.gallery-card-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 3px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+button.gallery-card-action:hover:not(:disabled) {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.gallery-inline-edit {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  padding: 5px 6px;
+}
+
+.gallery-inline-edit input,
+.gallery-inline-edit select {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  padding: 2px 6px;
+}
+
 @media (max-width: 560px) {
   .gallery-popover-head {
     grid-template-columns: minmax(0, 1fr) auto;
   }
 
-  .gallery-popover-head > button {
+  .gallery-popover-head > button,
+  .gallery-popover-head-actions {
     grid-row: 1;
   }
 
@@ -1969,6 +2106,30 @@ button.gallery-card-select:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+@keyframes gallery-undo-flash {
+  0% {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 24%, var(--surface-alt));
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent);
+  }
+  100% {
+    border-color: var(--border-hi);
+    background: var(--surface-alt);
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+.gallery-undo.gallery-undo-flash {
+  animation: gallery-undo-flash 1.5s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gallery-undo.gallery-undo-flash {
+    animation: none;
+    border-color: var(--accent);
+  }
 }
 
 /* Diagnostic drawer */
@@ -3252,6 +3413,22 @@ button.diag-toggle-unread:hover:not(:disabled) {
 .whats-new-dialog .modal-body {
   padding: 18px 20px;
   overscroll-behavior: contain;
+}
+
+.whats-new-inline-icon {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  vertical-align: -2px;
+  margin: 0 2px;
+}
+
+.whats-new-inline-icon.ok {
+  color: var(--ok);
+}
+
+.whats-new-inline-icon.muted {
+  color: var(--muted);
 }
 
 .release + .release {

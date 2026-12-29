@@ -155,13 +155,18 @@ import {
   type ThemeMode,
 } from "./storage/db.ts";
 import {
+  buildRenamedBasename,
   deleteCaptureFromFolder,
+  ensureProjectDirectory,
   isGalleryFolderSupported,
   pickGalleryFolder,
   queryFolderPermission,
   reconcileFolderCaptures,
+  renameOrMoveCaptureInFolder,
   requestFolderPermission,
+  sanitizeProjectName,
   scanGalleryFolder,
+  splitFolderPath,
   writeCaptureToFolder,
   type GalleryDirectoryHandle,
   type GalleryFolderStatus,
@@ -304,6 +309,20 @@ export function App() {
   galleryFolderStatusRef.current = galleryFolderStatus;
   const [galleryFolderName, setGalleryFolderName] = useState<string | null>(null);
   const [galleryFolderError, setGalleryFolderError] = useState<string | null>(null);
+  const [folderProjects, setFolderProjects] = useState<string[]>([]);
+  const allProjects = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of settings.projects) {
+      if (p) set.add(p);
+    }
+    for (const p of folderProjects) {
+      if (p) set.add(p);
+    }
+    for (const c of captures) {
+      if (c.project) set.add(c.project);
+    }
+    return [...set].sort((a, b) => a.localeCompare(b));
+  }, [settings.projects, folderProjects, captures]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [livePreview, setLivePreview] = useState<CaptureItem | null>(null);
   const livePreviewRef = useRef<CaptureItem | null>(null);
@@ -923,6 +942,7 @@ export function App() {
           deviceVariant: settingsRef.current.deviceVariant,
           existingByFilename,
         });
+        setFolderProjects(scan.projects);
         const { next, added, removedIds } = reconcileFolderCaptures(capturesRef.current, scan);
         capturesRef.current = next;
         setCaptures(next);
@@ -1336,20 +1356,22 @@ export function App() {
   }, []);
 
   const storeCapture = useCallback((item: CaptureItem, beep = false) => {
+    const activeProj = settingsRef.current.activeProject;
+    const stored = !item.project && activeProj ? { ...item, project: activeProj } : item;
     setCaptures((prev) => {
-      const next = [...prev, item];
+      const next = [...prev, stored];
       capturesRef.current = next;
       return next;
     });
     ensurePersistentStorage();
-    void saveCaptureToDb(item).then((res) => {
+    void saveCaptureToDb(stored).then((res) => {
       if (!res.ok) {
-        const msg = `Failed to save capture "${item.title}" to IndexedDB: ${res.error ?? "unknown error"}`;
+        const msg = `Failed to save capture "${stored.title}" to IndexedDB: ${res.error ?? "unknown error"}`;
         setStatusText(msg);
         appendLog(msg, "err");
       }
     });
-    mirrorCaptureToFolder(item);
+    mirrorCaptureToFolder(stored);
     if (beep && settingsRef.current.beepOnCapture) {
       playCaptureBeep();
     }
@@ -3151,6 +3173,7 @@ export function App() {
     setGalleryFolderStatus("unlinked");
     setGalleryFolderName(null);
     setGalleryFolderError(null);
+    setFolderProjects([]);
     const hadLinked = capturesRef.current.some((c) => c.folderFilename !== undefined);
     if (hadLinked) {
       const cleared = capturesRef.current.map((c) =>
@@ -3166,6 +3189,159 @@ export function App() {
     setStatusText(msg);
     appendLog(msg, "ok");
   }, [appendLog]);
+
+  const handleActiveProjectChange = useCallback((project: string | null): void => {
+    const clean = project ? sanitizeProjectName(project) || null : null;
+    setSettings((s) => ({
+      ...s,
+      activeProject: clean,
+      projects: clean && !s.projects.includes(clean) ? [...s.projects, clean] : s.projects,
+    }));
+  }, []);
+
+  const handleCreateProject = useCallback(
+    async (rawName: string): Promise<{ ok: boolean; name?: string; error?: string }> => {
+      const clean = sanitizeProjectName(rawName);
+      if (!clean) {
+        return { ok: false, error: "Enter a valid project name." };
+      }
+      setSettings((s) => ({
+        ...s,
+        projects: s.projects.includes(clean) ? s.projects : [...s.projects, clean],
+        activeProject: clean,
+      }));
+      const handle = galleryFolderHandleRef.current;
+      if (galleryFolderStatusRef.current === "connected" && handle) {
+        const res = await ensureProjectDirectory(handle, clean);
+        if (!res.ok) {
+          const msg = `Failed to create folder "${clean}": ${res.error ?? "unknown error"}`;
+          setGalleryFolderError(msg);
+          appendLog(msg, "err");
+          return { ok: false, error: res.error ?? msg };
+        }
+        setFolderProjects((prev) =>
+          prev.includes(clean) ? prev : [...prev, clean].sort((a, b) => a.localeCompare(b)),
+        );
+      }
+      appendLog(`Created project "${clean}" (set active for new traces).`, "ok");
+      return { ok: true, name: clean };
+    },
+    [appendLog],
+  );
+
+  const handleRenameCapture = useCallback(
+    async (id: string, rawTitle: string): Promise<{ ok: boolean; error?: string }> => {
+      const trimmed = rawTitle.trim();
+      if (!trimmed) {
+        return { ok: false, error: "Name cannot be empty." };
+      }
+      const target = capturesRef.current.find((c) => c.id === id);
+      if (!target) {
+        return { ok: false, error: "Capture not found." };
+      }
+      let updated: CaptureItem = { ...target, title: trimmed };
+      const handle = galleryFolderHandleRef.current;
+      const isUniqueFolderFile = Boolean(
+        target.folderFilename &&
+        capturesRef.current.filter((c) => c.folderFilename === target.folderFilename).length === 1,
+      );
+      if (
+        isUniqueFolderFile &&
+        target.folderFilename &&
+        galleryFolderStatusRef.current === "connected" &&
+        handle
+      ) {
+        const { basename } = splitFolderPath(target.folderFilename);
+        const newBasename = buildRenamedBasename(trimmed, basename);
+        const res = await renameOrMoveCaptureInFolder(handle, {
+          capture: updated,
+          oldRelativePath: target.folderFilename,
+          newProject: target.project,
+          newBasename,
+          manualScale: settingsRef.current.manualScale,
+        });
+        if (!res.ok) {
+          const msg = res.error ?? `Failed to rename "${target.folderFilename}".`;
+          setGalleryFolderError(msg);
+          appendLog(msg, "err");
+          return { ok: false, error: msg };
+        }
+        updated = { ...updated, folderFilename: res.filename };
+      }
+      setCaptures((prev) => {
+        const next = prev.map((c) => (c.id === id ? updated : c));
+        capturesRef.current = next;
+        return next;
+      });
+      void saveCaptureToDb(updated).then((dbRes) => {
+        if (!dbRes.ok) {
+          appendLog(`Failed to save renamed capture "${trimmed}" to IndexedDB: ${dbRes.error ?? "unknown error"}`, "err");
+        }
+      });
+      appendLog(`Renamed capture to "${trimmed}".`, "ok");
+      return { ok: true };
+    },
+    [appendLog],
+  );
+
+  const handleMoveCapture = useCallback(
+    async (id: string, targetProject: string | null): Promise<{ ok: boolean; error?: string }> => {
+      const nextProject = targetProject ? sanitizeProjectName(targetProject) || undefined : undefined;
+      const target = capturesRef.current.find((c) => c.id === id);
+      if (!target) {
+        return { ok: false, error: "Capture not found." };
+      }
+      if ((target.project ?? undefined) === nextProject) {
+        return { ok: true };
+      }
+      let updated: CaptureItem = { ...target, project: nextProject };
+      const handle = galleryFolderHandleRef.current;
+      const isUniqueFolderFile = Boolean(
+        target.folderFilename &&
+        capturesRef.current.filter((c) => c.folderFilename === target.folderFilename).length === 1,
+      );
+      if (
+        isUniqueFolderFile &&
+        target.folderFilename &&
+        galleryFolderStatusRef.current === "connected" &&
+        handle
+      ) {
+        const { basename } = splitFolderPath(target.folderFilename);
+        const res = await renameOrMoveCaptureInFolder(handle, {
+          capture: updated,
+          oldRelativePath: target.folderFilename,
+          newProject: nextProject,
+          newBasename: basename,
+          manualScale: settingsRef.current.manualScale,
+        });
+        if (!res.ok) {
+          const msg = res.error ?? `Failed to move "${target.folderFilename}".`;
+          setGalleryFolderError(msg);
+          appendLog(msg, "err");
+          return { ok: false, error: msg };
+        }
+        updated = { ...updated, folderFilename: res.filename };
+      }
+      setCaptures((prev) => {
+        const next = prev.map((c) => (c.id === id ? updated : c));
+        capturesRef.current = next;
+        return next;
+      });
+      if (nextProject) {
+        setSettings((s) =>
+          s.projects.includes(nextProject) ? s : { ...s, projects: [...s.projects, nextProject] },
+        );
+      }
+      void saveCaptureToDb(updated).then((dbRes) => {
+        if (!dbRes.ok) {
+          appendLog(`Failed to save moved capture "${target.title}" to IndexedDB: ${dbRes.error ?? "unknown error"}`, "err");
+        }
+      });
+      appendLog(`Moved "${target.title}" to ${nextProject ?? "Root"}.`, "ok");
+      return { ok: true };
+    },
+    [appendLog],
+  );
 
   const handleSaveCapture = (format: SaveFormat): void => {
     if (!activeCapture || activeCapture.kind === "lcd-screenshot") return;
@@ -3615,8 +3791,10 @@ export function App() {
 
   const handleImportGallerySlots = (slots: readonly FlashGallerySlot[]): void => {
     if (slots.length === 0) return;
+    const activeProj = settingsRef.current.activeProject ?? undefined;
     const created = slots.map((slot) => ({
       ...slot.capture,
+      project: slot.capture.project ?? activeProj,
       id:
         typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
           ? crypto.randomUUID()
@@ -4029,6 +4207,7 @@ export function App() {
     setGalleryFolderStatus("unlinked");
     setGalleryFolderName(null);
     setGalleryFolderError(null);
+    setFolderProjects([]);
     clearSavedSettings();
     cancelPendingLivePreview();
     resetWaveformHistory();
@@ -4951,6 +5130,12 @@ export function App() {
         onRefreshFolder={() => void handleRefreshGalleryFolder()}
         onPushLocalToFolder={() => void handlePushLocalToFolder()}
         onUnlinkFolder={() => void handleUnlinkGalleryFolder()}
+        projects={allProjects}
+        activeProject={settings.activeProject ?? null}
+        onActiveProjectChange={handleActiveProjectChange}
+        onCreateProject={handleCreateProject}
+        onRenameCapture={handleRenameCapture}
+        onMoveCapture={handleMoveCapture}
       />
 
       {logOpen && !showFocusMode && (
